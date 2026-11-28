@@ -37,6 +37,7 @@ import { AdminPanel } from '../features/admin/admin-panel';
 import { OidcPanel } from '../features/oidc/oidc-panel';
 import { PasswordPanel } from '../features/password/password-panel';
 import { ProvidersPanel } from '../features/providers/providers-panel';
+import { AgentsPanel } from '../features/agents/agents-panel';
 import { AuthScreen } from '../features/auth/auth-screen';
 import { AuthState } from '../host/auth-state';
 import { FileExplorer } from '../features/file-explorer/file-explorer';
@@ -135,6 +136,7 @@ interface SubagentEntry extends ChildSessionRef {
     OidcPanel,
     PasswordPanel,
     ProvidersPanel,
+    AgentsPanel,
     AuthScreen,
     FileExplorer,
     Splitter,

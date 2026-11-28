@@ -1,0 +1,166 @@
+<!--
+  OpenCode agent overrides: which agent new sessions start in, and the
+  mode + model each agent runs. A change writes straight into the scope's
+  opencode.json — each row names the scope its override came from.
+-->
+<section class="agents">
+  <header class="page-head">
+    <div>
+      <h2>OpenCode Agents</h2>
+      <p class="sub">
+        New sessions start in the default agent. Changes are written to
+        {{ scope() === 'project' ? 'this project’s' : 'the global' }} <code>opencode.json</code>.
+      </p>
+    </div>
+    <div class="head-actions">
+      <label class="engine">
+        <span>Scope</span>
+        <select [ngModel]="scope()" (ngModelChange)="scope.set($event); refresh()">
+          <option value="global">Global</option>
+          <option value="project">Project</option>
+        </select>
+      </label>
+      <button type="button" class="secondary" [disabled]="loading()" (click)="refresh()">
+        {{ loading() ? 'Refreshing…' : 'Refresh' }}
+      </button>
+    </div>
+  </header>
+
+  @if (error()) {
+    <div class="alert" role="alert">{{ error() }}</div>
+  }
+  @if (notice()) {
+    <div class="notice" role="status">{{ notice() }}</div>
+  }
+
+  @if (loading() && status() === undefined) {
+    <p class="hint">Reading OpenCode’s agents…</p>
+  } @else if (status(); as found) {
+    <div class="default-bar">
+      <span class="default-dot" aria-hidden="true"></span>
+      <div class="default-body">
+        <span class="eyebrow">Default agent</span>
+        <strong>{{ found.defaultAgent ?? 'Not set' }}</strong>
+      </div>
+      <span class="default-note">
+        @if (found.defaultIn) {
+          set in <code>{{ found.defaultIn }} opencode.json</code>
+        } @else {
+          falling back to OpenCode’s built-in default
+        }
+      </span>
+    </div>
+
+    <div class="toolbar">
+      <input
+        type="search"
+        class="search"
+        aria-label="Search agents"
+        placeholder="Search by name, id or description"
+        [ngModel]="query()"
+        (ngModelChange)="query.set($event)"
+      />
+      <span class="summary">
+        @if (query().trim()) {
+          {{ rows().length }} of {{ found.agents.length }} agents
+        } @else {
+          {{ found.agents.length }} agents
+        }
+      </span>
+    </div>
+
+    @if (rows().length === 0) {
+      <p class="hint">
+        @if (query().trim()) {
+          No agent matches “{{ query() }}”.
+        } @else {
+          OpenCode reports no agents.
+        }
+      </p>
+    }
+
+    @for (group of groups(); track group.mode) {
+      <section class="group">
+        <h3>{{ group.label }} <span class="count">{{ group.agents.length }}</span></h3>
+        <div class="list">
+          @for (agent of group.agents; track agent.id) {
+            <div class="row" [class.busy]="busy() === agent.id">
+              <div class="who">
+                <div class="title">
+                  <strong>{{ agent.name }}</strong>
+                  @if (agent.overriddenIn) {
+                    <span
+                      class="badge"
+                      [title]="'Mode or model overridden in ' + agent.overriddenIn + ' opencode.json'"
+                    >{{ agent.overriddenIn }} override</span>
+                  }
+                  @if (agent.overriddenIn === scope()) {
+                    <button
+                      type="button"
+                      class="reset"
+                      [disabled]="busy() === agent.id"
+                      (click)="save(agent.id, { reset: true })"
+                    >Reset</button>
+                  }
+                  @if (busy() === agent.id) {
+                    <span class="saving" role="status">Saving…</span>
+                  }
+                </div>
+                <p class="meta" [title]="agent.description ?? agent.id">
+                  <code>{{ agent.id }}</code>
+                  @if (agent.description) {
+                    <span class="sep">·</span> {{ agent.description }}
+                  }
+                </p>
+              </div>
+
+              <div class="controls">
+                <label class="control">
+                  <span>Mode</span>
+                  <select
+                    [ngModel]="agent.mode"
+                    [disabled]="busy() === agent.id"
+                    (ngModelChange)="save(agent.id, { mode: $event })"
+                    [attr.aria-label]="'Mode for ' + agent.id"
+                  >
+                    <option value="primary">primary</option>
+                    <option value="subagent">subagent</option>
+                  </select>
+                </label>
+
+                <label class="control model">
+                  <span>Model</span>
+                  <select
+                    [ngModel]="modelKey(agent)"
+                    [disabled]="busy() === agent.id"
+                    (ngModelChange)="save(agent.id, { model: $event })"
+                    [attr.aria-label]="'Model for ' + agent.id"
+                    [title]="agent.model === undefined ? 'No explicit model: runs whatever the server resolves' : 'Explicit model override'"
+                  >
+                    <option value="">Inherit</option>
+                    @for (option of modelOptions(agent); track option.provider + '/' + option.id) {
+                      <option [value]="option.provider + '/' + option.id">{{ option.label }}</option>
+                    }
+                  </select>
+                </label>
+
+                <button
+                  type="button"
+                  class="default-pick"
+                  [class.on]="found.defaultAgent === agent.id"
+                  [disabled]="busy() === agent.id || found.defaultAgent === agent.id"
+                  [attr.aria-pressed]="found.defaultAgent === agent.id"
+                  [attr.aria-label]="'Make ' + agent.id + ' the default agent'"
+                  (click)="save(agent.id, { makeDefault: true })"
+                >
+                  <span class="check" aria-hidden="true">{{ found.defaultAgent === agent.id ? '✓' : '' }}</span>
+                  {{ found.defaultAgent === agent.id ? 'Default' : 'Set default' }}
+                </button>
+              </div>
+            </div>
+          }
+        </div>
+      </section>
+    }
+  }
+</section>

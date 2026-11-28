@@ -55,12 +55,20 @@ export function resolveProviderExtras(
   return resolveEngineExtras(router, engine, 'providers', 'provider management');
 }
 
+/** The agent-config port of the engine a command names, or the default engine's. */
+export function resolveAgentExtras(
+  router: Pick<AgentRouter, 'extrasFor' | 'defaultExtras'>,
+  engine: unknown,
+): NonNullable<AgentExtras['agents']> {
+  return resolveEngineExtras(router, engine, 'agents', 'agent management');
+}
+
 /**
  * The extras port named by `key`, of the engine the command names, or the
  * default engine's when it names none. A named engine without that port is a
  * refusal naming the engine — the one rule that keeps the engines from mixing.
  */
-function resolveEngineExtras<K extends 'mcp' | 'prompts' | 'fix' | 'providers'>(
+function resolveEngineExtras<K extends 'mcp' | 'prompts' | 'fix' | 'providers' | 'agents'>(
   router: Pick<AgentRouter, 'extrasFor' | 'defaultExtras'>,
   engine: unknown,
   key: K,

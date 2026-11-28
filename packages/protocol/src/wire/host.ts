@@ -126,6 +126,16 @@ export type SharedHostCommand =
    */
   | 'providerStatus'
   /**
+   * The agents of one engine (`{ engine? }` → `AgentConfigStatus`), read from
+   * the engine's own agent list merged with its config files.
+   */
+  | 'agentStatus'
+  /**
+   * Save one agent's mode/model override or the default agent
+   * (`{ engine?, ...AgentConfigSaveInput }` → `ProviderMutation`).
+   */
+  | 'agentSave'
+  /**
    * Store a provider credential for one engine (`{ engine?, ...ProviderConnectInput }`
    * → `ProviderMutation`). A custom provider also writes its endpoint and models
    * to the engine's config before the key; no secret is returned to the client.

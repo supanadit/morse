@@ -125,6 +125,8 @@ export interface ChatViewProviderDeps {
   fix?: AgentExtras['fix'];
   /** The selected engine's provider sign-ins; absent hides the provider page. */
   providers?: AgentExtras['providers'];
+  /** The selected engine's agent overrides; absent hides the agents page. */
+  agents?: AgentExtras['agents'];
   mcpAvailable: boolean;
   /** The installed pi version, for the "a newer pi is out" notice. */
   piVersion?: string;
@@ -957,6 +959,13 @@ export class MorseChatViewProvider implements vscode.WebviewViewProvider {
     return this.deps.mcp;
   }
 
+  /** The agent-config port, or a refusal for an engine without one. */
+  private requireAgents(): NonNullable<AgentExtras['agents']> {
+    if (this.deps.agents === undefined) {
+      throw new UnsupportedByHostError('The selected agent engine has no agent management.');
+    }
+    return this.deps.agents;
+  }
   /** The provider port, or a refusal for an engine without one. */
   private requireProviders(): NonNullable<AgentExtras['providers']> {
     if (this.deps.providers === undefined) {
@@ -1154,6 +1163,11 @@ export class MorseChatViewProvider implements vscode.WebviewViewProvider {
       }
       case 'providerLogin':
         return this.openProviderLogin(args);
+      case 'agentStatus':
+        return this.requireAgents().status({ ...args, cwd: this.mcpCwd(context) });
+      case 'agentSave': {
+        return this.requireAgents().save({ ...args, cwd: this.mcpCwd(context) });
+      }
       case 'mcpAdd':
         return this.requireMcp().add(parseMcpServerInput(args), this.mcpCwd(context));
       case 'mcpInspect': {

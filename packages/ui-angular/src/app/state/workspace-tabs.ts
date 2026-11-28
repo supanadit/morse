@@ -112,7 +112,7 @@ export interface SettingsTab {
   id: string;
   title: string;
   /** Which settings page this tab shows. More pages reuse the same shape. */
-  page: 'members' | 'oidc' | 'access' | 'password' | 'gpg' | 'git' | 'providers';
+  page: 'members' | 'oidc' | 'access' | 'password' | 'gpg' | 'git' | 'providers' | 'agents';
 }
 
 import type {
@@ -159,6 +159,7 @@ export const SETTINGS_PASSWORD_TAB_ID = 'settings:password';
 export const SETTINGS_GPG_TAB_ID = 'settings:gpg';
 export const SETTINGS_GIT_TAB_ID = 'settings:git';
 export const SETTINGS_PROVIDERS_TAB_ID = 'settings:providers';
+export const SETTINGS_AGENTS_TAB_ID = 'settings:agents';
 
 /**
  * The browser host's tab strip: sessions and files open side by side, one active
@@ -669,6 +670,16 @@ export class WorkspaceTabs {
       id: SETTINGS_PROVIDERS_TAB_ID,
       title: 'Providers',
       page: 'providers',
+    });
+  }
+
+  /** Opens the OpenCode Agents page below Providers in the settings menu. */
+  openAgentsPage(): void {
+    this.focusOrOpen({
+      kind: 'settings',
+      id: SETTINGS_AGENTS_TAB_ID,
+      title: 'OpenCode Agents',
+      page: 'agents',
     });
   }
 

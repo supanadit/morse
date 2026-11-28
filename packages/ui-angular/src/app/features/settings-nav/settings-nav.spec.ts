@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   WorkspaceTabs,
   SETTINGS_ACCESS_TAB_ID,
+  SETTINGS_AGENTS_TAB_ID,
   SETTINGS_GIT_TAB_ID,
   SETTINGS_GPG_TAB_ID,
   SETTINGS_MEMBERS_TAB_ID,
@@ -43,12 +44,12 @@ function clickRow(fixture: ComponentFixture<SettingsNav>, label: string): void {
 describe('SettingsNav', () => {
   it('lists Management/Members/Authentication, Access leaves and Engine/Providers as collapsible sections', () => {
     const fixture = render();
-    expect(labels(fixture)).toEqual(['Management', 'Members', 'Authentication', 'Access', 'SSH keys', 'Password', 'GPG keys', 'Git identity', 'Engine', 'Providers']);
+    expect(labels(fixture)).toEqual(['Management', 'Members', 'Authentication', 'Access', 'SSH keys', 'Password', 'GPG keys', 'Git identity', 'Engine', 'Providers', 'OpenCode Agents']);
   });
 
   it('shows only the pages a regular member may open, dropping emptied sections', () => {
     // Management holds only Members (admin-only), so the whole section goes;
-    // Engine holds only Providers (admin-only), so it goes too. A future
+    // Engine holds only admin-only leaves, so it goes too. A future
     // Management → Profile leaf for everyone would keep the Management header
     // here with Profile under it — the rule is per leaf, not per section.
     const fixture = render(true, false);
@@ -87,9 +88,17 @@ describe('SettingsNav', () => {
     expect(tabs.activeId()).toBe(SETTINGS_PROVIDERS_TAB_ID);
   });
 
+  it('opens the OpenCode Agents page on leaf click', () => {
+    const fixture = render();
+    const tabs = TestBed.inject(WorkspaceTabs);
+
+    clickRow(fixture, 'OpenCode Agents');
+    expect(tabs.activeId()).toBe(SETTINGS_AGENTS_TAB_ID);
+  });
+
   it('keeps Providers under its Engine section on a single-user host', () => {
     const fixture = render(false);
-    expect(labels(fixture)).toEqual(['Access', 'SSH keys', 'GPG keys', 'Git identity', 'Engine', 'Providers']);
+    expect(labels(fixture)).toEqual(['Access', 'SSH keys', 'GPG keys', 'Git identity', 'Engine', 'Providers', 'OpenCode Agents']);
   });
 
   it('folds a section from its caret without opening a page', () => {
@@ -103,7 +112,7 @@ describe('SettingsNav', () => {
     chevron.click();
     fixture.detectChanges();
 
-    expect(labels(fixture)).toEqual(['Management', 'Access', 'SSH keys', 'Password', 'GPG keys', 'Git identity', 'Engine', 'Providers']);
+    expect(labels(fixture)).toEqual(['Management', 'Access', 'SSH keys', 'Password', 'GPG keys', 'Git identity', 'Engine', 'Providers', 'OpenCode Agents']);
     expect(tabs.activeId()).toBe(before);
   });
 

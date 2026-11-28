@@ -85,6 +85,7 @@ import {
   promptScope,
   repoArg,
   resolveFixExtras,
+  resolveAgentExtras,
   resolveMcpExtras,
   resolveProviderExtras,
   resolvePromptExtras,
@@ -1152,6 +1153,21 @@ export class MorseSessionFactory {
         // by the terminal close path (see onModuleDestroy / terminal/exit).
         return this.stageProviderLogin(args);
       }
+      case 'agentStatus': {
+        this.assertProviderAdmin(user);
+        return this.agentsFor(args).status({ ...args, cwd: this.optionalCwd(context, args, policy) });
+      }
+      case 'agentSave': {
+        this.assertProviderAdmin(user);
+        const result = await this.agentsFor(args).save({
+          ...args,
+          cwd: this.optionalCwd(context, args, policy),
+        });
+        // An agent override changes the same catalogs a provider change does:
+        // re-read models/modes everywhere without a restart.
+        await this.broadcastProvidersChanged(args, user);
+        return result;
+      }
       case 'adminUsers': {
         // Every login identity, newest last — the admin page's roster.
         // Password hashes never leave this host.
@@ -1634,6 +1650,11 @@ export class MorseSessionFactory {
   /** The provider-sign-in port of the engine the command names, or the default engine's. */
   private providersFor(args?: Record<string, unknown>): NonNullable<AgentExtras['providers']> {
     return resolveProviderExtras(this.router, args?.['engine']);
+  }
+
+  /** The agent-config port of the engine the command names, or the default engine's. */
+  private agentsFor(args?: Record<string, unknown>): NonNullable<AgentExtras['agents']> {
+    return resolveAgentExtras(this.router, args?.['engine']);
   }
 
   /**

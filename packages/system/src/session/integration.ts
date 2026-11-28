@@ -67,9 +67,17 @@ export interface AgentProviderExtras {
   discover?(input: unknown): Promise<unknown>;
 }
 
+/** List one engine's agents merged with its config overrides; save one override. */
+export interface AgentConfigExtras {
+  status(input: unknown): Promise<unknown>;
+  save(input: unknown): Promise<unknown>;
+}
+
 export interface AgentExtras {
   /** Managing provider sign-ins, when the engine keeps its own auth file. */
   providers?: AgentProviderExtras;
+  /** Managing agent mode/model overrides and the default agent, when the engine has them. */
+  agents?: AgentConfigExtras;
   /** Managing MCP servers, when the engine has a config to manage. */
   mcp?: AgentMcpExtras;
   /** Editing prompt templates, when the engine loads them from files. */

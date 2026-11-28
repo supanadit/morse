@@ -19,6 +19,7 @@ import type { McpConfigScope, McpServerInput } from '@morse/protocol';
 import { OpenCodeMcp, type OpenCodeMcpStatusOptions } from './opencode-mcp.js';
 import { OpenCodePrompts } from './opencode-prompts.js';
 import { OpenCodeProviders } from './providers/open-code-providers.js';
+import { OpenCodeAgents } from './agents/open-code-agents.js';
 import {
   connectOpenCode,
   type OpenCodeConnection,
@@ -96,6 +97,10 @@ export class OpenCodeEngine extends SessionEngine implements AgentIntegration {
       api: deps.api,
       ...(deps.configDir === undefined ? {} : { configDir: deps.configDir }),
     });
+    const agents = new OpenCodeAgents({
+      api: deps.api,
+      ...(deps.configDir === undefined ? {} : { configDir: deps.configDir }),
+    });
     const extras: AgentExtras = {
       providers: {
         list: () => providers.list(),
@@ -103,6 +108,10 @@ export class OpenCodeEngine extends SessionEngine implements AgentIntegration {
         disconnect: (input) => providers.disconnect(input),
         loginCommand: (input) => providers.loginCommand(input),
         discover: (input) => providers.discover(input),
+      },
+      agents: {
+        status: (input) => agents.status(input),
+        save: (input) => agents.save(input),
       },
       // The manager owns the tree (config dir, ownership, a bot's root), so it
       // is also the one that decides which paths a fix may rewrite.

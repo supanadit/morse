@@ -438,6 +438,11 @@
         <div class="settings-scroll">
           <morse-providers-panel />
         </div>
+      } @else if (activeSettingsPage() === 'agents') {
+        <!-- The settings menu's OpenCode Agents page: default agent + per-agent mode/model. -->
+        <div class="settings-scroll">
+          <morse-agents-panel />
+        </div>
       } @else if (promptEditorOpen()) {
         <!-- Mounted on demand by the lazy import in `app.ts`, so the editor keeps
              its own chunk instead of joining the initial bundle. -->

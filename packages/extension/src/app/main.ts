@@ -246,6 +246,7 @@ async function startHost(
     ...(extras?.prompts === undefined ? {} : { prompts: extras.prompts }),
     ...(extras?.fix === undefined ? {} : { fix: extras.fix }),
     ...(extras?.providers === undefined ? {} : { providers: extras.providers }),
+    ...(extras?.agents === undefined ? {} : { agents: extras.agents }),
     mcpAvailable: extras?.mcp !== undefined && extras.cli !== undefined,
     ...(extras?.version === undefined ? {} : { piVersion: extras.version() }),
     workbenchDataDir: workbenchDataDir(context),

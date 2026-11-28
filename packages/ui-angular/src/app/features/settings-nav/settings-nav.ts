@@ -3,6 +3,7 @@ import type { TreeNode } from '@morse/ui-runtime';
 import {
   WorkspaceTabs,
   SETTINGS_ACCESS_TAB_ID,
+  SETTINGS_AGENTS_TAB_ID,
   SETTINGS_GIT_TAB_ID,
   SETTINGS_GPG_TAB_ID,
   SETTINGS_MEMBERS_TAB_ID,
@@ -14,7 +15,7 @@ import { Pane } from '../../ui/pane/pane';
 import { TreeList } from '../../ui/tree-list/tree-list';
 
 /** Which settings page a leaf opens. Groups carry none — they only fold. */
-type SettingsPage = 'members' | 'oidc' | 'access' | 'password' | 'gpg' | 'git' | 'providers';
+type SettingsPage = 'members' | 'oidc' | 'access' | 'password' | 'gpg' | 'git' | 'providers' | 'agents';
 
 /**
  * The settings menu: the left column's third face, in front while the rail's
@@ -110,9 +111,13 @@ export class SettingsNav {
         kind: 'group',
         children: [],
       },
-      // Provider credentials are host-wide and admin-managed in multi-user
-      // mode (the host refuses non-admins), so the page is admin-only.
-      leaves: [this.leaf(SETTINGS_PROVIDERS_TAB_ID, 'Providers', 'providers', 'plug', true)],
+      // Provider credentials and agent overrides are host-wide and
+      // admin-managed in multi-user mode (the host refuses non-admins), so the
+      // pages are admin-only.
+      leaves: [
+        this.leaf(SETTINGS_PROVIDERS_TAB_ID, 'Providers', 'providers', 'plug', true),
+        this.leaf(SETTINGS_AGENTS_TAB_ID, 'OpenCode Agents', 'agents', 'plug', true),
+      ],
     });
     // A section with no visible pages is gone, not an empty header. Every
     // page always sits under its section, so the tree keeps one shape
@@ -165,6 +170,8 @@ export class SettingsNav {
       this.tabs.openGitPage();
     } else if (node.data === 'providers') {
       this.tabs.openProvidersPage();
+    } else if (node.data === 'agents') {
+      this.tabs.openAgentsPage();
     }
   }
 
