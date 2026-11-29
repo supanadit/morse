@@ -194,7 +194,9 @@ export function writeOpenCodeBotConfig(botRoot: string, config: BotEngineConfig)
     default_agent: MORSE_AGENT,
     // Only what Morse owns is replaced; `plugins` and friends survive.
     providers: providersBlock(config, asRecord(file['providers']) ?? {}),
-    agents: agentsBlock(config, base['agents'], instructionPath),
+    // From `base`, the file being written: a save that does not mention MCP
+    // still allows the servers the bot already has.
+    agents: agentsBlock(config, base['agents'], instructionPath, enabledMcpServers(base)),
     instructions,
   };
   // `null` is an explicit clear; `undefined` means the caller does not know the
@@ -472,6 +474,31 @@ const isBusToolAction = (action: string): boolean =>
  */
 const FILE_TOOL_ACTIONS = new Set(['read', 'edit', 'glob', 'grep']);
 
+/**
+ * The one allow that covers every tool of an MCP server.
+ *
+ * OpenCode 2 gates an MCP tool by the action `<server>_<tool>`
+ * (opencode.ai/docs/permissions), so under the blanket deny a configured
+ * server is hidden from the model unless its server is allowed by name.
+ */
+function mcpAllow(server: string): Record<string, unknown> {
+  return { action: `${server}_*`, resource: '*', effect: 'allow' };
+}
+
+const MCP_ALLOW_ACTION = /^[A-Za-z0-9_-]+_\*$/;
+
+/** Whether an allow rule is one Morse wrote for an MCP server. */
+function isMcpAllow(action: string): boolean {
+  return MCP_ALLOW_ACTION.test(action);
+}
+
+/** The enabled servers of the `mcp` block being written, in file order. */
+function enabledMcpServers(file: Record<string, unknown>): string[] {
+  return Object.entries(asRecord(file['mcp']) ?? {}).flatMap(([name, entry]) =>
+    asRecord(entry)?.['enabled'] === false ? [] : [name],
+  );
+}
+
 /** One wizard tool as the action OpenCode gates it by, or none. */
 function actionFor(tool: string): string | undefined {
   if (tool === '*' || DROPPED_TOOL_ACTIONS.has(tool)) {
@@ -482,13 +509,17 @@ function actionFor(tool: string): string | undefined {
 
 /**
  * The agent's `permissions` ruleset for an allowed-tool list: a blanket deny,
- * then one allow per chosen tool's action (`read`, `edit`, `shell`, …), the bus
- * plugin's tools, and `external_directory` when a file tool was chosen. OpenCode
- * evaluates the rules in order and the last match wins, so the deny comes first
- * and every allow after it; one allow per action keeps a renamed pair (`write`,
- * `patch`) from writing the same rule twice.
+ * then one allow per chosen tool's action (`read`, `edit`, `shell`, …),
+ * `external_directory` when a file tool was chosen, one allow per configured MCP
+ * server, and the bus plugin's tools. OpenCode evaluates the rules in order and
+ * the last match wins, so the deny comes first and every allow after it; one
+ * allow per action keeps a renamed pair (`write`, `patch`) from writing the same
+ * rule twice.
  */
-function permissionRules(tools: readonly string[]): Record<string, unknown>[] {
+function permissionRules(
+  tools: readonly string[],
+  mcpServers: readonly string[],
+): Record<string, unknown>[] {
   const actions = new Set(tools.flatMap((tool) => actionFor(tool) ?? []));
   const allow = (action: string): Record<string, unknown> => ({
     action,
@@ -501,6 +532,7 @@ function permissionRules(tools: readonly string[]): Record<string, unknown>[] {
     ...([...actions].some((action) => FILE_TOOL_ACTIONS.has(action))
       ? [allow('external_directory')]
       : []),
+    ...mcpServers.map(mcpAllow),
     // Written in the order `migrateRules` adds them, so a repaired ruleset and
     // a fresh one for the same tools are byte-identical.
     ...BUS_TOOL_ACTIONS.map(allow),
@@ -539,11 +571,12 @@ function isGeneratedRuleset(rules: readonly unknown[]): boolean {
  * actions before OpenCode 2 renamed them, so a bot from that release allows
  * `bash` while its engine checks `shell` — every shell call is denied. The
  * translation is the same map the writer uses, plus `external_directory` for a
- * file tool, which that release never emitted, and the bus plugin's tools, which
- * no release allowed before this one. Nothing else is touched, and a ruleset
- * that already reads correctly comes back byte-identical.
+ * file tool, which that release never emitted, and the bus plugin's tools and
+ * the MCP servers' allows, which no release allowed before this one. Nothing
+ * else is touched, and a ruleset that already reads correctly comes back
+ * byte-identical.
  */
-function migrateRules(rules: readonly unknown[]): unknown[] {
+function migrateRules(rules: readonly unknown[], mcpServers: readonly string[]): unknown[] {
   const translated: unknown[] = [];
   const seen = new Set<string>();
   // A rename can make two rules identical (`write` and `patch` both edit), so
@@ -578,8 +611,24 @@ function migrateRules(rules: readonly unknown[]): unknown[] {
   const allowsExternal = translated.some(
     (rule) => asRecord(rule)?.['action'] === 'external_directory',
   );
+  // The writer's order — tools, `external_directory`, MCP servers, bus tools —
+  // so a repaired ruleset and a fresh one are byte-identical: both additions
+  // go before the first bus rule, wherever the earlier Morse put it.
+  const additions: Record<string, unknown>[] = [];
   if (allowsFileTool && !allowsExternal) {
-    translated.push({ action: 'external_directory', resource: '*', effect: 'allow' });
+    additions.push({ action: 'external_directory', resource: '*', effect: 'allow' });
+  }
+  additions.push(
+    ...mcpServers
+      .filter((server) => !translated.some((rule) => asRecord(rule)?.['action'] === `${server}_*`))
+      .map(mcpAllow),
+  );
+  if (additions.length > 0) {
+    const firstBus = translated.findIndex((rule) => {
+      const action = asRecord(rule)?.['action'];
+      return typeof action === 'string' && isBusToolAction(action);
+    });
+    translated.splice(firstBus === -1 ? translated.length : firstBus, 0, ...additions);
   }
   // A rule the reader wrote for a bus tool is left as it is: only an absent one
   // is allowed.
@@ -607,7 +656,7 @@ function migratePermissions(file: Record<string, unknown>): boolean {
   if (!Array.isArray(rules) || !isGeneratedRuleset(rules)) {
     return false;
   }
-  const next = migrateRules(rules);
+  const next = migrateRules(rules, enabledMcpServers(file));
   if (JSON.stringify(next) === JSON.stringify(rules)) {
     return false;
   }
@@ -631,6 +680,7 @@ function agentsBlock(
   config: BotEngineConfig,
   existing: unknown,
   instructionPath: string,
+  mcpServers: readonly string[],
 ): Record<string, unknown> {
   const own = asRecord(asRecord(existing)?.[MORSE_AGENT]);
   const written: Record<string, unknown> = {
@@ -640,9 +690,12 @@ function agentsBlock(
       system: config.persona,
       instructions: instructionEntries(own?.['instructions'], instructionPath),
       // OpenCode expresses tool access as a `permissions` ruleset on the agent:
-      // deny everything, then allow the tools the reader chose. An empty list
-      // leaves just the deny, which is "no tools".
-      ...(config.tools === undefined ? {} : { permissions: permissionRules(config.tools) }),
+      // deny everything, then allow the tools the reader chose and the MCP
+      // servers the bot has. An empty list leaves the deny and what is always
+      // allowed, which is "no tools of its own".
+      ...(config.tools === undefined
+        ? {}
+        : { permissions: permissionRules(config.tools, mcpServers) }),
     },
   };
   for (const subagent of config.subagents ?? []) {
@@ -688,7 +741,8 @@ export const openCodeBotLayout: BotEngineLayout = {
     // every allow, translated from the action it was written as. A config an
     // earlier Morse wrote still says `bash`, and `external_directory` is an
     // action rather than a tool, so it must never come back as one. The bus
-    // plugin's tools are Morse's, not a choice the form shows.
+    // plugin's tools and the MCP servers' allows are Morse's, not a choice the
+    // form shows.
     const rules = Array.isArray(own['permissions']) ? (own['permissions'] as unknown[]) : undefined;
     const allowed = rules?.flatMap((rule) => {
       const record = asRecord(rule) ?? {};
@@ -697,7 +751,8 @@ export const openCodeBotLayout: BotEngineLayout = {
         record['effect'] !== 'allow' ||
         typeof action !== 'string' ||
         action === 'external_directory' ||
-        isBusToolAction(action)
+        isBusToolAction(action) ||
+        isMcpAllow(action)
       ) {
         return [];
       }
@@ -738,7 +793,9 @@ export const openCodeBotLayout: BotEngineLayout = {
    * - a ruleset it generated with the wizard's tool names is translated to the
    *   permission actions OpenCode 2 checks, so `bash` becomes `shell` and a file
    *   tool also gets `external_directory`, and the bus plugin's tools are
-   *   allowed, so a bot can reach its teammates and its humans;
+   *   allowed, so a bot can reach its teammates and its humans; each configured
+   *   MCP server is allowed by name too, because OpenCode gates its tools as
+   *   `<server>_<tool>` and the blanket deny hid every one of them;
    * - the bot-bus instruction is written and named on the bot agent, so a bot
    *   from before the habit existed gets it without a trip through the wizard;
    * - the user-space shell plugin is installed, which is what lets a bot's

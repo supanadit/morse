@@ -871,6 +871,79 @@ const busAllows = ['bot_list', 'bot_send', 'human_list', 'human_send'].map((acti
     ]);
   });
 
+  it('allows the tools of each configured MCP server, which OpenCode gates as <server>_<tool>', () => {
+    const mcpServers = [
+      { name: 'tavily', type: 'http' as const, url: 'https://mcp.tavily.com/mcp' },
+      { name: 'context7', type: 'http' as const, url: 'https://mcp.context7.com/mcp' },
+      { name: 'off', type: 'http' as const, url: 'https://example.com/mcp', enabled: false },
+    ];
+    const rules = () =>
+      (
+        JSON.parse(readFileSync(openCodeConfigPath(botRoot), 'utf8')) as {
+          agents: Record<string, Record<string, unknown>>;
+        }
+      ).agents['morse']?.['permissions'];
+
+    writeOpenCodeBotConfig(botRoot, { ...config, tools: ['read'], mcpServers });
+    // Under the blanket deny a server the reader configured was hidden from
+    // the model, because OpenCode checks each of its tools as `<server>_<tool>`.
+    expect(rules()).toEqual([
+      { action: '*', resource: '*', effect: 'deny' },
+      { action: 'read', resource: '*', effect: 'allow' },
+      { action: 'external_directory', resource: '*', effect: 'allow' },
+      { action: 'tavily_*', resource: '*', effect: 'allow' },
+      { action: 'context7_*', resource: '*', effect: 'allow' },
+      ...busAllows,
+    ]);
+    // The servers are not a tool the form shows.
+    expect(openCodeBotLayout.read(botRoot).tools).toEqual(['read']);
+
+    // A save that does not mention MCP keeps the servers, so it keeps their allows.
+    writeOpenCodeBotConfig(botRoot, { ...config, tools: ['shell'] });
+    expect(rules()).toEqual([
+      { action: '*', resource: '*', effect: 'deny' },
+      { action: 'shell', resource: '*', effect: 'allow' },
+      { action: 'tavily_*', resource: '*', effect: 'allow' },
+      { action: 'context7_*', resource: '*', effect: 'allow' },
+      ...busAllows,
+    ]);
+  });
+
+  it('repairs a generated ruleset so the MCP servers a bot already has are allowed', () => {
+    writeOpenCodeBotConfig(botRoot, {
+      ...config,
+      tools: ['read'],
+      mcpServers: [{ name: 'tavily', type: 'http', url: 'https://mcp.tavily.com/mcp' }],
+    });
+    const path = openCodeConfigPath(botRoot);
+    const file = JSON.parse(readFileSync(path, 'utf8')) as {
+      agents: Record<string, Record<string, unknown>>;
+    };
+    // What an earlier Morse wrote: no MCP allow under the blanket deny.
+    file.agents['morse']!['permissions'] = [
+      { action: '*', resource: '*', effect: 'deny' },
+      { action: 'read', resource: '*', effect: 'allow' },
+      ...busAllows,
+    ];
+    writeFileSync(path, JSON.stringify(file));
+
+    openCodeBotLayout.repair?.(botRoot);
+
+    const repaired = JSON.parse(readFileSync(path, 'utf8')) as {
+      agents: Record<string, Record<string, unknown>>;
+    };
+    expect(repaired.agents['morse']?.['permissions']).toEqual([
+      { action: '*', resource: '*', effect: 'deny' },
+      { action: 'read', resource: '*', effect: 'allow' },
+      { action: 'external_directory', resource: '*', effect: 'allow' },
+      { action: 'tavily_*', resource: '*', effect: 'allow' },
+      ...busAllows,
+    ]);
+    const first = readFileSync(path, 'utf8');
+    openCodeBotLayout.repair?.(botRoot);
+    expect(readFileSync(path, 'utf8')).toBe(first);
+  });
+
   it('keeps unrelated keys and an mcp entry unknown field', () => {
     writeOpenCodeBotConfig(botRoot, {
       ...config,

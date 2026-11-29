@@ -287,7 +287,9 @@ The ruleset is generated from the checklist every time the wizard saves: a blank
 per chosen tool, so a resource-scoped rule hand-added to `opencode.json` is flattened by that save. Morse's
 own bus tools (`bot_list`, `bot_send`, `human_list`, `human_send`) are allowed in every generated ruleset
 regardless of the checklist: under the blanket deny alone they were hidden from the model, which then went
-looking for another way to reach a teammate.
+looking for another way to reach a teammate. For the same reason every MCP server the bot has is allowed
+by name (`tavily_*`, `context7_*`): OpenCode checks each MCP tool as `<server>_<tool>`, so without that
+allow a connected server's tools never reached the model.
 
 What Morse keeps out of your own tree is the engine's config and data roots: OpenCode's config
 (`<bot>/config`), and its auth, database, sessions and logs (`<bot>/sessions`). Morse points both roots
@@ -313,8 +315,9 @@ they are still plaintext on disk in its private directory and come back to the b
 bot, so treat them like the API keys you paste into a provider.
 
 Bots created before this update are repaired on the next host start: they gain the shell plugin, the bus
-tools in their ruleset, and, where their generated ruleset still uses the old tool names, the correct
-permission actions — so their shell and external-path file access start working without being recreated.
+tools and an allow per configured MCP server in their ruleset, and, where their generated ruleset still
+uses the old tool names, the correct permission actions — so their shell, their MCP tools and
+external-path file access start working without being recreated.
 
 ## Interface preferences
 
