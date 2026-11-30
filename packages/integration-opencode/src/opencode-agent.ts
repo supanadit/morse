@@ -1121,6 +1121,12 @@ export class OpenCodeAgent extends Session {
    * boundaries. The `announced` set makes the two sources idempotent:
    * whichever sees a request first is the one that shows it once.
    *
+   * The lists are also the authority on what is *gone*: a request answered on
+   * another device or host leaves no reply on this stream, so anything shown
+   * before and no longer listed is settled here (`agent/interaction-settled`),
+   * and every attached view drops it. A list that could not be read reconciles
+   * nothing — a transient failure must not dismiss a live question.
+   *
    * 1.x lists typed forms as `question`s on its own endpoint; 2.x lists
    * them as `form`s. Permissions share the endpoint on both wires.
    */
@@ -1132,33 +1138,41 @@ export class OpenCodeAgent extends Session {
       return this.syncing;
     }
     const session = encodeURIComponent(this.engineId);
+    // The snapshot is taken before the reads: a request announced live while
+    // they were in flight is newer than the lists and must not be reconciled
+    // away by an answer that lands just after.
+    const known = new Set(this.announced);
     const run = Promise.all([
       (this.engineMajor === 1
         ? this.api.get<ApiQuestion[]>(`/session/${session}/question`)
         : this.api.get<ApiForm[]>(`/session/${session}/form`)
-      ).catch((error: unknown): ApiQuestion[] | ApiForm[] => {
-        this.log.debug('Could not list OpenCode forms', { error });
-        return [];
-      }),
+      )
+        .then((rows) => ({ rows: [...rows], read: true }))
+        .catch((error: unknown) => {
+          this.log.debug('Could not list OpenCode forms', { error });
+          return { rows: [] as ApiQuestion[] | ApiForm[], read: false };
+        }),
       this.api
         .get<ApiPermissionRequest[]>(`/session/${session}/permission`)
-        .catch((error: unknown): ApiPermissionRequest[] => {
+        .then((rows) => ({ rows: [...rows], read: true }))
+        .catch((error: unknown) => {
           this.log.debug('Could not list OpenCode permission requests', {
             error,
           });
-          return [];
+          return { rows: [] as ApiPermissionRequest[], read: false };
         }),
     ])
       .then(([forms, permissions]) => {
         if (this.disposed) {
           return;
         }
+        const live = new Set<string>();
         // A resumed session can list a form shell with no `fields` array —
         // the same shape that killed the host on `form.created`. There is
         // nothing to answer, so skip it instead of announcing an empty
         // dialog (`toFormRequest` never throws, this skips the noise too).
         // On 1.x the same endpoint lists `question`s, answered in order.
-        for (const form of Array.isArray(forms) ? forms : []) {
+        for (const form of forms.rows) {
           if (this.engineMajor === 1) {
             const question = form as unknown as ApiQuestion;
             if (typeof question?.id !== 'string' || !Array.isArray(question?.questions)) {
@@ -1168,6 +1182,7 @@ export class OpenCodeAgent extends Session {
             if (request === undefined) {
               continue;
             }
+            live.add(question.id);
             this.questions.set(question.id, question);
             this.announce(request, 'form');
             continue;
@@ -1182,13 +1197,23 @@ export class OpenCodeAgent extends Session {
           if (request.fields.length === 0) {
             continue;
           }
+          live.add(request.requestId);
           this.announce(request, 'form');
         }
-        for (const permission of Array.isArray(permissions) ? permissions : []) {
+        for (const permission of permissions.rows) {
           if (typeof (permission as ApiPermissionRequest | undefined)?.id !== 'string') {
             continue;
           }
-          this.announce(toPermissionRequest(permission), 'permission');
+          const request = toPermissionRequest(permission);
+          live.add(request.requestId);
+          this.announce(request, 'permission');
+        }
+        if (forms.read && permissions.read) {
+          for (const requestId of known) {
+            if (!live.has(requestId)) {
+              this.forget(requestId);
+            }
+          }
         }
       })
       .finally(() => {
@@ -1213,14 +1238,18 @@ export class OpenCodeAgent extends Session {
     this.emit({ type: 'agent/interaction', at: Date.now(), request });
   }
 
-  /** Releases a request another client settled. */
+  /** Releases a request another client settled, and tells every view it is gone. */
   private forget(requestId: string | undefined): void {
     if (requestId === undefined) {
       return;
     }
-    this.announced.delete(requestId);
+    // Only a request this agent actually announced has a card to dismiss.
+    const shown = this.announced.delete(requestId);
     this.pending.delete(requestId);
     this.questions.delete(requestId);
+    if (shown) {
+      this.emit({ type: 'agent/interaction-settled', at: Date.now(), requestId });
+    }
   }
 
   /** Folds one streamed event into state and the transcript. */
@@ -1279,6 +1308,14 @@ export class OpenCodeAgent extends Session {
     // event happened to wake them.
     if (mapped.state !== undefined || event.type === 'stream.fatal') {
       this.emitState(event.created);
+    }
+    // A form the mapper could not read is a question the reader will never see:
+    // the tool waits for an answer nobody can give. Say so in the host log, so
+    // the next "spinner with no card" has a reason beside it.
+    if (event.type === 'form.created' && mapped.events.length === 0) {
+      this.log.warn('OpenCode created a form Morse could not read; no dialog is shown', {
+        event,
+      });
     }
     for (const mappedEvent of mapped.events) {
       if (mappedEvent.type === 'agent/interaction') {

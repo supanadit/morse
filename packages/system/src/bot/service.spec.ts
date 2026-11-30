@@ -3622,8 +3622,10 @@ describe('BotService bus', () => {
     const { adapter, service } = harness({
       script: ({ bot, prompt }) => {
         // Sigil's own turn in its DM is held so the test can send from inside
-        // it; a turn answering a teammate replies at once.
-        const own = !prompt.startsWith('[From ');
+        // it; a turn answering a teammate, or the room's own last word coming
+        // back from a thread, replies at once.
+        const own =
+          !prompt.startsWith('[From ') && !prompt.startsWith('[Your own last turn');
         return bot === 'sigil'
           ? { text: 'sigil here', hold: own }
           : { text: '@sigil loom here' };
@@ -4083,12 +4085,19 @@ describe('BotService answers', () => {
     await settle(service, 'dm-sigil');
   });
 
-  it('leaves an ask a bot made inside the thread in the thread', async () => {
+  it('hands the room’s own last word in a thread back to the person', async () => {
     const { root, adapter, service } = harness({
       script: ({ bot, prompt }) => {
         if (bot === 'sigil') {
-          // Sigil's own turn in its DM is held; its turn in the thread answers Loom.
-          return prompt.startsWith('[From ') ? { text: 'sigil answers' } : { text: 'held', hold: true };
+          // The wake is the room's own words, so the room's bot says the
+          // outcome to the person; the other two turns are the held DM turn
+          // and the thread answer Loom asked for.
+          if (prompt.startsWith('[Your own last turn')) {
+            return { text: 'the fix is in' };
+          }
+          return prompt.startsWith('[From ')
+            ? { text: 'sigil answers' }
+            : { text: 'held', hold: true };
         }
         // Loom asks Sigil back by name, from inside the thread.
         return { text: '@sigil my view?' };
@@ -4102,20 +4111,27 @@ describe('BotService answers', () => {
     await settle(service, thread);
     await settle(service, 'dm-sigil');
 
-    // The ask Loom made back was made inside the thread, so Sigil's answer
-    // belongs there. No wake follows: Sigil is the room's own bot and cannot be
-    // woken by its own words, so the room is told the answer in a note instead.
+    // The exchange ended with the room's own bot, and that answer is what the
+    // person was waiting on: the wake climbs to the DM instead of the answer
+    // landing as a note. The person's room only ever sees its own bot speak.
+    const reply = deliveriesOf(root, 'dm-sigil').find((row) => row.kind === 'reply');
+    expect(reply).toMatchObject({ to: 'sigil', kind: 'reply', answer: 'sigil answers' });
     expect(
-      service.transcript('dm-sigil').filter((entry) => entry.text.includes('private thread')),
+      service
+        .transcript('dm-sigil')
+        .filter((entry) => entry.author.role === 'system'),
     ).toEqual([]);
-    expect(deliveriesOf(root, 'dm-sigil').filter((row) => row.kind === 'reply')).toEqual([]);
     expect(service.transcript(thread).map((entry) => entry.text)).toContain('sigil answers');
     expect(
       service
         .transcript('dm-sigil')
-        .filter((entry) => entry.author.role === 'system')
+        .filter((entry) => entry.author.role === 'bot')
         .map((entry) => entry.text),
-    ).toEqual(["Sigil's answer came back: sigil answers"]);
+    ).toContain('the fix is in');
+    // The prompt names the words as the bot's own, never as another bot's.
+    const prompt = gatewayFor(adapter, 'sigil').prompts.at(-1) ?? '';
+    expect(prompt).toContain('[Your own last turn in the private thread');
+    expect(prompt).toContain('You wrote:\n\nsigil answers');
   });
   it('leaves a group answer alone', async () => {
     const { root, adapter, service } = harness({

@@ -335,6 +335,27 @@ describe('reduceSessionView', () => {
     expect(ready(dropped).hostEpoch).toBe(1);
   });
 
+  it('drops a held interaction on the handshake, before the host offers a live one', () => {
+    const withCard = reduceSessionView(
+      reduceSessionView(createInitialView(), {
+        type: 'interaction/request',
+        payload: { requestId: 'req-1', kind: 'confirm', title: 'Proceed?', message: 'Go?' },
+      }),
+      {
+        type: 'host/ready',
+        payload: {
+          protocolVersion: PROTOCOL_VERSION,
+          user: null,
+          capabilities: {} as HostCapabilities,
+          state: createInitialView().state,
+        },
+      },
+    );
+    // The host re-sends a request that is still pending right after ready; a
+    // device whose connection was away must not keep the old card meanwhile.
+    expect(withCard.pendingInteraction).toBeNull();
+  });
+
   it('appends text and thinking deltas to the same item', () => {
     const view = createInitialView();
     const withItem = reduceSessionView(view, {

@@ -16,6 +16,17 @@ describe('toFormRequest', () => {
     } as never);
     expect(request.fields.map((field) => field.key)).toEqual(['a']);
   });
+
+  it('reads a 2.x `neq` condition as a not-equals, not as equals', () => {
+    const request = toFormRequest({
+      id: 'f3',
+      fields: [
+        { key: 'a', type: 'string' },
+        { key: 'b', type: 'string', when: [{ key: 'a', op: 'neq', value: 'no' }] },
+      ],
+    });
+    expect(request.fields[1]?.when).toEqual({ field: 'a', notEquals: 'no' });
+  });
 });
 
 describe('toPermissionRequest', () => {

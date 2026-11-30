@@ -5,6 +5,7 @@ import type { AgentEvent } from '@morse/agent';
 import type { HostToClientMessage, SharedComposerState } from '@morse/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ComposerHub } from './composer-hub.js';
+import { readDrafts, saveDrafts } from './workbench-store.js';
 import { silentLogger } from '../logger.js';
 
 type Tagged = { sessionKey: string; event: AgentEvent };
@@ -566,6 +567,35 @@ describe('ComposerHub', () => {
       text: 'half a thought',
       origin: '',
     });
+  });
+
+  it('drops the relayed text when the message it held is sent', () => {
+    const test = setup();
+    dir = test.dataDir;
+    hub = test.hub;
+
+    test.hub.setDraft({ sessionId: 's1', text: 'send me', origin: 'page-a' });
+    // The persisted file is what a reloading device restores over empty memory.
+    saveDrafts(test.dataDir, {
+      version: 1,
+      data: { texts: { s1: 'send me' }, attachments: {} },
+    });
+    test.emitted.length = 0;
+    test.hub.clearDraft('s1');
+
+    // Every device is told, with an empty text: a new one that connects after
+    // this must not open on a line the conversation already answered.
+    expect(test.emitted).toContainEqual({
+      type: 'composer/draft',
+      payload: { sessionId: 's1', text: '', origin: '' },
+    });
+    expect(test.hub.snapshot().drafts).not.toContainEqual(
+      expect.objectContaining({ sessionId: 's1' }),
+    );
+    const persisted = readDrafts(test.dataDir) as
+      | { data?: { texts?: Record<string, string> } }
+      | undefined;
+    expect(persisted?.data?.texts?.['s1']).toBeUndefined();
   });
 
   it('pauses a failed item instead of retrying it on every settle', async () => {

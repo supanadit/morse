@@ -1431,6 +1431,9 @@ export class HostSessionController {
     }
     const key = this.activeKey;
     if (key) {
+      // The words were sent from this conversation: the host forgets them, so a
+      // device that connects later cannot open on a line already answered.
+      this.options.services.composer?.clearDraft(key);
       // The transcript shows the message with its attachments: the pins and
       // images stay chips on the user item, whatever a later reload replays.
       this.options.transcripts.userPrompt(key, text, images, pins);
@@ -2184,6 +2187,12 @@ export class HostSessionController {
       await this.handleInteraction(sessionKey, event.request);
       return;
     }
+    // The engine settled it somewhere this host cannot see (another client,
+    // another host): drop it here, and every attached view dismisses with it.
+    if (event.type === 'agent/interaction-settled') {
+      this.interactions.settle(event.requestId);
+      return;
+    }
     // Which model writes the next answer is transcript content, not view chrome:
     // the reader switches mid-conversation, so every state report is fed in
     // before the branch below decides whether this session is in front.
@@ -2627,7 +2636,11 @@ export class HostSessionController {
     // picks instead of the defaults.
     this.emitDraftCards();
     // A device that joins while a question is already pending shows it in its
-    // own single slot; the answer still goes to the session that asked.
+    // own single slot; the answer still goes to the session that asked. The
+    // client dropped its slot with `host/ready`, so forget what this controller
+    // last showed and offer the live one again — a request the engine settled
+    // while the device was away is never re-sent, because it is no longer here.
+    this.shownInteractionId = undefined;
     this.syncInteraction();
   }
 

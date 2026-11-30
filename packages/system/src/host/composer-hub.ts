@@ -14,7 +14,7 @@ import type {
 } from '@morse/protocol';
 import type { MorseLogger } from '../logger.js';
 import { AgentUnavailableError } from '../errors.js';
-import { readComposer, saveComposer } from './workbench-store.js';
+import { readComposer, readDrafts, saveComposer, saveDrafts } from './workbench-store.js';
 
 /** The one chat surface the hub needs; `ChatService` satisfies it. */
 export interface ComposerChat {
@@ -159,13 +159,59 @@ export class ComposerHub {
     if (draft.sessionId.length === 0) {
       return;
     }
-    this.texts.set(draft.sessionId, draft.text);
+    // An empty relay is the sender's own clear: keep it out of the snapshot so
+    // a joining device is never offered a key that holds nothing.
+    if (draft.text.length === 0) {
+      this.texts.delete(draft.sessionId);
+      this.forgetPersistedDraft(draft.sessionId);
+    } else {
+      this.texts.set(draft.sessionId, draft.text);
+    }
     this.broadcast({ type: 'composer/draft', payload: draft });
   }
 
+  /**
+   * The words left the composer because they were sent: forget the stored text
+   * and tell every device. Server-side, because the page that sent them can
+   * close before its own clear reaches here, and the next device would then
+   * open on a line the conversation has already answered.
+   */
+  clearDraft(sessionId: string): void {
+    const had = this.texts.delete(sessionId);
+    const forgot = this.forgetPersistedDraft(sessionId);
+    if (!had && !forgot) {
+      return;
+    }
+    this.broadcast({
+      type: 'composer/draft',
+      payload: { sessionId, text: '', origin: '' },
+    });
+  }
+
+  /**
+   * The drafts file is restored over empty memory by a device that reloads, so
+   * a sent line must leave it too — not only the live relay. The host owns the
+   * file and the envelope, so the frontend's own shape is preserved untouched.
+   * Answers whether anything was removed.
+   */
+  private forgetPersistedDraft(sessionId: string): boolean {
+    const snapshot = readDrafts(this.options.dataDir);
+    const data = snapshot?.data;
+    if (data === null || typeof data !== 'object') {
+      return false;
+    }
+    const texts = (data as { texts?: unknown }).texts;
+    if (texts === null || typeof texts !== 'object' || !(sessionId in texts)) {
+      return false;
+    }
+    const next = { ...(texts as Record<string, string>) };
+    delete next[sessionId];
+    saveDrafts(this.options.dataDir, { ...snapshot, data: { ...data, texts: next } });
+    return true;
+  }
+
   /** One queue request from any client. */
-  handle(command: SharedComposerCommand): void {
-    switch (command.action) {
+  handle(command: SharedComposerCommand): void {    switch (command.action) {
       case 'enqueue':
         this.enqueue(command.sessionId, command.item);
         return;

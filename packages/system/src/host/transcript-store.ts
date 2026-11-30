@@ -253,7 +253,11 @@ export function bindTranscriptsToRegistry(
   // (`agent/interaction`) and liveness (`agent/ready`) are not transcript
   // content, and the model rides beside the transcript, as in the controller.
   const detachLive = registry.subscribe(({ sessionKey, event }) => {
-    if (event.type === 'agent/ready' || event.type === 'agent/interaction') {
+    if (
+      event.type === 'agent/ready' ||
+      event.type === 'agent/interaction' ||
+      event.type === 'agent/interaction-settled'
+    ) {
       return;
     }
     if (event.type === 'agent/state') {

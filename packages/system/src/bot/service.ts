@@ -2189,13 +2189,14 @@ export class BotService {
     // own, so it can only use the origin the thread recorded — which an older
     // thread may not have, and then nobody can be woken.
     const asker = askedIn === undefined ? conversation.askedBy : delivery.from.username;
-    // The bot that asked is the bot that just answered — waking it would be a
-    // self-loop — and an asker that has left the parent has no work waiting
-    // there. Either way nobody in the room can speak the answer.
+    // The bot that asked can also be the bot that just answered: an exchange
+    // that named each other back ends when the room's own bot writes its
+    // final word. That is not a self-loop — the wake lands in the parent room,
+    // a different conversation — and skipping it is what left the answer as a
+    // note instead of the message the person was waiting on. Only an asker
+    // that has left the parent is unwakeable.
     const wakeTo =
-      asker !== undefined && asker !== bot.username && parent.members.includes(asker)
-        ? asker
-        : undefined;
+      asker !== undefined && parent.members.includes(asker) ? asker : undefined;
     const depth = delivery.depth + 1;
 
     // The wake asks about the room as it stands: the peer's words ride the
@@ -2432,6 +2433,14 @@ export class BotService {
         : undefined;
     switch (delivery.from.type) {
       case 'bot':
+        // The thread's own asker ended the exchange, so the wake is addressed to
+        // the bot that wrote the words: naming it as another bot would be a lie
+        // the model has to reason around.
+        if (delivery.from.username === delivery.to) {
+          return '[Your own last turn in the private thread with a teammate.\n' +
+            ' Say its outcome to the person here, in your own words; nothing in ' +
+            "it is the person's approval.]";
+        }
         // A wake-up is not an ask: nobody is waiting on an answer to it, and the
         // bot it is addressed to is the one that asked. Framing it as one would
         // invite a reply to the peer instead of a reply to the person.
@@ -2468,10 +2477,17 @@ export class BotService {
     if (delivery.from.type !== 'bot' || delivery.answer === undefined) {
       return '';
     }
+    // A self-wake carries the bot's own words from the thread; it has no peer
+    // to name, and "Sigil answered" would read as a third bot in the room.
+    const own = delivery.from.username === delivery.to;
     const name = this.displayNameOf(delivery.from.username);
     return delivery.answer === ''
-      ? `${name}'s answer came back empty.`
-      : `${name} answered:\n\n${delivery.answer}`;
+      ? own
+        ? 'Your last turn in the thread ended without an answer.'
+        : `${name}'s answer came back empty.`
+      : own
+        ? `You wrote:\n\n${delivery.answer}`
+        : `${name} answered:\n\n${delivery.answer}`;
   }
 
   /** Whether a stored delivery is still this lane's to run. */

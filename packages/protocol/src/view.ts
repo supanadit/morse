@@ -129,6 +129,12 @@ export function reduceSessionView(view: SessionView, message: HostToClientMessag
         user: message.payload.user,
         state: message.payload.state,
         frontend: message.payload.frontend ?? view.frontend,
+        // The handshake is the host's authoritative snapshot. Whatever card a
+        // kept-alive view held belongs to the connection that was lost; the
+        // host re-offers a still-pending request right after this message, so
+        // dropping the slot here is what keeps a reconnect from showing a
+        // question that was answered while this device was away.
+        pendingInteraction: null,
       };
     }
     case 'session/state':

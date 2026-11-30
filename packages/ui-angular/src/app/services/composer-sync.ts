@@ -126,6 +126,14 @@ export class ComposerSync {
     const existing = this.draftTimers.get(owner);
     if (existing !== undefined) {
       clearTimeout(existing);
+      this.draftTimers.delete(owner);
+    }
+    // An empty draft means the words left the box: send it at once, not after
+    // the typing pause. A send followed by a closed tab would otherwise drop
+    // the clear with the timer, and the host would keep a sent line as a draft.
+    if (text.length === 0) {
+      this.morse.composerDraft({ sessionId: owner, text, origin: this.origin });
+      return;
     }
     this.draftTimers.set(
       owner,

@@ -144,6 +144,19 @@ export interface AgentInteractionEvent extends AgentEventBase {
   request: AgentInteractionRequest;
 }
 
+/**
+ * A request the engine had announced is no longer pending.
+ *
+ * The answer may have come from another host, another device's engine, or the
+ * engine's own TUI, so the reader's own host never saw a reply. The engine is
+ * the source of truth: a reconciling poll says what is still waiting, and this
+ * event tells every attached view to drop what it still shows.
+ */
+export interface AgentInteractionSettledEvent extends AgentEventBase {
+  type: 'agent/interaction-settled';
+  requestId: string;
+}
+
 /** Something the reader should see, not as transcript content. */
 export interface AgentNoticeEvent extends AgentEventBase {
   type: 'agent/notice';
@@ -183,6 +196,7 @@ export type AgentEvent =
   | AgentChildEvent
   | AgentRunEndEvent
   | AgentInteractionEvent
+  | AgentInteractionSettledEvent
   | AgentNoticeEvent
   | AgentCompactionEvent
   | AgentFatalEvent;

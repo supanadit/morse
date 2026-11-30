@@ -36,7 +36,7 @@ export interface ApiFormField {
   maximum?: number;
   default?: unknown;
   required?: boolean;
-  when?: { key: string; value: unknown; op: 'eq' | 'ne' }[];
+  when?: { key: string; value: unknown; op: 'eq' | 'ne' | 'neq' }[];
   /** An `external` field's browser URL, and whether the list allows custom answers. */
   url?: string;
   custom?: boolean;
@@ -270,7 +270,8 @@ function conditionOf(field: ApiFormField): AgentFormCondition | undefined {
   if (value === undefined) {
     return undefined;
   }
-  return condition.op === 'ne'
+  // 2.x spells "not equals" `neq`; 1.x-era payloads wrote `ne`.
+  return condition.op === 'ne' || condition.op === 'neq'
     ? { field: condition.key, notEquals: value }
     : { field: condition.key, equals: value };
 }

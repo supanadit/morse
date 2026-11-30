@@ -1078,6 +1078,17 @@ export class ChatComposer {
     this.sync.draft(this.drafts.pinnedKey() ?? this.tabs.composerKey(), text);
   }
 
+  /**
+   * Empties the box and tells the other devices at once. Every path that sends
+   * or consumes the words goes through here: a sent line that the host still
+   * holds as a draft would otherwise come back on the next device, staler than
+   * the conversation it was sent to.
+   */
+  private clearDraft(): void {
+    this.drafts.setText('');
+    this.relayDraft('');
+  }
+
   protected onKeydown(event: KeyboardEvent): void {
     // While the slash palette is open it owns the navigation keys. Enter runs the
     // highlighted row, Tab inserts it, and Escape puts the token back the way it
@@ -1235,7 +1246,7 @@ export class ChatComposer {
       this.promptInput()?.nativeElement.focus();
       return;
     }
-    this.drafts.setText('');
+    this.clearDraft();
     this.syncInputValue();
     // The line left: an `@` list still open would be filtering text that is gone.
     this.pickerOpen.set(false);
@@ -1271,7 +1282,7 @@ export class ChatComposer {
     // riding along as a prompt.
     const instructions = compactInstructions(value);
     if (instructions !== undefined) {
-      this.drafts.setText('');
+      this.clearDraft();
       this.shell.requestCompact(instructions, this.tabs.composerKey());
       return;
     }
@@ -1279,7 +1290,7 @@ export class ChatComposer {
     // not a prompt pi can run — the TUI keeps those commands out of the wire.
     const builtin = builtinName(value);
     if (builtin) {
-      this.drafts.setText('');
+      this.clearDraft();
       this.runBuiltin(builtin);
       return;
     }
@@ -1294,7 +1305,7 @@ export class ChatComposer {
         (candidate) => candidate.source === 'builtin' && candidate.name === typedName,
       );
       if (piBuiltin) {
-        this.drafts.setText('');
+        this.clearDraft();
         this.runPiBuiltin(piBuiltin, typedArgument);
         return;
       }
@@ -1343,8 +1354,7 @@ export class ChatComposer {
       this.morse.prompt(value, mode === 'followUp' ? 'new' : mode, images, pins, owner);
     }
     this.attachments.setLivePreview(null);
-    this.drafts.setText('');
-    this.relayDraft('');
+    this.clearDraft();
   }
 
   /** Puts a queued follow-up back in the composer, attachments and all. */
@@ -1899,7 +1909,7 @@ export class ChatComposer {
             // The template declares arguments: a bare `/name` would leave them
             // empty, so collect them — and any extra — in the form first.
             this.stripSlashToken();
-            this.drafts.setText('');
+            this.clearDraft();
             this.closePalette();
             this.openTemplate({ name, description: command.description, form });
             return;
@@ -1908,7 +1918,7 @@ export class ChatComposer {
           // `/name`: a template added after spawn is not in pi's cache, and an
           // edited body must reach the agent without a pi reload.
           this.stripSlashToken();
-          this.drafts.setText('');
+          this.clearDraft();
           this.closePalette();
           this.sendTemplate(readPromptTemplate(command.template).body);
           return;
@@ -1917,7 +1927,7 @@ export class ChatComposer {
         // templates server-side, so the bare `/name` is the whole prompt; pending
         // attachments belong to the user's next one.
         this.stripSlashToken();
-        this.drafts.setText('');
+        this.clearDraft();
         this.closePalette();
         this.morse.prompt(`/${name}`, this.streaming() ? 'steer' : 'new');
         return;
@@ -1952,7 +1962,7 @@ export class ChatComposer {
     if (form !== undefined && args.length === 0) {
       // The template declares arguments and a bare `/name` would leave them
       // empty, so collect them — and any extra — in the form first.
-      this.drafts.setText('');
+      this.clearDraft();
       this.syncInputValue();
       this.openTemplate({ name, description: command.description, form });
       return 'form';

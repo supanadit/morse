@@ -1536,6 +1536,81 @@ describe('OpenCodeAgent', () => {
     await agent.dispose();
   });
 
+  it('settles a form the engine no longer lists, so no device keeps a stale card', async () => {
+    const { agent, stream, events } = await harness();
+    stream.emit('ses_1', {
+      type: 'form.created',
+      data: {
+        form: {
+          id: 'frm_stale',
+          sessionID: 'ses_1',
+          title: 'Name?',
+          fields: [{ key: 'a', title: 'A', type: 'string' }],
+        },
+      },
+      created: 31,
+    });
+    expect(
+      events.some(
+        (event) =>
+          event.type === 'agent/interaction' && event.request.requestId === 'frm_stale',
+      ),
+    ).toBe(true);
+
+    // Another host or the engine's own TUI answered it, and this stream never
+    // saw the reply. The pending list is the authority: the next reconcile says
+    // it is gone, and the host can dismiss every card.
+    stream.emit('ses_1', { type: 'stream.connected', data: {} });
+    for (
+      let tick = 0;
+      tick < 50 &&
+      !events.some(
+        (event) =>
+          event.type === 'agent/interaction-settled' &&
+          event.requestId === 'frm_stale',
+      );
+      tick += 1
+    ) {
+      await Promise.resolve();
+    }
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'agent/interaction-settled', requestId: 'frm_stale' }),
+    );
+    await agent.dispose();
+  });
+
+  it('keeps a live form when the pending list cannot be read', async () => {
+    const fallback = defaultHandler();
+    const { agent, stream, events } = await harness({
+      handler: (method, path, query, body) => {
+        if (method === 'GET' && path.endsWith('/form')) {
+          return Promise.reject(new Error('stream down'));
+        }
+        return fallback(method, path, query, body);
+      },
+    });
+    stream.emit('ses_1', {
+      type: 'form.created',
+      data: {
+        form: {
+          id: 'frm_live',
+          sessionID: 'ses_1',
+          title: 'Name?',
+          fields: [{ key: 'a', title: 'A', type: 'string' }],
+        },
+      },
+      created: 32,
+    });
+
+    stream.emit('ses_1', { type: 'stream.connected', data: {} });
+    for (let tick = 0; tick < 20; tick += 1) {
+      await Promise.resolve();
+    }
+    // A transient failure must not dismiss a question the reader can still see.
+    expect(events.some((event) => event.type === 'agent/interaction-settled')).toBe(false);
+    await agent.dispose();
+  });
+
   it('cancels a form by deleting it, which the server distinguishes from an empty answer', async () => {
     const { agent, stream, api } = await harness();
     stream.emit('ses_1', {

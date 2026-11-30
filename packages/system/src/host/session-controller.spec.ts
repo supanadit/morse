@@ -552,6 +552,25 @@ async function withOpenSession(h: Harness): Promise<void> {
   await h.controller.handleClientMessage({ type: 'chat/prompt', payload: { text: 'hello' } });
 }
 
+describe('HostSessionController shared drafts', () => {
+  it('forgets the shared draft when the prompt it held is accepted', async () => {
+    const clearDraft = vi.fn();
+    const h = harness({
+      composer: {
+        clearDraft,
+        subscribeCompacting: () => () => undefined,
+        subscribe: () => () => undefined,
+        snapshot: () => ({ states: [], drafts: [] }),
+      } as unknown as HostSessionServices['composer'],
+    });
+    await withOpenSession(h);
+
+    // A device that connects after this prompt must not open on the words it
+    // sent: the host owns the relay, so the host drops them when it accepts.
+    expect(clearDraft).toHaveBeenCalledWith('sess-1');
+  });
+});
+
 /**
  * Two sessions a test can switch between (`sess-a` in front), with a
  * compaction the test can hold open. The shared `harness()` gateway always
@@ -688,6 +707,7 @@ describe('HostSessionController compaction', () => {
       hold,
       composer: {
         setCompacting,
+        clearDraft: vi.fn(),
         subscribeCompacting: () => () => undefined,
         snapshot: () => ({ states: [], drafts: [] }),
         subscribe: () => () => undefined,
@@ -714,6 +734,7 @@ describe('HostSessionController compaction', () => {
     const h = harness({
       hold: { finish: () => {}, fail: () => {} },
       composer: {
+        clearDraft: vi.fn(),
         subscribeCompacting: (listener: (sessionKey: string, active: boolean) => void) => {
           notify = listener;
           return () => undefined;
@@ -3754,6 +3775,50 @@ describe('HostSessionController session-scoped dialogs', () => {
       type: 'interaction/respond',
       payload: { requestId: 'req-shared', values: { choice: 'one' } },
     });
+    for (const messages of sinks) {
+      expect(
+        messages.some(
+          (message) =>
+            message.type === 'interaction/dismiss' &&
+            message.payload.requestId === 'req-shared',
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it('dismisses a form on every device when the engine settles it elsewhere', async () => {
+    const { sinks, created, registry, hosts } = await twoDevices();
+    for (const host of hosts) {
+      await host.start();
+    }
+    await registry.open({ sessionId: 'sess-a' });
+    for (const host of hosts) {
+      await host.handleClientMessage({
+        type: 'session/activate',
+        payload: { sessionId: 'sess-a', cwd: WORKSPACE.cwd },
+      });
+    }
+
+    created[0]!.emit({ type: 'agent/interaction', at: Date.now(), request: SHARED_FORM });
+    await Promise.resolve();
+    for (const messages of sinks) {
+      expect(
+        messages.some(
+          (message) =>
+            message.type === 'interaction/request' &&
+            message.payload.requestId === 'req-shared',
+        ),
+      ).toBe(true);
+    }
+
+    // Another host or the engine's own TUI answered it: no reply ever reaches
+    // this host, only the reconcile says the request is gone.
+    created[0]!.emit({
+      type: 'agent/interaction-settled',
+      at: Date.now(),
+      requestId: 'req-shared',
+    });
+    await Promise.resolve();
     for (const messages of sinks) {
       expect(
         messages.some(
