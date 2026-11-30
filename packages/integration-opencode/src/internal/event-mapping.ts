@@ -447,6 +447,22 @@ export class OpenCodeEventMapper {
         };
       }
 
+      case 'session.compaction.failed': {
+        // A compaction nobody asked for (the engine's own, at the limit) fails
+        // silently otherwise, and the session simply keeps growing.
+        const failure = asFailure(data['error']);
+        return {
+          events: [
+            {
+              type: 'agent/notice',
+              at,
+              level: 'error',
+              text: `Compaction failed${failure === undefined ? '.' : `: ${failure.message}`}`,
+            },
+          ],
+        };
+      }
+
       case 'session.usage.updated': {
         const usage = toTokenUsage(data['tokens']);
         const cost = asNumber(data['cost']);

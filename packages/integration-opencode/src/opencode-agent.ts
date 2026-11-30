@@ -133,6 +133,15 @@ const USAGE_PAGE_LIMIT = 100;
 const COMMAND_SETTLE_ROUNDS = 4;
 const COMMAND_SETTLE_MS = 800;
 
+/**
+ * How long a compaction may take before the wait gives up.
+ *
+ * The rewrite is a model call over the whole context, so it is slow — the same
+ * reason pi's adapter allows ten minutes. A cap still exists: a stream that
+ * dies mid-compaction must hand the composer back instead of wedging it.
+ */
+const COMPACTION_SETTLE_MS = 600_000;
+
 export interface OpenCodeAgentOptions {
   api: OpenCodeApi;
   stream: OpenCodeEventStream;
@@ -228,6 +237,8 @@ export class OpenCodeAgent extends Session {
   private readonly engineMajor: 1 | 2;
   /** A pending-interaction poll in flight. */
   private syncing: Promise<void> | undefined;
+  /** Set while `compact()` waits for the rewrite it asked for (see `settleWhenCompacted`). */
+  private compactionSettled: ((failure: string | undefined) => void) | undefined;
 
   private constructor(
     options: OpenCodeAgentOptions,
@@ -794,18 +805,43 @@ export class OpenCodeAgent extends Session {
         text: 'OpenCode does not accept custom compaction instructions; compacted without them.',
       });
     }
-    const result = await this.api.post<ApiMessage>(
-      `/session/${encodeURIComponent(this.engineId)}/compact`,
-    );
-    if (result?.status === 'failed') {
-      const error = asRecord(result.error)?.['message'];
-      this.emit({
-        type: 'agent/notice',
-        at: Date.now(),
-        level: 'error',
-        text: `Compaction failed${typeof error === 'string' ? `: ${error}` : '.'}`,
-      });
+    // The endpoint only *admits* the request (`delivery: "steer"`, answered in
+    // milliseconds); the rewrite is a model call the engine runs afterwards and
+    // reports on the stream. Resolving on the response claimed a summary that
+    // had not been written yet, so the wait is on `session.compaction.ended`.
+    const settled = this.settleWhenCompacted();
+    try {
+      await this.api.post<ApiMessage>(`/session/${encodeURIComponent(this.engineId)}/compact`);
+    } catch (error) {
+      this.compactionSettled = undefined;
+      throw error;
     }
+    const failure = await settled;
+    if (failure !== undefined) {
+      throw new Error(failure);
+    }
+  }
+
+  /**
+   * Resolves when this session's compaction finishes, or with the reason it did
+   * not. Armed before the request goes out, so a fast engine cannot settle
+   * before anything is listening.
+   */
+  private settleWhenCompacted(): Promise<string | undefined> {
+    return new Promise<string | undefined>((resolve) => {
+      const timer = setTimeout(() => {
+        this.compactionSettled = undefined;
+        resolve(
+          `the engine did not finish compacting within ${Math.round(COMPACTION_SETTLE_MS / 1000)}s`,
+        );
+      }, COMPACTION_SETTLE_MS);
+      timer.unref?.();
+      this.compactionSettled = (failure) => {
+        clearTimeout(timer);
+        this.compactionSettled = undefined;
+        resolve(failure);
+      };
+    });
   }
 
   /**
@@ -915,6 +951,8 @@ export class OpenCodeAgent extends Session {
     this.childWatches.clear();
     clearInterval(this.watchdog);
     this.watchdog = undefined;
+    // A compaction that will never report now: its session is going away.
+    this.compactionSettled?.('the session closed before the compaction finished');
     this.clearListeners();
     // A session that is gone never blocks a config reload.
     this.guard?.forget(this.engineId);
@@ -1257,6 +1295,15 @@ export class OpenCodeAgent extends Session {
     if (this.disposed) {
       return;
     }
+    if (event.type === 'session.compaction.ended') {
+      this.compactionSettled?.(undefined);
+    }
+    if (event.type === 'session.compaction.failed') {
+      const failure = asString(asRecord(asRecord(event.data)['error'])['message']);
+      this.compactionSettled?.(
+        `the engine could not compact this session${failure === undefined ? '' : `: ${failure}`}`,
+      );
+    }
     const mapped = this.mapper.map(event);
     if (mapped.state !== undefined) {
       const patch = { ...mapped.state };
@@ -1301,6 +1348,8 @@ export class OpenCodeAgent extends Session {
       // A dead stream is not a running turn any more; the fatal event explains
       // why the transcript stops.
       this.mergeState({ streaming: false });
+      // No further frame will carry a compaction's outcome either.
+      this.compactionSettled?.('the connection to the engine dropped before it finished');
     }
     // Publish the state before the events that end a run. Host consumers read it
     // at run-end to decide whether the next queued prompt may go out; announcing

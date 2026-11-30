@@ -712,6 +712,61 @@
 }
 
 /*
+ * A compaction boundary: the same rule as a discussion boundary — both cut the
+ * conversation into what an engine still holds — with the summary it folded the
+ * history into behind the fold, so the row is evidence rather than a claim.
+ */
+.entry.compaction {
+  align-self: stretch;
+  margin: 10px 0;
+  color: var(--morse-fg-muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.entry.compaction > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.entry.compaction > summary::-webkit-details-marker {
+  display: none;
+}
+
+.entry.compaction > summary::before,
+.entry.compaction > summary::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--morse-border);
+}
+
+.entry.compaction time {
+  flex: none;
+  font-size: 10.5px;
+  letter-spacing: 0;
+  text-transform: none;
+  opacity: 0.7;
+}
+
+.entry.compaction .compaction-summary {
+  display: block;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--morse-border);
+  max-height: 280px;
+  overflow: auto;
+  color: var(--morse-fg);
+  font-size: 12.5px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/*
  * The peer's answer: a folded line where the bot's reply to it now sits, because
  * the person messaged their own bot and nobody else may read as a participant in
  * this room. Opening it is the only way the peer's words appear, and they appear

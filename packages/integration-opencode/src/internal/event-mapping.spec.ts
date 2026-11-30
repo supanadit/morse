@@ -393,6 +393,32 @@ describe('OpenCodeEventMapper', () => {
     expect(events.filter((entry) => entry.type === 'agent/message')).toEqual([]);
   });
 
+  it('says so when the engine could not compact', () => {
+    // Recorded from a real 2.3.2 server: an automatic compaction on a session
+    // with nothing in it fails after the request was already accepted.
+    const { events } = mapAll([
+      event('session.compaction.started', { reason: 'manual', inputID: 'msg_9' }, 5_000),
+      event(
+        'session.compaction.failed',
+        {
+          reason: 'manual',
+          inputID: 'msg_9',
+          error: { type: 'compaction.unavailable', message: 'Nothing to compact yet' },
+        },
+        5_001,
+      ),
+    ]);
+
+    expect(events).toEqual([
+      {
+        type: 'agent/notice',
+        at: 5_001,
+        level: 'error',
+        text: 'Compaction failed: Nothing to compact yet',
+      },
+    ]);
+  });
+
   it('ends a failed run once and says what the provider refused', () => {
     // Recorded from a real 2.1.4 server: the error is an object, not a string.
     const { events } = mapAll([

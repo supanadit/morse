@@ -2836,6 +2836,14 @@ export class BotService {
       case 'agent/interaction':
         void this.autoAnswer(warm, event.request);
         break;
+      case 'agent/compaction':
+        // The engine's own fold, written where it happened. The summary is what
+        // the session went forward with; a compaction the engine reported
+        // without one leaves the room's note (see `runCompact`) as its receipt.
+        if (event.summary.trim().length > 0) {
+          this.append(warm.conversationId, { role: 'compaction' }, event.summary);
+        }
+        break;
       case 'agent/run-end': {
         const settle = warm.settle;
         if (settle !== undefined) {

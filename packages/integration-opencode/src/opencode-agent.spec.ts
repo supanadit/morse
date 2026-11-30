@@ -1308,13 +1308,48 @@ describe('OpenCodeAgent', () => {
   });
 
   it('compacts without custom instructions but says they were not sent', async () => {
-    const { agent, api, events } = await harness();
-    await agent.compact('focus on the parser');
+    const { agent, api, stream, events } = await harness();
+    const running = agent.compact('focus on the parser');
+    // The response only admits the request; the compaction itself ends on the
+    // stream, so the promise must still be open here.
+    await Promise.resolve();
+    stream.emit('ses_1', { type: 'session.compaction.ended', data: { text: 'summary' }, created: 1 });
+    await running;
     expect(api.calls.find((call) => call.path.endsWith('/compact'))).toBeDefined();
     expect(events.find((event) => event.type === 'agent/notice')).toMatchObject({
       level: 'warn',
       text: expect.stringContaining('does not accept custom compaction instructions'),
     });
+    await agent.dispose();
+  });
+
+  it('does not call a compaction done until the engine says it ended', async () => {
+    const { agent, stream } = await harness();
+    let done = false;
+    const running = agent.compact().then(() => {
+      done = true;
+    });
+
+    // The POST has been answered long before the rewrite exists.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(done).toBe(false);
+
+    stream.emit('ses_1', { type: 'session.compaction.ended', data: { text: 'summary' }, created: 1 });
+    await running;
+    expect(done).toBe(true);
+    await agent.dispose();
+  });
+
+  it('reports a compaction the engine could not finish instead of claiming one', async () => {
+    const { agent, stream } = await harness();
+    const running = agent.compact();
+    stream.emit('ses_1', {
+      type: 'session.compaction.failed',
+      data: { error: { type: 'compaction.unavailable', message: 'Nothing to compact yet' } },
+      created: 1,
+    });
+
+    await expect(running).rejects.toThrow('Nothing to compact yet');
     await agent.dispose();
   });
 

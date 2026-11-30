@@ -1497,6 +1497,27 @@ describe('BotChat', () => {
     expect(order).toEqual(['u1', 'd1', 'u2']);
   });
 
+  it('draws a compaction boundary with the summary the engine kept', async () => {
+    const { fixture, host, morse } = await render();
+    morse.bot.onRoster({ bots: [forge], conversations: [dm] });
+    morse.bot.open(dm.id);
+    morse.bot.onTranscript({
+      conversationId: dm.id,
+      entries: [
+        entry('u1', { role: 'user' }, 'hi'),
+        entry('c1', { role: 'compaction' }, 'The room named a bot: Forge.'),
+      ],
+      replace: true,
+      hasMore: false,
+    });
+    fixture.detectChanges();
+
+    const row = host.querySelector('.entry.compaction');
+    expect(row?.querySelector('summary')?.textContent).toContain('Compacted');
+    // The claim is openable: what the session went forward with is behind it.
+    expect(row?.textContent).toContain('The room named a bot: Forge.');
+  });
+
   it('asks for older entries when the reader scrolls to the top', async () => {
     const { fixture, host, morse, sent } = await render();
     morse.bot.onRoster({ bots: [forge], conversations: [dm] });

@@ -2802,6 +2802,25 @@ describe('BotService sessions', () => {
     expect(rosters.at(-1)).toBe(false);
   });
 
+  it('writes the engine\'s own summary into the transcript as a compaction boundary', async () => {
+    const { adapter, service } = harness({ script: () => ({ text: 'noted' }) });
+    await service.createBot(botInput());
+    await service.send('dm-forge', 'hello');
+    await settle(service);
+
+    gatewayFor(adapter, 'forge').emit({
+      type: 'agent/compaction',
+      at: 5,
+      summary: 'The reader asked for a bot name; Tally was chosen.',
+    });
+
+    // The boundary is evidence, not a claim: it carries what the session kept.
+    const divider = service
+      .transcript('dm-forge')
+      .find((entry) => entry.author.role === 'compaction');
+    expect(divider?.text).toBe('The reader asked for a bot name; Tally was chosen.');
+  });
+
   it('compact starts a cold member from its stored session, and skips one with none', async () => {
     const { adapter, service } = harness({ script: () => ({ text: 'noted' }) });
     await twoBots(service);

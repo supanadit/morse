@@ -78,7 +78,13 @@ export type BotAuthor =
     }
   | { role: 'bot'; name: string; username?: string; avatar?: string }
   | { role: 'system' }
-  | { role: 'discussion' };
+  | { role: 'discussion' }
+  /**
+   * A compaction boundary: the engine folded everything before it into `text`.
+   * Written where the fold happened, from the engine's own report, so a reader
+   * can see what the session went forward with instead of being told one exists.
+   */
+  | { role: 'compaction' };
 
 /**
  * One file the reader attached to a line. A bot has no upload channel of its own,
