@@ -526,6 +526,34 @@ code {
   color: var(--morse-fg-muted);
 }
 
+/*
+ * A compaction summary is evidence behind a fold, not a second chat line: the
+ * engine's markdown draws dense and muted, so a wall of headings and code
+ * pills does not read as a message.
+ */
+.compaction-summary .md :is(h1, h2, h3, h4) {
+  margin: 0.7em 0 0.3em;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--morse-fg-muted);
+}
+
+.compaction-summary .md :is(h1, h2, h3, h4):first-child {
+  margin-top: 0;
+}
+
+.compaction-summary .md :is(p, ul, ol) {
+  margin-bottom: 0.5em;
+}
+
+.compaction-summary .md code:not(pre code) {
+  padding: 0 4px;
+  border: 0;
+  background: color-mix(in srgb, var(--morse-fg) 8%, transparent);
+  color: var(--morse-fg);
+}
+
 .md blockquote {
   margin: 0 0 0.85em;
   padding: 2px 0 2px 12px;

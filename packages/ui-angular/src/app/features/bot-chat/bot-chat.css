@@ -717,6 +717,10 @@
  * history into behind the fold, so the row is evidence rather than a claim.
  */
 .entry.compaction {
+  /* A boundary, not a message row: stack the rule and the card full-width
+   * instead of inheriting `.entry`'s row flex, which would park the summary
+   * card beside the pill as a second column. */
+  display: block;
   align-self: stretch;
   margin: 10px 0;
   color: var(--morse-fg-muted);
@@ -745,6 +749,28 @@
   background: var(--morse-border);
 }
 
+/*
+ * The pill, like code mode's compaction separator: a bordered chip on the
+ * rule, so the boundary reads as one centered control, not a stray label.
+ */
+.entry.compaction .sep-label {
+  flex: none;
+  white-space: nowrap;
+  padding: 1px 10px;
+  border: 1px solid var(--morse-border);
+  border-radius: 999px;
+  background: var(--morse-hover);
+  font-family: var(--morse-font-mono, monospace);
+  font-size: 10.5px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.entry.compaction > summary:hover .sep-label {
+  color: var(--morse-fg);
+  background: var(--morse-active);
+}
+
 .entry.compaction time {
   flex: none;
   font-size: 10.5px;
@@ -755,13 +781,18 @@
 
 .entry.compaction .compaction-summary {
   display: block;
-  margin: 8px 0 0;
-  padding: 8px 10px;
-  border-left: 2px solid var(--morse-border);
+  width: min(680px, 100%);
+  margin: 8px auto 0;
+  padding: 10px 12px;
+  border: 1px solid var(--morse-border);
+  border-left: 2px solid var(--morse-accent, var(--morse-border));
+  border-radius: var(--morse-radius-md);
+  background: var(--morse-panel, var(--morse-hover));
   max-height: 280px;
   overflow: auto;
-  color: var(--morse-fg);
-  font-size: 12.5px;
+  color: var(--morse-fg-muted);
+  font-size: 12px;
+  line-height: 1.55;
   letter-spacing: 0;
   text-transform: none;
 }

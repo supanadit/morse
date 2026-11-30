@@ -1084,7 +1084,7 @@ describe('BotChat', () => {
     expect(stop).toHaveBeenCalledWith(forgeTwin.id, 'builder');
   });
 
-  it('gives each working bot its own ring, and the composer the last one reported', async () => {
+  it('gives each working bot its own ring', async () => {
     const { fixture, host, morse } = await render();
     open(morse, workshop, []);
 
@@ -1132,11 +1132,9 @@ describe('BotChat', () => {
       presence.map((row) => row.querySelector('morse-usage-indicator .pct')?.textContent?.trim()),
     ).toEqual(['21.0%', '42.0%']);
 
-    // The composer keeps one ring, and it belongs to the bot that reported most
-    // recently — the session the reader just watched work.
-    expect(
-      host.querySelector('.composer-host morse-usage-indicator .pct')?.textContent?.trim(),
-    ).toBe('42.0%');
+    // The composer carries no ring of its own: the budget lives beside each
+    // working bot's name, not in the message row.
+    expect(host.querySelector('.composer-host morse-usage-indicator')).toBeNull();
 
     // A row's ring opens that bot's own budget, named, not the room's.
     (presence[1]?.querySelector('morse-usage-indicator .mini') as HTMLButtonElement).click();
@@ -1145,14 +1143,11 @@ describe('BotChat', () => {
       'Sable',
     );
 
-    // Presence goes, rings go with it: a room with nobody running shows none, while
-    // the composer keeps the last answer's counters.
+    // Presence goes, rings go with it: a room with nobody running shows none.
     morse.bot.onRouting(round(workshop.id, null));
     fixture.detectChanges();
     expect(host.querySelectorAll('.transcript morse-usage-indicator')).toHaveLength(0);
-    expect(
-      host.querySelector('.composer-host morse-usage-indicator .pct')?.textContent?.trim(),
-    ).toBe('42.0%');
+    expect(host.querySelector('.composer-host morse-usage-indicator')).toBeNull();
   });
 
   it('does not draw another conversation’s round', async () => {
@@ -1384,7 +1379,7 @@ describe('BotChat', () => {
     expect(botCopy.classList.contains('revealed')).toBe(true);
   });
 
-  it('draws the context ring from what the conversation reported', async () => {
+  it('draws the context ring beside the working bot, not in the composer', async () => {
     const { fixture, host, morse } = await render();
     open(morse, dm, []);
     fixture.detectChanges();
@@ -1397,16 +1392,33 @@ describe('BotChat', () => {
       bot: 'Forge',
       contextUsage: { tokens: 42_000, contextWindow: 200_000, percent: 21 },
     });
+    morse.bot.onRouting(
+      round(dm.id, {
+        active: [
+          {
+            target: 'Forge',
+            username: 'forge',
+            activity: { kind: 'thinking', label: 'Wait, let me think…', at: 1 },
+            startedAt: 1,
+            steps: [{ kind: 'thinking', label: 'Wait, let me think…', at: 1 }],
+            handoffs: [],
+          },
+        ],
+        queued: [],
+      }),
+    );
     fixture.detectChanges();
 
-    expect(host.querySelector('morse-usage-indicator')).toBeTruthy();
+    const row = host.querySelector('.transcript .acting');
+    expect(row?.querySelector('morse-usage-indicator')).toBeTruthy();
+    expect(host.querySelector('.composer-host morse-usage-indicator')).toBeNull();
 
     // The popup is the budget, not a code session's whole economics: a bot
     // answers from its own engine session, so messages, cache, speed and cost
     // would be half-known numbers claiming more than they can.
-    (host.querySelector('morse-usage-indicator .mini') as HTMLButtonElement).click();
+    (row?.querySelector('morse-usage-indicator .mini') as HTMLButtonElement).click();
     fixture.detectChanges();
-    const panel = host.querySelector('morse-usage-indicator .panel') as HTMLElement;
+    const panel = row?.querySelector('morse-usage-indicator .panel') as HTMLElement;
     expect(panel.textContent).toContain('Remaining');
     expect(panel.textContent).not.toContain('Session totals');
     expect(panel.textContent).not.toContain('Tool calls');

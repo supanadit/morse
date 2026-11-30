@@ -249,7 +249,7 @@
                    openable exactly where the history was cut. -->
               <details class="entry compaction" [attr.data-entry-id]="entry.id">
                 <summary>
-                  <span>⚡ Compacted</span>
+                  <span class="sep-label">⚡ Compacted</span>
                   <time [attr.datetime]="stamp(entry.at)">{{ when(entry.at) }}</time>
                 </summary>
                 <morse-markdown class="compaction-summary" [text]="entry.text" />
@@ -414,7 +414,6 @@
           [placeholder]="'Message ' + conversation.title + '…'"
           [botMembers]="mentionMembers()"
           [botBroadcast]="canBroadcast()"
-          [botUsage]="usage()"
           [botCompacting]="compacting()"
           (botSend)="send($event)"
         />

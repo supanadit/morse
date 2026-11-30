@@ -19,7 +19,6 @@ import type {
   BotSummary,
   BotTranscriptEntry,
   BotTurnReply,
-  BotUsage,
   PromptImage,
 } from '@morse/protocol';
 import { clockTime, fullTime } from '@morse/ui-runtime';
@@ -223,16 +222,6 @@ export class BotChat {
   protected readonly routing = computed(() => {
     const id = this.roomId();
     return id === null ? null : (this.morse.bot.routing()[id] ?? null);
-  });
-
-  /**
-   * What the open conversation's most recent answer cost, for the composer's one
-   * context ring; `undefined` until a bot has answered there. The room's other
-   * bots report their own counters, which their presence rows draw.
-   */
-  protected readonly usage = computed<BotUsage | undefined>(() => {
-    const id = this.roomId();
-    return id === null ? undefined : this.morse.bot.latestUsage(id);
   });
 
   /**

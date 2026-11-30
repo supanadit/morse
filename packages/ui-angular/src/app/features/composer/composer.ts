@@ -16,7 +16,6 @@ import {
 } from '@angular/core';
 import type {
   BotFileInput,
-  BotUsage,
   BotWaitingAsk,
   CommandOption,
   ContextUsage,
@@ -65,7 +64,6 @@ import { WorkspaceFiles } from '../../services/workspace-files.service';
 import { WorkspaceFilesStore } from '../../state/workspace-files.store';
 import { WorkspaceTabs, type FileTab } from '../../state/workspace-tabs';
 import { noteLivesInFile } from '../../ui/code-editor/pins';
-import { botUsageInputs } from './bot-usage';
 
 /** What `getEditorContext` answers: the editor in front, as the composer pins it. */
 interface EditorSnapshot {
@@ -142,6 +140,7 @@ export interface BotComposerSend {
     '[class.folded]': 'folded()',
     '[class.maximized]': 'maximized()',
     '[class.bot]': "variant === 'bot'",
+    '[class.compacting]': "variant === 'bot' && botCompacting",
   },
   styleUrls: ['./composer.css', './composer.settings-sheet.css'],
 })
@@ -199,22 +198,6 @@ export class ChatComposer {
    * engine context. Only the bot variant reads this.
    */
   @Input() botCompacting = false;
-  /**
-   * What the open bot conversation's last answer cost, for the context ring.
-   *
-   * Bot mode has no session view of its own: its counters belong to a bot's
-   * engine session on the host, not to this frontend, so they arrive as an input
-   * and feed the same ring code mode draws. `undefined` means no bot has answered
-   * in this conversation yet, and the ring stays away.
-   *
-   * Held as a signal behind the setter because everything the ring draws is a
-   * `computed`: a plain input field is invisible to change detection's memoisation,
-   * and the ring would keep the emptiness it saw on the first render.
-   */
-  @Input() set botUsage(value: BotUsage | undefined) {
-    this.botUsageState.set(value);
-  }
-  private readonly botUsageState = signal<BotUsage | undefined>(undefined);
   /**
    * The reader's line for a bot conversation, trimmed and never empty, with what
    * they attached to it: a bot takes images as prompt content and any other file
@@ -437,11 +420,6 @@ export class ChatComposer {
     model?: ModelOption;
     sessionTitle?: string;
   }>(() => {
-    if (this.variant === 'bot') {
-      // One mapping for both rings: the composer's and a presence row's read the
-      // same `BotUsage`, so neither can show a field the other drops.
-      return botUsageInputs(this.botUsageState());
-    }
     const state = this.morse.state();
     return {
       ...(state.usage === undefined ? {} : { usage: state.usage }),
