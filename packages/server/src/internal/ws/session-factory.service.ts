@@ -881,10 +881,12 @@ export class MorseSessionFactory {
         // client, so push what was just saved to the others at once. A
         // device that read a session elsewhere drops its dot without a
         // reload; the sender ignores its own echo (same bytes it wrote).
-        if (ok) {
+        if (ok && args !== undefined) {
           const state: HostToClientMessage = {
             type: 'unread/state',
-            payload: args ?? null,
+            // The frontend writes the stored shape (`{version, data}`); the
+            // store has already guarded its version and size.
+            payload: args as Extract<HostToClientMessage, { type: 'unread/state' }>['payload'],
           };
           for (const entry of this.connections.values()) {
             if (user === undefined || user === null || entry.userId === user.id) {
