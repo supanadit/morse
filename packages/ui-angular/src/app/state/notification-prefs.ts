@@ -34,14 +34,21 @@ function readMode(): NotificationMode {
 }
 
 /**
- * Whether a finished run is announced, and how eagerly. A reader preference, not
- * the host's to decide — a browser and a VS Code webview are two windows onto the
- * same sessions, and each may want its own answer.
+ * Whether a finished run is announced, and how eagerly. A per-user preference
+ * kept on the host with the read marks, so every device shares one answer:
+ * turning notifications on (or off) on a phone applies on the desktop too.
+ * `localStorage` stays as the offline fallback.
  *
  * Off by default, so the first visit shows the one-time nudge (`banner`) rather
  * than guessing: a browser that pops its permission prompt unbidden, or a VS Code
  * user who never wanted a toast, is worse than asking once.
  */
+export interface NotificationPrefsData {
+  enabled: boolean;
+  mode: NotificationMode;
+  sound: boolean;
+}
+
 @Injectable({ providedIn: 'root' })
 export class NotificationPrefs {
   private readonly enabledSignal = signal(readFlag(ENABLED_KEY, false));
@@ -100,6 +107,19 @@ export class NotificationPrefs {
 
   toggleSound(): void {
     this.setSound(!this.soundSignal());
+  }
+
+  /** The per-user share of the prefs, stored on the host with the read marks. */
+  snapshot(): NotificationPrefsData {
+    return { enabled: this.enabledSignal(), mode: this.modeSignal(), sound: this.soundSignal() };
+  }
+
+  /** Adopts another device's prefs; localStorage stays as the offline fallback. */
+  restore(data: Partial<NotificationPrefsData> | undefined): void {
+    if (data === undefined) return;
+    if (typeof data.enabled === 'boolean') this.setEnabled(data.enabled);
+    if (isMode(data.mode)) this.setMode(data.mode);
+    if (typeof data.sound === 'boolean') this.setSound(data.sound);
   }
 
   dismissBanner(): void {

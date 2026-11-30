@@ -604,6 +604,16 @@ export interface BotModelsMessage extends HostMessageBase {
   payload: { requestId: string; kind: string; models: ModelOption[] };
 }
 
+/**
+ * The reader's unread marks, as the host last stored them — pushed to every
+ * connected device of the same user right after another device saves, so a
+ * mark read on a phone is already read on the desktop without a reload.
+ */
+export interface UnreadStateMessage extends HostMessageBase {
+  type: 'unread/state';
+  payload: { version: number; data: unknown };
+}
+
 /** Host -> frontend. */
 export type HostToClientMessage =
   | ProvidersChangedMessage
@@ -636,4 +646,5 @@ export type HostToClientMessage =
   | BotRoutingMessage
   | BotUsageMessage
   | BotConfigMessage
-  | BotModelsMessage;
+  | BotModelsMessage
+  | UnreadStateMessage;

@@ -876,7 +876,23 @@ export class MorseSessionFactory {
         return readUnread(this.dataDirFor(user?.id)) ?? null;
       }
       case 'saveUnread': {
-        return { ok: saveUnread(this.dataDirFor(user?.id), args) };
+        const ok = saveUnread(this.dataDirFor(user?.id), args);
+        // Full server-side read state: every device of this user is one
+        // client, so push what was just saved to the others at once. A
+        // device that read a session elsewhere drops its dot without a
+        // reload; the sender ignores its own echo (same bytes it wrote).
+        if (ok) {
+          const state: HostToClientMessage = {
+            type: 'unread/state',
+            payload: args ?? null,
+          };
+          for (const entry of this.connections.values()) {
+            if (user === undefined || user === null || entry.userId === user.id) {
+              entry.emit(state);
+            }
+          }
+        }
+        return { ok };
       }
       case 'listFiles': {
         const cwd = this.requireWritableCwd(context, policy);

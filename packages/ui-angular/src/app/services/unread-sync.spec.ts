@@ -25,6 +25,7 @@ function setup(stored: unknown = null) {
   const activity = signal(new Map<string, { streaming: boolean }>());
   const user = signal(null);
   const saved: { version: number; data: unknown }[] = [];
+  const unreadListeners = new Set<(state: { version: number; data: unknown }) => void>();
   const fake = {
     connection: connection as Signal<'connecting' | 'ready'>,
     capabilities: caps as Signal<Record<string, unknown> | undefined>,
@@ -36,6 +37,12 @@ function setup(stored: unknown = null) {
     sessionHasMore: signal({}),
     hostEpoch: signal(1),
     requestSessions: vi.fn(),
+    onUnreadState: vi.fn((listener: (state: { version: number; data: unknown }) => void) => {
+      unreadListeners.add(listener);
+      return () => {
+        unreadListeners.delete(listener);
+      };
+    }),
     requestHostCommand: vi.fn((command: string, args?: Record<string, unknown>) => {
       if (command === 'readUnread') return Promise.resolve(stored);
       if (command === 'saveUnread') {
@@ -47,7 +54,7 @@ function setup(stored: unknown = null) {
   };
   TestBed.configureTestingModule({ providers: [{ provide: MorseService, useValue: fake }] });
   TestBed.inject(UnreadSync);
-  return { fake, connection, caps, saved, sessions };
+  return { fake, connection, caps, saved, sessions, unreadListeners };
 }
 
 function settled(): Promise<void> {
@@ -103,6 +110,25 @@ describe('UnreadSync', () => {
     await settled();
 
     expect(TestBed.inject(UnreadSessions).has('old')).toBe(false);
+    expect(fake.requestHostCommand).not.toHaveBeenCalledWith('saveUnread', expect.anything());
+  });
+
+  it('applies a live push from another device without saving it back', async () => {
+    const { connection, caps, fake, saved, unreadListeners } = setup();
+    caps.set({ workbench: true });
+    connection.set('ready');
+    TestBed.tick();
+    await settled();
+    saved.length = 0;
+
+    const unreadSessions = TestBed.inject(UnreadSessions);
+    for (const listener of [...unreadListeners]) {
+      listener(envelope(['remote-read'], []));
+    }
+    TestBed.tick();
+    await settled();
+
+    expect(unreadSessions.has('remote-read')).toBe(true);
     expect(fake.requestHostCommand).not.toHaveBeenCalledWith('saveUnread', expect.anything());
   });
 });

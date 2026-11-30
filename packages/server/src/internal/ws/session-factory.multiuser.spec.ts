@@ -250,6 +250,43 @@ describe('MorseSessionFactory multi-user bundles', () => {
     await forBob.dispose().catch(() => undefined);
   });
 
+  it('pushes a saveUnread to the same login\'s other devices, never to others', async () => {
+    const messagesA: HostToClientMessage[] = [];
+    const deviceA = factory.createFor((message) => messagesA.push(message), {
+      user: userOf(admin.id, 'admin', 'adit'),
+    });
+    const messagesB: HostToClientMessage[] = [];
+    const deviceB = factory.createFor((message) => messagesB.push(message), {
+      user: userOf(admin.id, 'admin', 'adit'),
+    });
+    const bobMessages: HostToClientMessage[] = [];
+    const forBob = factory.createFor((message) => bobMessages.push(message), {
+      user: userOf(bob.id, 'regular', 'bob'),
+    });
+    messagesA.length = 0;
+    messagesB.length = 0;
+    bobMessages.length = 0;
+
+    await deviceA.handleClientMessage({
+      type: 'host/command',
+      payload: {
+        requestId: 'save-1',
+        command: 'saveUnread',
+        args: { version: 1, data: { sessions: { ids: ['read-elsewhere'] }, bots: { ids: [] } } },
+      },
+    });
+
+    const push = messagesB.find((message) => message.type === 'unread/state');
+    expect(push).toMatchObject({
+      type: 'unread/state',
+      payload: { version: 1, data: { sessions: { ids: ['read-elsewhere'] } } },
+    });
+    expect(bobMessages.some((message) => message.type === 'unread/state')).toBe(false);
+    await deviceA.dispose().catch(() => undefined);
+    await deviceB.dispose().catch(() => undefined);
+    await forBob.dispose().catch(() => undefined);
+  });
+
   it('lets admins list users and refuses regulars at the command', async () => {
     const adminMessages: HostToClientMessage[] = [];
     const forAdmin = factory.createFor((message) => adminMessages.push(message), {

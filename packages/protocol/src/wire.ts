@@ -46,6 +46,7 @@ export const HOST_MESSAGE_TYPES = [
   'bot/routing',
   'bot/usage',
   'bot/models',
+  'unread/state',
 ] as const;
 
 export const CLIENT_MESSAGE_TYPES = [

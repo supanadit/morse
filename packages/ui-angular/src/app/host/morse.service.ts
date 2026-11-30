@@ -66,6 +66,8 @@ export class MorseService {
   private readonly composerStateListeners = new Set<(state: SharedComposerState) => void>();
   /** Listeners for the text another device is typing. */
   private readonly composerDraftListeners = new Set<(draft: SharedComposerDraft) => void>();
+  /** Listeners for read marks another device of the same user just saved. */
+  private readonly unreadStateListeners = new Set<(state: { version: number; data: unknown }) => void>();
   /** Draft tabs' persisted compositions, by draft tab (view-backed, so the handshake carries them). */
   readonly draftCards = computed(() => this.view().draftCards);
   /** The wire version the host and this bundle agreed on. */
@@ -222,6 +224,7 @@ export class MorseService {
     const unsubscribeBot = this.transport.onMessage((message) => {
       this.onBotMessage(message);
       this.onComposerMessage(message);
+      this.onUnreadMessage(message);
     });
     this.destroyRef.onDestroy(() => {
       this.clearSlowConnectionTimer();
@@ -274,6 +277,15 @@ export class MorseService {
       for (const listener of [...this.composerDraftListeners]) {
         listener(message.payload);
       }
+    }
+  }
+
+  private onUnreadMessage(message: HostToClientMessage): void {
+    if (message.type !== 'unread/state') return;
+    const payload = message.payload as { version?: unknown; data?: unknown };
+    if (typeof payload?.version !== 'number') return;
+    for (const listener of [...this.unreadStateListeners]) {
+      listener({ version: payload.version, data: payload.data });
     }
   }
 
@@ -368,6 +380,14 @@ export class MorseService {
   /** One queue request; the host answers with a `composer/state` broadcast. */
   composerQueue(command: SharedComposerCommand): void {
     this.actions.composerQueue(command);
+  }
+
+  /** Read marks another device of the same user just saved (`unread/state`). */
+  onUnreadState(listener: (state: { version: number; data: unknown }) => void): () => void {
+    this.unreadStateListeners.add(listener);
+    return () => {
+      this.unreadStateListeners.delete(listener);
+    };
   }
 
   /**
