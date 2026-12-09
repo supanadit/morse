@@ -1,0 +1,10 @@
+node_modules/
+dist/
+out/
+.angular/
+.turbo/
+*.tsbuildinfo
+*.vsix
+.vscode-test/
+.DS_Store
+*.log

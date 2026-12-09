@@ -1,0 +1,20 @@
+{
+  "name": "morse-workspace",
+  "version": "0.0.0",
+  "private": true,
+  "packageManager": "npm@11.20.0",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "lint": "turbo run lint",
+    "check-types": "turbo run check-types",
+    "dev:server": "turbo run dev --filter=server --filter=web",
+    "dev:ext": "turbo run watch --filter=morse --filter=web"
+  },
+  "devDependencies": {
+    "turbo": "^2.11.14"
+  }
+}
