@@ -1,8 +1,13 @@
+import type { EngineDescriptor } from './discovery.js';
+
 export interface EngineCapabilities {
   streaming: boolean;
   modes: boolean;
   models: boolean;
   resume: boolean;
+  messageEdit: boolean;
+  messageFork: boolean;
+  multiPhase: boolean;
 }
 
 export interface EngineSessionOptions {
@@ -16,8 +21,13 @@ export interface EngineEvent {
   payload?: unknown;
 }
 
-export abstract class Engine {
+export abstract class Engine implements EngineDescriptor {
   abstract readonly id: string;
+  abstract readonly name: string;
+  abstract readonly transport: string;
+  abstract readonly command: string;
+  readonly args?: string[];
+  readonly envs?: string[];
   abstract readonly capabilities: EngineCapabilities;
 
   abstract start(): Promise<void>;

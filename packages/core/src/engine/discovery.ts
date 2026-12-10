@@ -1,24 +1,47 @@
+import type { Engine } from './engine.js';
+
 export interface EngineDescriptor {
   id: string;
   name: string;
   transport: string;
   command: string;
   args?: string[];
-  envVar?: string;
+  envs?: string[];
 }
 
 export interface DiscoveredEngine {
-  descriptor: EngineDescriptor;
+  engine: Engine;
   available: boolean;
   executablePath?: string;
   error?: string;
 }
 
 export abstract class EngineDiscovery {
-  abstract discover(): Promise<DiscoveredEngine[]>;
+  constructor(readonly engine: Engine) {}
 
-  async listAvailable(): Promise<DiscoveredEngine[]> {
-    const results = await this.discover();
+  abstract resolve(): Promise<DiscoveredEngine>;
+}
+
+export class EngineDiscoveryBatch {
+  constructor(readonly discoveries: readonly EngineDiscovery[]) {}
+
+  async resolve(): Promise<DiscoveredEngine[]> {
+    return Promise.all(
+      this.discoveries.map((discovery) => discovery.resolve()),
+    );
+  }
+
+  known(): Engine[] {
+    return this.discoveries.map((discovery) => discovery.engine);
+  }
+
+  async availables(): Promise<DiscoveredEngine[]> {
+    const results = await this.resolve();
     return results.filter((entry) => entry.available);
+  }
+
+  async missing(): Promise<DiscoveredEngine[]> {
+    const results = await this.resolve();
+    return results.filter((entry) => !entry.available);
   }
 }

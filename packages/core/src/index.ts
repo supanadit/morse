@@ -1,7 +1,9 @@
 import type { ClientMessage, HostEvent } from '@morse/protocol';
 
+export { EngineCLI } from './engine/cli-engine.js';
 export {
   EngineDiscovery,
+  EngineDiscoveryBatch,
   type DiscoveredEngine,
   type EngineDescriptor,
 } from './engine/discovery.js';

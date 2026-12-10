@@ -10,11 +10,7 @@ export interface CliProbeOptions {
   includeCommonDirs?: boolean;
 }
 
-const DEFAULT_COMMON_DIRS = [
-  '.local/bin',
-  '.opencode/bin',
-  '.pi/agent/bin',
-] as const;
+const DEFAULT_COMMON_DIRS = ['.local/bin'] as const;
 
 const DEFAULT_WINDOWS_PATHEXT = '.EXE;.CMD;.BAT;.COM';
 
@@ -27,6 +23,8 @@ const DEFAULT_WINDOWS_PATHEXT = '.EXE;.CMD;.BAT;.COM';
 export class CliProbe {
   private readonly isWindows: boolean;
   private readonly path: typeof posix | typeof win32;
+  private readonly home: string;
+  private readonly includeCommonDirs: boolean;
   private readonly searchDirs: readonly string[];
   private readonly windowsExtensions: readonly string[];
 
@@ -36,6 +34,8 @@ export class CliProbe {
     const isWindows = platform === 'win32';
 
     this.isWindows = isWindows;
+    this.home = env.HOME ?? env.USERPROFILE ?? homedir();
+    this.includeCommonDirs = options.includeCommonDirs ?? true;
 
     if (isWindows) {
       this.path = win32;
@@ -49,6 +49,8 @@ export class CliProbe {
       options,
       isWindows,
       env,
+      this.home,
+      this.includeCommonDirs,
       this.path,
     );
   }
@@ -57,7 +59,10 @@ export class CliProbe {
    * Resolves a command name (searched across configured directories) or an
    * explicit file path to an executable on disk, or `undefined` if not found.
    */
-  async resolve(command: string): Promise<string | undefined> {
+  async resolve(
+    command: string,
+    knownDirectories?: readonly string[],
+  ): Promise<string | undefined> {
     if (!command) {
       return undefined;
     }
@@ -69,7 +74,7 @@ export class CliProbe {
       return undefined;
     }
 
-    return this.findInSearchDirs(command);
+    return this.findInSearchDirs(command, knownDirectories);
   }
 
   private isExplicitPath(command: string): boolean {
@@ -80,11 +85,15 @@ export class CliProbe {
     );
   }
 
-  private async findInSearchDirs(command: string): Promise<string | undefined> {
+  private async findInSearchDirs(
+    command: string,
+    knownDirectories?: readonly string[],
+  ): Promise<string | undefined> {
     const candidates = this.getCandidateNames(command);
+    const searchDirs = this.getSearchDirs(knownDirectories);
 
     // Check sequentially to preserve PATH precedence and short-circuit on the first match.
-    for (const dir of this.searchDirs) {
+    for (const dir of searchDirs) {
       for (const name of candidates) {
         const candidatePath = this.path.join(dir, name);
         if (await this.isExecutable(candidatePath)) {
@@ -94,6 +103,24 @@ export class CliProbe {
     }
 
     return undefined;
+  }
+
+  private getSearchDirs(
+    knownDirectories?: readonly string[],
+  ): readonly string[] {
+    if (!this.includeCommonDirs || !knownDirectories?.length) {
+      return this.searchDirs;
+    }
+
+    const dirs = new Set<string>(this.searchDirs);
+    for (const dir of knownDirectories) {
+      if (dir) {
+        dirs.add(
+          this.path.isAbsolute(dir) ? dir : this.path.join(this.home, dir),
+        );
+      }
+    }
+    return [...dirs];
   }
 
   private getCandidateNames(command: string): readonly string[] {
@@ -127,6 +154,8 @@ export class CliProbe {
     options: CliProbeOptions,
     isWindows: boolean,
     env: NodeJS.ProcessEnv,
+    home: string,
+    includeCommonDirs: boolean,
     pathImpl: typeof posix | typeof win32,
   ): string[] {
     const rawPath = CliProbe.readPathEnv(env, isWindows);
@@ -146,9 +175,7 @@ export class CliProbe {
       }
     }
 
-    const includeCommonDirs = options.includeCommonDirs ?? true;
     if (includeCommonDirs) {
-      const home = env.HOME ?? env.USERPROFILE ?? homedir();
       for (const relativeDir of DEFAULT_COMMON_DIRS) {
         dirs.add(pathImpl.join(home, relativeDir));
       }

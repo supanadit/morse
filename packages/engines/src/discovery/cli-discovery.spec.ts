@@ -1,8 +1,19 @@
+import { Engine, EngineCLI } from '@morse/core';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CliEngineDiscovery } from './cli-discovery.js';
+import {
+  createDefaultEngines,
+  EngineAntigravity,
+  EngineOpenCode,
+  EnginePi,
+} from '../index.js';
+import {
+  CliEngineDiscovery,
+  CliEngineDiscoveryBatch,
+  DEFAULT_CLI_ENGINES,
+} from './cli-discovery.js';
 import { CliProbe } from './cli-probe.js';
 
 const tempDirs: string[] = [];
@@ -48,6 +59,63 @@ describe('CliProbe', () => {
 });
 
 describe('CliEngineDiscovery', () => {
+  it('resolves a single Engine instance', async () => {
+    const binDir = await createTempDir();
+    const opencodePath = await createExecutable(binDir, 'opencode');
+
+    const discovery = new CliEngineDiscovery(new EngineOpenCode(), {
+      env: { PATH: binDir },
+      includeCommonDirs: false,
+    });
+
+    const result = await discovery.resolve();
+    expect(result.engine).toBeInstanceOf(EngineOpenCode);
+    expect(result.available).toBe(true);
+    expect(result.executablePath).toBe(opencodePath);
+  });
+
+  it('supports explicit absolute command paths on custom Engine subclasses', async () => {
+    const dir = await createTempDir();
+    const customBin = await createExecutable(dir, 'custom-agent');
+
+    class CustomEngine extends EngineCLI {
+      readonly id = 'custom';
+      readonly name = 'Custom';
+      readonly transport = 'acp';
+      readonly command = customBin;
+    }
+
+    const result = await new CliEngineDiscovery(new CustomEngine(), {
+      env: { PATH: '' },
+      includeCommonDirs: false,
+    }).resolve();
+
+    expect(result.available).toBe(true);
+    expect(result.executablePath).toBe(customBin);
+  });
+
+  it('resolves executables from EngineCLI knownDirectories', async () => {
+    const homeDir = await createTempDir();
+    const opencodeDir = join(homeDir, '.opencode', 'bin');
+    const piDir = join(homeDir, '.pi', 'agent', 'bin');
+    await mkdir(opencodeDir, { recursive: true });
+    await mkdir(piDir, { recursive: true });
+
+    const opencodePath = await createExecutable(opencodeDir, 'opencode');
+    const piPath = await createExecutable(piDir, 'pi-acp');
+
+    const available = await new CliEngineDiscoveryBatch({
+      env: { PATH: '', HOME: homeDir },
+    }).availables();
+
+    expect(available.map((e) => [e.engine.id, e.executablePath])).toEqual([
+      ['opencode', opencodePath],
+      ['pi', piPath],
+    ]);
+  });
+});
+
+describe('CliEngineDiscoveryBatch', () => {
   it('discovers executable CLIs from PATH and ignores missing or non-executable ones', async () => {
     const binDir = await createTempDir();
     const opencodePath = await createExecutable(binDir, 'opencode');
@@ -56,59 +124,46 @@ describe('CliEngineDiscovery', () => {
     await writeFile(nonExecPath, '#!/bin/sh\nexit 0\n');
     await chmod(nonExecPath, 0o644);
 
-    const discovery = new CliEngineDiscovery({
+    const discovery = new CliEngineDiscoveryBatch({
       env: { PATH: binDir },
       includeCommonDirs: false,
     });
 
-    const all = await discovery.discover();
-    expect(all.map((e) => [e.descriptor.id, e.available])).toEqual([
+    const all = await discovery.resolve();
+    expect(all.map((e) => [e.engine.id, e.available])).toEqual([
       ['opencode', true],
       ['agy', false],
       ['pi', false],
     ]);
     expect(all[0]?.executablePath).toBe(opencodePath);
 
-    const available = await discovery.listAvailable();
+    expect(discovery.known().map((e) => e.id)).toEqual([
+      'opencode',
+      'agy',
+      'pi',
+    ]);
+
+    const available = await discovery.availables();
     expect(available).toHaveLength(1);
-    expect(available[0]?.descriptor.id).toBe('opencode');
+    expect(available[0]?.engine.id).toBe('opencode');
+
+    const missing = await discovery.missing();
+    expect(missing.map((e) => e.engine.id)).toEqual(['agy', 'pi']);
   });
 
   it('supports extraDirs when listing available engines', async () => {
     const extraDir = await createTempDir();
     const agyPath = await createExecutable(extraDir, 'agy');
 
-    const discovery = new CliEngineDiscovery({
+    const discovery = new CliEngineDiscoveryBatch({
       env: { PATH: '' },
       extraDirs: [extraDir],
       includeCommonDirs: false,
     });
 
-    const available = await discovery.listAvailable();
-    expect(available.map((e) => e.descriptor.id)).toEqual(['agy']);
+    const available = await discovery.availables();
+    expect(available.map((e) => e.engine.id)).toEqual(['agy']);
     expect(available[0]?.executablePath).toBe(agyPath);
-  });
-
-  it('supports explicit absolute command paths', async () => {
-    const dir = await createTempDir();
-    const customBin = await createExecutable(dir, 'custom-agent');
-
-    const discovery = new CliEngineDiscovery({
-      env: { PATH: '' },
-      includeCommonDirs: false,
-      descriptors: [
-        {
-          id: 'custom',
-          name: 'Custom',
-          transport: 'acp',
-          command: customBin,
-        },
-      ],
-    });
-
-    const available = await discovery.listAvailable();
-    expect(available).toHaveLength(1);
-    expect(available[0]?.executablePath).toBe(customBin);
   });
 
   it('resolves BINARY_PATH_ACP_* env vars and programmatic overrides', async () => {
@@ -117,7 +172,7 @@ describe('CliEngineDiscovery', () => {
     const customOpenCode = await createExecutable(dir, 'custom-opencode');
     const customAgy = await createExecutable(dir, 'custom-agy');
 
-    const discovery = new CliEngineDiscovery({
+    const discovery = new CliEngineDiscoveryBatch({
       env: {
         PATH: '',
         BINARY_PATH_ACP_PI: customPi,
@@ -127,8 +182,8 @@ describe('CliEngineDiscovery', () => {
       includeCommonDirs: false,
     });
 
-    const available = await discovery.listAvailable();
-    expect(available.map((e) => [e.descriptor.id, e.executablePath])).toEqual([
+    const available = await discovery.availables();
+    expect(available.map((e) => [e.engine.id, e.executablePath])).toEqual([
       ['opencode', customOpenCode],
       ['agy', customAgy],
       ['pi', customPi],
@@ -140,21 +195,21 @@ describe('CliEngineDiscovery', () => {
     await createExecutable(binDir, 'pi-acp');
     const overridePi = await createExecutable(binDir, 'override-pi-acp');
 
-    const withOverride = await new CliEngineDiscovery({
+    const withOverride = await new CliEngineDiscoveryBatch({
       env: { PATH: binDir, BINARY_PATH_ACP_PI: '/nonexistent/pi-acp' },
       overrides: { pi: overridePi },
       includeCommonDirs: false,
-    }).listAvailable();
-    expect(withOverride.find((e) => e.descriptor.id === 'pi')?.executablePath).toBe(
+    }).availables();
+    expect(withOverride.find((e) => e.engine.id === 'pi')?.executablePath).toBe(
       overridePi,
     );
 
-    const discovery = new CliEngineDiscovery({
+    const discovery = new CliEngineDiscoveryBatch({
       env: { PATH: binDir, BINARY_PATH_ACP_PI: '/nonexistent/pi-acp' },
       includeCommonDirs: false,
     });
-    const all = await discovery.discover();
-    const piResult = all.find((e) => e.descriptor.id === 'pi');
+    const all = await discovery.resolve();
+    const piResult = all.find((e) => e.engine.id === 'pi');
     expect(piResult?.available).toBe(false);
     expect(piResult?.error).toContain('/nonexistent/pi-acp');
   });
@@ -167,9 +222,42 @@ describe('CliEngineDiscovery', () => {
       includeCommonDirs: false,
     });
 
-    const available = await new CliEngineDiscovery({ probe }).listAvailable();
-    expect(available.map((e) => [e.descriptor.id, e.executablePath])).toEqual([
+    const available = await new CliEngineDiscoveryBatch({
+      probe,
+    }).availables();
+    expect(available.map((e) => [e.engine.id, e.executablePath])).toEqual([
       ['opencode', opencodePath],
     ]);
+  });
+
+  it('uses Engine subclasses for default engines and registry', () => {
+    expect(DEFAULT_CLI_ENGINES).toHaveLength(3);
+    for (const engine of DEFAULT_CLI_ENGINES) {
+      expect(engine).toBeInstanceOf(Engine);
+    }
+    expect(DEFAULT_CLI_ENGINES.map((e) => e.id)).toEqual([
+      'opencode',
+      'agy',
+      'pi',
+    ]);
+
+    const registry = createDefaultEngines();
+    const opencode = registry.create('opencode');
+    const agy = registry.create('agy');
+    const pi = registry.create('pi');
+
+    expect(opencode).toBeInstanceOf(EngineOpenCode);
+    expect(agy).toBeInstanceOf(EngineAntigravity);
+    expect(pi).toBeInstanceOf(EnginePi);
+
+    expect(opencode.capabilities.messageFork).toBe(true);
+    expect(opencode.capabilities.messageEdit).toBe(true);
+    expect(opencode.capabilities.multiPhase).toBe(true);
+    expect(agy.capabilities.messageFork).toBe(true);
+    expect(agy.capabilities.messageEdit).toBe(false);
+    expect(agy.capabilities.multiPhase).toBe(true);
+    expect(pi.capabilities.messageFork).toBe(true);
+    expect(pi.capabilities.messageEdit).toBe(false);
+    expect(pi.capabilities.multiPhase).toBe(false);
   });
 });

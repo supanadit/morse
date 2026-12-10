@@ -1,102 +1,114 @@
 import {
+  Engine,
+  EngineCLI,
   EngineDiscovery,
+  EngineDiscoveryBatch,
   type DiscoveredEngine,
-  type EngineDescriptor,
 } from '@morse/core';
+import { EngineAntigravity } from '../engines/antigravity.js';
+import { EngineOpenCode } from '../engines/opencode.js';
+import { EnginePi } from '../engines/pi.js';
 import { CliProbe, type CliProbeOptions } from './cli-probe.js';
 
-export const DEFAULT_CLI_ENGINES: readonly EngineDescriptor[] = [
-  {
-    id: 'opencode',
-    name: 'OpenCode',
-    transport: 'acp',
-    command: 'opencode',
-    args: ['acp'],
-    envVar: 'BINARY_PATH_ACP_OPENCODE',
-  },
-  {
-    id: 'agy',
-    name: 'Antigravity',
-    transport: 'acp',
-    command: 'agy',
-    args: ['acp'],
-    envVar: 'BINARY_PATH_ACP_ANTIGRAVITY',
-  },
-  {
-    id: 'pi',
-    name: 'Pi',
-    transport: 'acp',
-    command: 'pi-acp',
-    envVar: 'BINARY_PATH_ACP_PI',
-  },
+export const DEFAULT_CLI_ENGINES: readonly Engine[] = [
+  new EngineOpenCode(),
+  new EngineAntigravity(),
+  new EnginePi(),
 ];
 
 export interface CliDiscoveryOptions extends CliProbeOptions {
-  descriptors?: readonly EngineDescriptor[];
+  override?: string;
+  probe?: CliProbe;
+}
+
+export interface CliBatchDiscoveryOptions extends CliProbeOptions {
+  engines?: readonly Engine[];
   overrides?: Readonly<Record<string, string>>;
   probe?: CliProbe;
 }
 
 /**
- * Discovers which configured CLI-backed engines are installed and executable.
+ * Discovers whether a CLI-backed {@link Engine} is installed and executable.
  */
 export class CliEngineDiscovery extends EngineDiscovery {
-  private readonly descriptors: readonly EngineDescriptor[];
   private readonly env: NodeJS.ProcessEnv;
-  private readonly overrides: Readonly<Record<string, string>>;
+  private readonly override?: string;
   private readonly probe: CliProbe;
 
-  constructor(options: CliDiscoveryOptions = {}) {
-    super();
-    this.descriptors = options.descriptors ?? DEFAULT_CLI_ENGINES;
+  constructor(engine: Engine, options: CliDiscoveryOptions = {}) {
+    super(engine);
     this.env = options.env ?? process.env;
-    this.overrides = options.overrides ?? {};
+    this.override = options.override;
     this.probe = options.probe ?? new CliProbe(options);
   }
 
-  async discover(): Promise<DiscoveredEngine[]> {
-    return Promise.all(
-      this.descriptors.map((descriptor) => this.probeEngine(descriptor)),
-    );
-  }
-
-  private async probeEngine(
-    descriptor: EngineDescriptor,
-  ): Promise<DiscoveredEngine> {
-    const override = this.resolveOverride(descriptor);
-    const command = override ?? descriptor.command;
-    const executablePath = await this.probe.resolve(command);
+  async resolve(): Promise<DiscoveredEngine> {
+    const override = this.resolveOverride();
+    const command = override ?? this.engine.command;
+    const knownDirectories =
+      this.engine instanceof EngineCLI
+        ? this.engine.knownDirectories
+        : undefined;
+    const executablePath = await this.probe.resolve(command, knownDirectories);
 
     if (!executablePath) {
       if (override) {
         return {
-          descriptor,
+          engine: this.engine,
           available: false,
           error: `Configured binary override is not executable: ${override}`,
         };
       }
 
-      return { descriptor, available: false };
+      return { engine: this.engine, available: false };
     }
 
     return {
-      descriptor,
+      engine: this.engine,
       available: true,
       executablePath,
     };
   }
 
-  private resolveOverride(descriptor: EngineDescriptor): string | undefined {
-    const explicitOverride = this.overrides[descriptor.id]?.trim();
+  private resolveOverride(): string | undefined {
+    const explicitOverride = this.override?.trim();
     if (explicitOverride) {
       return explicitOverride;
     }
 
-    if (!descriptor.envVar) {
+    if (!this.engine.envs?.length) {
       return undefined;
     }
 
-    const envOverride = this.env[descriptor.envVar]?.trim();
-    return envOverride || undefined;
+    for (const envName of this.engine.envs) {
+      const envOverride = this.env[envName]?.trim();
+      if (envOverride) {
+        return envOverride;
+      }
+    }
+
+    return undefined;
+  }
+}
+
+/**
+ * Discovers availability across a batch of CLI-backed engines.
+ */
+export class CliEngineDiscoveryBatch extends EngineDiscoveryBatch {
+  constructor(options: CliBatchDiscoveryOptions = {}) {
+    const probe = options.probe ?? new CliProbe(options);
+    const engines = options.engines ?? DEFAULT_CLI_ENGINES;
+    const overrides = options.overrides ?? {};
+
+    super(
+      engines.map(
+        (engine) =>
+          new CliEngineDiscovery(engine, {
+            env: options.env,
+            override: overrides[engine.id],
+            probe,
+          }),
+      ),
+    );
   }
 }
