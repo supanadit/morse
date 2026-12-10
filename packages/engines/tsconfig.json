@@ -9,8 +9,10 @@
     "declarationMap": true,
     "sourceMap": true,
     "strict": true,
+    "types": ["node"],
     "skipLibCheck": true,
     "isolatedModules": true
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.spec.ts"]
 }

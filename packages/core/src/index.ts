@@ -1,6 +1,11 @@
 import type { ClientMessage, HostEvent } from '@morse/protocol';
 
 export {
+  EngineDiscovery,
+  type DiscoveredEngine,
+  type EngineDescriptor,
+} from './engine/discovery.js';
+export {
   Engine,
   type EngineCapabilities,
   type EngineEvent,
