@@ -1,0 +1,96 @@
+<div class="tabbar" role="tablist">
+  @for (tab of tabs(); track tab.id; let i = $index) {
+    <div
+      role="tab"
+      class="tab-item"
+      draggable="true"
+      [class.active]="activeTabId() === tab.id"
+      [class.dragging]="draggingId() === tab.id"
+      [class.drop-left]="dragOverId() === tab.id && dragOverEdge() === 'left'"
+      [class.drop-right]="dragOverId() === tab.id && dragOverEdge() === 'right'"
+      [title]="tab.title"
+      (click)="onTabClick(tab.id)"
+      (auxclick)="onTabAuxClick($event, tab.id)"
+      (contextmenu)="onContextMenu($event, tab, i)"
+      (dragstart)="onDragStart($event, tab)"
+      (dragover)="onDragOver($event, tab)"
+      (drop)="onDrop($event, tab)"
+      (dragend)="onDragEnd()"
+    >
+      @if (tab.streaming) {
+        <span class="tab-dot streaming"></span>
+      } @else if (tab.isDraft) {
+        <span class="tab-draft-icon" aria-hidden="true">+</span>
+      }
+      <span class="tab-label">{{ tab.title }}</span>
+      <button
+        type="button"
+        class="tab-close"
+        title="Close tab"
+        aria-label="Close tab"
+        (click)="onCloseClick($event, tab.id)"
+      >
+        ×
+      </button>
+    </div>
+  }
+
+  <button
+    type="button"
+    class="tab-new-btn"
+    [class.active]="isFreshSession()"
+    title="New chat"
+    (click)="newTab.emit()"
+  >
+    + New chat
+  </button>
+</div>
+
+@if (contextMenu(); as menu) {
+  <div
+    class="menu-scrim"
+    (click)="closeMenu()"
+    (contextmenu)="$event.preventDefault(); closeMenu()"
+  ></div>
+  <div
+    class="tab-context-menu"
+    role="menu"
+    [style.left.px]="menu.x"
+    [style.top.px]="menu.y"
+  >
+    <button
+      type="button"
+      class="menu-item"
+      role="menuitem"
+      (click)="onMenuClose()"
+    >
+      Close
+    </button>
+    <button
+      type="button"
+      class="menu-item"
+      role="menuitem"
+      [disabled]="!canCloseOthers()"
+      (click)="onMenuCloseOthers()"
+    >
+      Close Others
+    </button>
+    <button
+      type="button"
+      class="menu-item"
+      role="menuitem"
+      [disabled]="!canCloseToRight()"
+      (click)="onMenuCloseToRight()"
+    >
+      Close to the Right
+    </button>
+    <button
+      type="button"
+      class="menu-item"
+      role="menuitem"
+      (click)="onMenuCloseAll()"
+    >
+      Close All
+    </button>
+  </div>
+}

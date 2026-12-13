@@ -15,28 +15,34 @@
         @if (overallStatus() === 'failed') {
           ×
         } @else if (overallStatus() === 'running') {
-          ◌
+          <span class="spinner" aria-hidden="true"></span>
         } @else {
           ✓
         }
       </span>
       <span class="summary-text">{{ summaryLabel() }}</span>
-      <span class="summary-chevron">{{ expanded() ? '⌄' : '›' }}</span>
+      <span class="chev" [class.open]="expanded()" aria-hidden="true">›</span>
     </button>
 
     @if (expanded()) {
-      <div class="trace-list">
+      <ul class="trace-tree">
         @for (step of resolvedSteps(); track step.id) {
-          <div class="trace-item">
+          <li class="trace-node">
             <button
               type="button"
               class="trace-row"
               [class.expandable]="!!step.content"
               [disabled]="!step.content"
+              [attr.aria-expanded]="step.content ? isStepOpen(step.id) : null"
               (click)="toggleStep(step.id)"
             >
               @if (step.kind === 'thought') {
-                <span class="row-glyph thought-glyph">✳</span>
+                <span
+                  class="row-glyph thought-glyph"
+                  [class.live]="streaming() && step.status === 'running'"
+                >
+                  ✳
+                </span>
                 <span class="row-title">Thinking</span>
                 @if (step.preview) {
                   <span class="row-preview">{{ step.preview }}</span>
@@ -51,12 +57,12 @@
                   @if (step.status === 'failed') {
                     ×
                   } @else if (step.status === 'running') {
-                    ◌
+                    <span class="spinner" aria-hidden="true"></span>
                   } @else {
                     ✓
                   }
                 </span>
-                <span class="tool-arrow">›</span>
+                <span class="tool-arrow" aria-hidden="true">›</span>
                 <span class="row-title">{{ step.title }}</span>
                 @if (step.preview) {
                   <span class="row-preview mono">{{ step.preview }}</span>
@@ -64,21 +70,24 @@
               }
 
               @if (step.content) {
-                <span class="row-chevron">{{ isStepOpen(step.id) ? '⌄' : '›' }}</span>
+                <span
+                  class="row-chevron chev"
+                  [class.open]="isStepOpen(step.id)"
+                  aria-hidden="true"
+                >
+                  ›
+                </span>
               }
             </button>
 
             @if (step.content && isStepOpen(step.id)) {
-              <div
-                class="trace-detail"
-                [class.mono]="step.kind === 'tool'"
-              >
-                {{ step.content }}
+              <div class="trace-body">
+                <div class="trace-body-card">{{ step.content }}</div>
               </div>
             }
-          </div>
+          </li>
         }
-      </div>
+      </ul>
     }
   </div>
 }

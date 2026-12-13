@@ -4,9 +4,10 @@ import {
   type EngineReadHistoryOptions,
   type EngineSession,
   type EngineSessionHistory,
+  type EngineSessionOptions,
 } from '@morse/core';
 import { AcpEngine } from '../acp/acp-engine.js';
-import { readPiSessionHistory } from './pi-history.js';
+import { readPiSessionHistory, resolvePiModelLimits } from './pi-history.js';
 
 export class EnginePi extends AcpEngine {
   readonly id = 'pi';
@@ -25,9 +26,22 @@ export class EnginePi extends AcpEngine {
     multiPhase: false,
   };
 
-  override loadSession(sessionId: string, cwd: string): Promise<EngineSession> {
+  override async createSession(
+    options: EngineSessionOptions,
+  ): Promise<EngineSession> {
+    const session = await super.createSession(options);
+    enrichPiModels(session);
+    return session;
+  }
+
+  override async loadSession(
+    sessionId: string,
+    cwd: string,
+  ): Promise<EngineSession> {
     const normalized = extractLegacyPiUuid(sessionId) ?? sessionId;
-    return super.loadSession(normalized, cwd);
+    const session = await super.loadSession(normalized, cwd);
+    enrichPiModels(session);
+    return session;
   }
 
   override deleteSession(sessionId: string): Promise<void> {
@@ -40,5 +54,13 @@ export class EnginePi extends AcpEngine {
     options?: EngineReadHistoryOptions,
   ): Promise<EngineSessionHistory | undefined> {
     return readPiSessionHistory(sessionId, options);
+  }
+}
+
+function enrichPiModels(session: EngineSession): void {
+  for (const model of session.models) {
+    const limits = resolvePiModelLimits(model.id);
+    if (limits?.contextWindow) model.contextWindow = limits.contextWindow;
+    if (limits?.outputLimit) model.outputLimit = limits.outputLimit;
   }
 }

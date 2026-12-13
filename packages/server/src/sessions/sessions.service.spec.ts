@@ -117,7 +117,7 @@ describe('SessionsService', () => {
     expect(await service.listSessions()).toHaveLength(1);
 
     const streamedPromise = firstValueFrom(
-      service.streamEvents(expectedId).pipe(take(7), toArray()),
+      service.streamEvents(expectedId).pipe(take(9), toArray()),
     );
 
     const sent = await service.sendPrompt(expectedId, { text: 'Hello' });
@@ -127,10 +127,12 @@ describe('SessionsService', () => {
     const events = await streamedPromise;
     expect(events.map((e) => e.type)).toEqual([
       'session/message',
+      'session/usage',
       'session/activity',
       'session/activity',
       'session/message',
       'session/update',
+      'session/usage',
       'session/activity',
       'turn/done',
     ]);

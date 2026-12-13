@@ -50,10 +50,16 @@ export class AcpSession extends EngineSession {
   }
 
   async prompt(text: string): Promise<void> {
-    await this.client.prompt({
+    const result = (await this.client.prompt({
       sessionId: this.id,
       prompt: [{ type: 'text', text }],
-    });
+    })) as Record<string, unknown> | undefined;
+    if (result && typeof result === 'object' && result['usage']) {
+      this.dispatchUpdate({
+        sessionUpdate: 'usage_update',
+        usage: result['usage'],
+      });
+    }
   }
 
   async abort(): Promise<void> {

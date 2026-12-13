@@ -30,4 +30,17 @@ describe('renderMarkdown', () => {
     expect(html).not.toContain('<script>');
     expect(html).toContain('&lt;script&gt;');
   });
+
+  it('renders file:// markdown links as clickable file chips with optional line ranges', () => {
+    const md =
+      'See [README.md](file:///home/user/repo/README.md) and [`app_main.ts`](file:///home/user/repo/app_main.ts#L10-L25).';
+    const html = renderMarkdown(md);
+    expect(html).toContain('class="md-file-chip"');
+    expect(html).toContain('data-file-path="/home/user/repo/README.md"');
+    expect(html).toContain('class="md-file-chip-name">README.md</span>');
+    expect(html).toContain('data-file-path="/home/user/repo/app_main.ts"');
+    expect(html).toContain('data-file-line="10-25"');
+    expect(html).toContain('class="md-file-chip-line">:10-25</span>');
+    expect(html).not.toContain('file:///');
+  });
 });

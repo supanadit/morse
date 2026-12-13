@@ -248,17 +248,28 @@ function parseTableAlignments(
 }
 
 function renderInline(raw: string): string {
-  // Replace inline code spans with placeholders so bold/italic can wrap around them
-  const codeSpans: string[] = [];
-  const withPlaceholders = raw.replace(/`([^`]+)`/g, (_match, code: string) => {
-    const idx = codeSpans.length;
-    codeSpans.push(`<code class="md-inline-code">${escapeHtml(code)}</code>`);
-    return `\u0000CODE${idx}\u0000`;
-  });
+  const placeholders: string[] = [];
+  const stash = (html: string): string => {
+    const idx = placeholders.length;
+    placeholders.push(html);
+    return `\u0000TOK${idx}\u0000`;
+  };
 
-  let text = escapeHtml(withPlaceholders);
+  // 1. File links: [label](file:///path/to/file#L10-L20) -> interactive file chip
+  let work = raw.replace(
+    /\[([^\]]+)\]\((file:\/\/[^\s)]+)\)/g,
+    (_match, rawLabel: string, rawUri: string) =>
+      stash(renderFileChip(rawLabel, rawUri)),
+  );
 
-  // Links: [label](url)
+  // 2. Inline code spans: `code`
+  work = work.replace(/`([^`]+)`/g, (_match, code: string) =>
+    stash(`<code class="md-inline-code">${escapeHtml(code)}</code>`),
+  );
+
+  let text = escapeHtml(work);
+
+  // 3. Web links: [label](https://...)
   text = text.replace(
     /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
     '<a class="md-link" href="$2" target="_blank" rel="noopener noreferrer">$1</a>',
@@ -270,10 +281,42 @@ function renderInline(raw: string): string {
   // Strikethrough ~~text~~
   text = text.replace(/~~([^~]+)~~/g, '<del>$1</del>');
 
-  // Restore inline code pills
+  // Restore stashed chips & inline code pills
   return text.replace(
-    /\u0000CODE(\d+)\u0000/g,
-    (_match, idx: string) => codeSpans[Number(idx)] ?? '',
+    /\u0000TOK(\d+)\u0000/g,
+    (_match, idx: string) => placeholders[Number(idx)] ?? '',
+  );
+}
+
+function renderFileChip(rawLabel: string, rawUri: string): string {
+  const cleanLabel = rawLabel.replace(/^`+|`+$/g, '').trim();
+  const withoutScheme = rawUri.replace(/^file:\/\//, '');
+  const hashIdx = withoutScheme.indexOf('#');
+  const rawPath = hashIdx >= 0 ? withoutScheme.slice(0, hashIdx) : withoutScheme;
+  const fragment = hashIdx >= 0 ? withoutScheme.slice(hashIdx + 1) : '';
+
+  let decodedPath = rawPath;
+  try {
+    decodedPath = decodeURIComponent(rawPath);
+  } catch {
+    // Keep raw path if URI decoding fails
+  }
+
+  const lineMatch = /^L?(\d+(?:-L?\d+)?)$/i.exec(fragment);
+  const lineLabel = lineMatch ? lineMatch[1]!.replace(/L/gi, '') : '';
+  const displayName = cleanLabel || decodedPath.split('/').pop() || decodedPath;
+  const tooltip = lineLabel ? `${decodedPath}:${lineLabel}` : decodedPath;
+  const lineAttr = lineLabel ? ` data-file-line="${escapeHtml(lineLabel)}"` : '';
+  const lineBadge = lineLabel
+    ? `<span class="md-file-chip-line">:${escapeHtml(lineLabel)}</span>`
+    : '';
+
+  return (
+    `<span role="button" tabindex="0" class="md-file-chip" data-file-path="${escapeHtml(decodedPath)}"${lineAttr} title="${escapeHtml(tooltip)}">` +
+    `<span class="md-file-chip-icon" aria-hidden="true"></span>` +
+    `<span class="md-file-chip-name">${escapeHtml(displayName)}</span>` +
+    lineBadge +
+    `</span>`
   );
 }
 

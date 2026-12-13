@@ -13,6 +13,7 @@ import {
   FileSessionStore,
   UNTITLED_SESSION,
   deriveSessionId,
+  extractLegacyPiUuid,
   morseSessionsDir,
   reconcileSessions,
   type EngineEvent,
@@ -22,6 +23,7 @@ import {
 } from '@morse/core';
 import type {
   CreateSessionRequest,
+  PromptAttachment,
   ReconcileEngineSummary,
   ReconcileSessionsResponse,
   RenameSessionRequest,
@@ -33,6 +35,7 @@ import type {
   SessionSummary,
   SessionTraceStep,
   SessionTurnSummary,
+  SessionUsage,
   SetSessionModeRequest,
   SetSessionModelRequest,
   SetSessionThinkingRequest,
@@ -61,6 +64,7 @@ interface ManagedSession {
   currentModelId?: string;
   currentModeId?: string;
   currentThinkingLevel?: string;
+  usage?: Partial<SessionUsage>;
   activeAssistantMessageId?: string;
   activeUserMessageId?: string;
 }
@@ -275,10 +279,14 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     id: string,
     dto: SendPromptRequest,
   ): Promise<SessionMessage> {
-    const text = dto.text?.trim();
-    if (!text) {
-      throw new BadRequestException('text is required');
+    const rawText = dto.text?.trim() ?? '';
+    const attachments = dto.attachments ?? [];
+    if (!rawText && attachments.length === 0) {
+      throw new BadRequestException('text or attachments is required');
     }
+
+    const displayText = formatDisplayPrompt(rawText, attachments);
+    const enginePromptText = formatEnginePrompt(rawText, attachments);
 
     const managed = await this.ensureHotSession(id);
     const nowMs = Date.now();
@@ -286,7 +294,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     const userMessage: SessionMessage = {
       id: randomUUID(),
       role: 'user',
-      text,
+      text: displayText,
       createdAt: nowIso,
     };
 
@@ -298,7 +306,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       (managed.record.title === UNTITLED_SESSION ||
         managed.record.title === 'New Session')
     ) {
-      managed.record.title = text.slice(0, 64);
+      managed.record.title = (rawText || attachments[0]?.name || UNTITLED_SESSION).slice(0, 64);
     }
     managed.activeAssistantMessageId = undefined;
     managed.activeUserMessageId = undefined;
@@ -310,13 +318,22 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       type: 'session/message',
       data: userMessage,
     });
+    this.emitUsage(managed);
+    const wasCold = !managed.engineSession;
     this.emitActivity(managed, {
       sessionId: id,
       status: 'thinking',
-      detail: 'Thinking...',
+      detail: wasCold ? 'Attaching session...' : 'Waiting for response...',
     });
 
     const engineSession = await this.ensureLiveEngineSession(managed);
+    if (wasCold && managed.streaming) {
+      this.emitActivity(managed, {
+        sessionId: id,
+        status: 'thinking',
+        detail: 'Waiting for response...',
+      });
+    }
 
     const desiredModel = dto.model ?? managed.currentModelId;
     if (
@@ -347,13 +364,30 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     }
 
     void engineSession
-      .prompt(text)
+      .prompt(enginePromptText)
       .then(async () => {
         managed.activeAssistantMessageId = undefined;
         managed.streaming = false;
+        const lastMsg = managed.messages[managed.messages.length - 1];
+        if (lastMsg?.role === 'assistant' && lastMsg.steps) {
+          let changed = false;
+          for (const step of lastMsg.steps) {
+            if (step.status === 'running') {
+              step.status = 'completed';
+              changed = true;
+            }
+          }
+          if (changed) {
+            managed.events$.next({
+              type: 'session/message',
+              data: cloneMessage(lastMsg),
+            });
+          }
+        }
         managed.record.updatedAt = Date.now();
         managed.record.messageCount = managed.messages.length;
         await this.store.write(managed.record);
+        this.emitUsage(managed);
         this.emitActivity(managed, { sessionId: id, status: 'idle' });
         managed.events$.next({
           type: 'turn/done',
@@ -500,6 +534,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       managed.currentModelId = local.currentModelId;
       managed.currentModeId = local.currentModeId;
       managed.currentThinkingLevel = local.currentThinkingLevel;
+      managed.usage = local.usage;
       return managed;
     }
 
@@ -609,9 +644,13 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     record: MorseSessionRecord,
     managed?: ManagedSession,
   ): SessionSummary {
+    const engineSessionId =
+      extractLegacyPiUuid(record.engineRef.sessionId) ??
+      record.engineRef.sessionId;
     return {
       id: record.id,
       engineId: record.engineRef.engine,
+      engineSessionId,
       cwd: record.cwd,
       title: record.title,
       ...(record.titlePinned ? { titlePinned: true } : {}),
@@ -651,6 +690,38 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  private computeUsage(managed: ManagedSession): SessionUsage {
+    let userMessages = 0;
+    let assistantMessages = 0;
+    let toolCalls = 0;
+    for (const msg of managed.messages) {
+      if (msg.role === 'user') {
+        userMessages += 1;
+      } else if (msg.role === 'assistant') {
+        assistantMessages += 1;
+        if (msg.steps) {
+          for (const step of msg.steps) {
+            if (step.kind === 'tool') toolCalls += 1;
+          }
+        }
+      }
+    }
+    return {
+      ...managed.usage,
+      totalMessages: managed.messages.length,
+      userMessages,
+      assistantMessages,
+      toolCalls,
+    };
+  }
+
+  private emitUsage(managed: ManagedSession): void {
+    managed.events$.next({
+      type: 'session/usage',
+      data: this.computeUsage(managed),
+    });
+  }
+
   private toDetail(
     managed: ManagedSession,
     options?: { limit?: number; before?: number },
@@ -668,6 +739,8 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    const usage = this.computeUsage(managed);
+
     return {
       ...this.toSummary(managed.record, managed),
       messages: page.messages,
@@ -675,6 +748,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       hasMoreMessages: page.hasMoreMessages,
       firstMessageIndex: page.firstMessageIndex,
       turns,
+      usage,
       models: managed.engineSession ? [...managed.engineSession.models] : [],
       currentModelId:
         managed.engineSession?.currentModelId ?? managed.currentModelId,
@@ -720,10 +794,17 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     }
 
     managed.activeUserMessageId = undefined;
+    const activeModel =
+      managed.engineSession?.currentModelId ?? managed.currentModelId;
+    const activeThinking =
+      managed.engineSession?.currentThinkingLevel ??
+      managed.currentThinkingLevel;
     const created: SessionMessage = {
       id: randomUUID(),
       role: 'assistant',
       text: '',
+      ...(activeModel ? { model: activeModel } : {}),
+      ...(activeThinking ? { thinkingLevel: activeThinking } : {}),
       createdAt: now,
     };
     managed.activeAssistantMessageId = created.id;
@@ -783,6 +864,8 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     ) {
       const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
       upsertToolStep(assistantMsg, event.payload, updateKind === 'tool_call');
+    } else if (updateKind === 'usage_update') {
+      applyUsageUpdate(managed, event.payload);
     }
   }
 
@@ -795,12 +878,13 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       const textChunk = extractUpdateText(event.payload);
       if (textChunk !== undefined) {
         const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
+        markRunningThoughtsCompleted(assistantMsg);
         appendAssistantText(assistantMsg, textChunk);
         managed.record.updatedAt = nowMs;
         this.emitActivity(managed, {
           sessionId: managed.record.id,
           status: 'typing',
-          detail: 'Typing...',
+          detail: 'Writing...',
         });
         managed.events$.next({
           type: 'session/message',
@@ -812,7 +896,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       if (thoughtChunk !== undefined) {
         const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
         assistantMsg.thinking = (assistantMsg.thinking ?? '') + thoughtChunk;
-        appendThoughtStep(assistantMsg, thoughtChunk);
+        appendThoughtStep(assistantMsg, thoughtChunk, 'running');
         managed.record.updatedAt = nowMs;
         this.emitActivity(managed, {
           sessionId: managed.record.id,
@@ -829,6 +913,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       updateKind === 'tool_call_update'
     ) {
       const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
+      markRunningThoughtsCompleted(assistantMsg);
       const step = upsertToolStep(
         assistantMsg,
         event.payload,
@@ -844,6 +929,12 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         type: 'session/message',
         data: cloneMessage(assistantMsg),
       });
+      if (updateKind === 'tool_call') {
+        this.emitUsage(managed);
+      }
+    } else if (updateKind === 'usage_update') {
+      applyUsageUpdate(managed, event.payload);
+      this.emitUsage(managed);
     }
 
     managed.events$.next({
@@ -905,7 +996,20 @@ function cloneMessage(message: SessionMessage): SessionMessage {
   };
 }
 
-function appendThoughtStep(message: SessionMessage, chunk: string): void {
+function markRunningThoughtsCompleted(message: SessionMessage): void {
+  if (!message.steps) return;
+  for (const step of message.steps) {
+    if (step.kind === 'thought' && step.status === 'running') {
+      step.status = 'completed';
+    }
+  }
+}
+
+function appendThoughtStep(
+  message: SessionMessage,
+  chunk: string,
+  status: TraceStepStatus = 'completed',
+): void {
   if (!message.steps) {
     message.steps = [];
   }
@@ -913,6 +1017,7 @@ function appendThoughtStep(message: SessionMessage, chunk: string): void {
   if (last && last.kind === 'thought') {
     last.content = (last.content ?? '') + chunk;
     last.preview = summarizeLine(last.content);
+    last.status = status;
     return;
   }
   message.steps.push({
@@ -921,7 +1026,7 @@ function appendThoughtStep(message: SessionMessage, chunk: string): void {
     title: 'Thinking',
     content: chunk,
     preview: summarizeLine(chunk),
-    status: 'completed',
+    status,
   });
 }
 
@@ -1144,4 +1249,93 @@ function extractToolLabel(payload: unknown): string | undefined {
   const record = payload as Record<string, unknown>;
   const label = record['title'] ?? record['name'] ?? record['kind'];
   return typeof label === 'string' && label.trim() ? label.trim() : undefined;
+}
+
+function formatDisplayPrompt(
+  rawText: string,
+  attachments: readonly PromptAttachment[],
+): string {
+  if (attachments.length === 0) return rawText;
+  const badges = attachments.map((a) => `\`📎 ${a.name}\``).join(' ');
+  return rawText ? `${badges}\n\n${rawText}` : badges;
+}
+
+function formatEnginePrompt(
+  rawText: string,
+  attachments: readonly PromptAttachment[],
+): string {
+  if (attachments.length === 0) return rawText;
+  const sections: string[] = [];
+  for (const att of attachments) {
+    if (att.textContent) {
+      sections.push(
+        `<attached_file name="${att.name}" mime="${att.mimeType}">\n${att.textContent}\n</attached_file>`,
+      );
+    } else {
+      sections.push(
+        `<attached_file name="${att.name}" mime="${att.mimeType}" size="${att.size}" />`,
+      );
+    }
+  }
+  if (rawText) {
+    sections.push(rawText);
+  }
+  return sections.join('\n\n');
+}
+
+function applyUsageUpdate(managed: ManagedSession, payload: unknown): void {
+  if (!payload || typeof payload !== 'object') return;
+  const record = payload as Record<string, unknown>;
+  const current: Partial<SessionUsage> = { ...(managed.usage ?? {}) };
+
+  // ACP session/update usage_update shape: { used, size, cost?: { amount } }
+  const used = asFiniteNumber(record['used']);
+  const size = asFiniteNumber(record['size']);
+  if (used !== undefined) current.contextTokens = used;
+  if (size !== undefined && size > 0) current.contextWindow = size;
+
+  const costObj = record['cost'] as Record<string, unknown> | undefined;
+  const costAmount = asFiniteNumber(costObj?.['amount'] ?? record['cost']);
+  if (costAmount !== undefined) {
+    current.cost = costAmount;
+  }
+
+  // ACP PromptResponse.usage shape: { inputTokens, outputTokens, thoughtTokens, cachedReadTokens, cachedWriteTokens, totalTokens }
+  const nested = record['usage'] as Record<string, unknown> | undefined;
+  if (nested && typeof nested === 'object') {
+    const inp = asFiniteNumber(nested['inputTokens'] ?? nested['input']);
+    const out = asFiniteNumber(nested['outputTokens'] ?? nested['output']);
+    const thought = asFiniteNumber(
+      nested['thoughtTokens'] ?? nested['reasoningTokens'],
+    );
+    const cacheRead = asFiniteNumber(
+      nested['cachedReadTokens'] ?? nested['cacheReadTokens'],
+    );
+    const cacheWrite = asFiniteNumber(
+      nested['cachedWriteTokens'] ?? nested['cacheWriteTokens'],
+    );
+    const total = asFiniteNumber(nested['totalTokens']);
+
+    if (inp !== undefined) current.inputTokens = (current.inputTokens ?? 0) + inp;
+    if (out !== undefined) current.outputTokens = (current.outputTokens ?? 0) + out;
+    if (thought !== undefined) {
+      current.reasoningTokens = (current.reasoningTokens ?? 0) + thought;
+    }
+    if (cacheRead !== undefined) {
+      current.cacheReadTokens = (current.cacheReadTokens ?? 0) + cacheRead;
+    }
+    if (cacheWrite !== undefined) {
+      current.cacheWriteTokens = (current.cacheWriteTokens ?? 0) + cacheWrite;
+    }
+    const ctx = total ?? (inp ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0);
+    if (ctx > 0) {
+      current.contextTokens = ctx;
+    }
+  }
+
+  managed.usage = current;
+}
+
+function asFiniteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }

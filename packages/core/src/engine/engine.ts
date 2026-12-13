@@ -1,4 +1,4 @@
-import type { SessionMessage } from '@morse/protocol';
+import type { SessionMessage, SessionUsage } from '@morse/protocol';
 import type { EngineDescriptor } from './discovery.js';
 import type {
   EngineSession,
@@ -29,6 +29,7 @@ export interface EngineSessionHistory {
   currentModelId?: string;
   currentModeId?: string;
   currentThinkingLevel?: string;
+  usage?: Partial<SessionUsage>;
 }
 
 export interface EngineReadHistoryOptions {

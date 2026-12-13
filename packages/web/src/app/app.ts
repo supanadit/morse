@@ -19,9 +19,15 @@ import type {
 } from '@morse/protocol';
 import {
   ChatComposer,
+  type ComposerSubmitEvent,
   type ModelOption,
 } from './components/chat-composer/chat-composer';
 import { SessionSidebar } from './components/session-sidebar/session-sidebar';
+import {
+  SessionTabs,
+  type SessionTabItem,
+  type TabReorderEvent,
+} from './components/session-tabs/session-tabs';
 import {
   TurnMinimap,
   type TurnMinimapItem,
@@ -31,18 +37,22 @@ import { MorseApiService } from './services/morse-api.service';
 import { renderMarkdown } from './utils/markdown';
 
 const MESSAGE_PAGE_SIZE = 30;
+const STORAGE_OPEN_TABS_KEY = 'morse.v2.openTabs';
+const STORAGE_ACTIVE_TAB_KEY = 'morse.v2.activeTabId';
+const STORAGE_DRAFT_TABS_KEY = 'morse.v2.draftTabs';
+const DRAFT_TAB_PREFIX = 'draft:';
 
-export interface OpenTab {
-  id: string;
-  title: string;
-  engineId: string;
-  streaming: boolean;
+interface DraftTabMeta {
+  cwd?: string;
+  engineId?: string;
 }
+
+export type OpenTab = SessionTabItem;
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [SessionSidebar, ChatComposer, TurnMinimap, TurnTrace],
+  imports: [SessionSidebar, SessionTabs, ChatComposer, TurnMinimap, TurnTrace],
   templateUrl: './app.html',
   styleUrl: './app.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -59,6 +69,7 @@ export class App implements OnInit, OnDestroy {
   protected readonly sidebarOpen = signal(true);
   protected readonly engines = signal<EngineInfo[]>([]);
   protected readonly loadingEngines = signal(true);
+  protected readonly loadingModels = signal(false);
   protected readonly selectedEngineId = signal<string | null>(null);
   private readonly engineCatalogForId = signal<string | null>(null);
   protected readonly engineModels = signal<ModelOption[]>([]);
@@ -67,6 +78,8 @@ export class App implements OnInit, OnDestroy {
 
   protected readonly sessions = signal<SessionSummary[]>([]);
   protected readonly openTabIds = signal<string[]>([]);
+  protected readonly draftTabs = signal<Record<string, DraftTabMeta>>({});
+  protected readonly activeTabId = signal<string | null>(null);
   protected readonly activeSession = signal<SessionDetail | null>(null);
   protected readonly selectedCwd = signal<string | undefined>(undefined);
   protected readonly loadingSession = signal(false);
@@ -76,6 +89,7 @@ export class App implements OnInit, OnDestroy {
   protected readonly activity = signal<SessionActivity | null>(null);
   protected readonly errorMessage = signal<string | null>(null);
   protected readonly activeTurnId = signal<string | null>(null);
+  protected readonly copiedMessageId = signal<string | null>(null);
 
   protected readonly userTurns = computed<TurnMinimapItem[]>(() => {
     const session = this.activeSession();
@@ -95,8 +109,19 @@ export class App implements OnInit, OnDestroy {
   protected readonly openTabs = computed<OpenTab[]>(() => {
     const byId = new Map(this.sessions().map((s) => [s.id, s]));
     const active = this.activeSession();
+    const drafts = this.draftTabs();
     return this.openTabIds()
       .map((id) => {
+        if (id.startsWith(DRAFT_TAB_PREFIX)) {
+          const meta = drafts[id];
+          return {
+            id,
+            title: 'New session',
+            engineId: meta?.engineId ?? '',
+            streaming: false,
+            isDraft: true,
+          };
+        }
         if (active && active.id === id) {
           return {
             id,
@@ -122,7 +147,13 @@ export class App implements OnInit, OnDestroy {
   protected readonly models = computed<ModelOption[]>(() => {
     const active = this.activeSession();
     if (active?.models?.length) {
-      return active.models.map((m) => ({ id: m.id, label: m.name }));
+      return active.models.map((m) => ({
+        id: m.id,
+        label: m.name,
+        description: m.description,
+        contextWindow: m.contextWindow,
+        outputLimit: m.outputLimit,
+      }));
     }
     const targetEngine = active?.engineId ?? this.selectedEngineId();
     if (
@@ -130,6 +161,9 @@ export class App implements OnInit, OnDestroy {
       this.engineModels().length
     ) {
       return this.engineModels();
+    }
+    if (this.loadingModels() || this.loadingEngines()) {
+      return [];
     }
     return [{ id: 'default', label: 'Default model' }];
   });
@@ -191,6 +225,7 @@ export class App implements OnInit, OnDestroy {
 
   async ngOnInit(): Promise<void> {
     await Promise.all([this.loadEngines(), this.loadSessions()]);
+    this.restorePersistedTabs();
   }
 
   ngOnDestroy(): void {
@@ -213,24 +248,34 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected onNewSession(cwd?: string): void {
-    this.unsubscribeStream?.();
-    this.unsubscribeStream = undefined;
-    this.activeSession.set(null);
-    this.selectedCwd.set(cwd);
-    this.loadingSession.set(false);
-    this.streaming.set(false);
-    this.activity.set(null);
-    this.errorMessage.set(null);
-    const engineId = this.selectedEngineId();
-    if (engineId) {
-      void this.loadEngineModels(engineId);
+    const draftId = `${DRAFT_TAB_PREFIX}${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const engineId = this.selectedEngineId() ?? undefined;
+    this.setDraftTabs({
+      ...this.draftTabs(),
+      [draftId]: { cwd, engineId },
+    });
+    this.setOpenTabIds([...this.openTabIds(), draftId]);
+    this.activateDraftTab(draftId);
+  }
+
+  protected onSelectTab(id: string): void {
+    if (id.startsWith(DRAFT_TAB_PREFIX)) {
+      this.activateDraftTab(id);
     } else {
-      this.selectedModel.set('default');
+      void this.onSelectSession(id);
     }
   }
 
   protected onSelectEngine(engineId: string): void {
     this.selectedEngineId.set(engineId);
+    const activeTab = this.activeTabId();
+    if (activeTab?.startsWith(DRAFT_TAB_PREFIX)) {
+      const current = this.draftTabs();
+      this.setDraftTabs({
+        ...current,
+        [activeTab]: { ...current[activeTab], engineId },
+      });
+    }
     void this.loadEngineModels(engineId);
   }
 
@@ -285,6 +330,8 @@ export class App implements OnInit, OnDestroy {
     this.activity.set(null);
     this.loadingSession.set(true);
     this.ensureTabOpen(id);
+    this.activeTabId.set(id);
+    this.persistActiveTab(id);
 
     try {
       const detail = await this.api.getSession(id, {
@@ -308,24 +355,83 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
-  protected onCloseTab(event: Event, id: string): void {
-    event.stopPropagation();
+  protected onCloseTab(id: string): void {
     const tabs = this.openTabIds();
     const idx = tabs.indexOf(id);
     if (idx < 0) {
       return;
     }
     const nextTabs = tabs.filter((tabId) => tabId !== id);
-    this.openTabIds.set(nextTabs);
+    this.setOpenTabIds(nextTabs);
+    if (id.startsWith(DRAFT_TAB_PREFIX)) {
+      const nextDrafts = { ...this.draftTabs() };
+      delete nextDrafts[id];
+      this.setDraftTabs(nextDrafts);
+    }
 
-    if (this.activeSession()?.id === id) {
+    if (this.activeTabId() === id) {
       const fallbackId = nextTabs[Math.min(idx, nextTabs.length - 1)];
       if (fallbackId) {
-        void this.onSelectSession(fallbackId);
+        this.onSelectTab(fallbackId);
       } else {
-        this.onNewSession(this.selectedCwd());
+        this.clearActiveView();
       }
     }
+  }
+
+  protected onCloseOtherTabs(id: string): void {
+    const tabs = this.openTabIds();
+    if (!tabs.includes(id)) return;
+    this.setOpenTabIds([id]);
+    const nextDrafts: Record<string, DraftTabMeta> = {};
+    if (id.startsWith(DRAFT_TAB_PREFIX) && this.draftTabs()[id]) {
+      nextDrafts[id] = this.draftTabs()[id]!;
+    }
+    this.setDraftTabs(nextDrafts);
+    if (this.activeTabId() !== id) {
+      this.onSelectTab(id);
+    }
+  }
+
+  protected onCloseTabsToRight(id: string): void {
+    const tabs = this.openTabIds();
+    const idx = tabs.indexOf(id);
+    if (idx < 0 || idx === tabs.length - 1) return;
+    const nextTabs = tabs.slice(0, idx + 1);
+    this.setOpenTabIds(nextTabs);
+    const keepSet = new Set(nextTabs);
+    const nextDrafts: Record<string, DraftTabMeta> = {};
+    for (const [k, v] of Object.entries(this.draftTabs())) {
+      if (keepSet.has(k)) nextDrafts[k] = v;
+    }
+    this.setDraftTabs(nextDrafts);
+    const activeId = this.activeTabId();
+    if (activeId && !keepSet.has(activeId)) {
+      this.onSelectTab(id);
+    }
+  }
+
+  protected onCloseAllTabs(): void {
+    this.setOpenTabIds([]);
+    this.setDraftTabs({});
+    this.clearActiveView();
+  }
+
+  protected onReorderTabs(event: TabReorderEvent): void {
+    const tabs = [...this.openTabIds()];
+    if (
+      event.fromIndex < 0 ||
+      event.fromIndex >= tabs.length ||
+      event.toIndex < 0 ||
+      event.toIndex >= tabs.length ||
+      event.fromIndex === event.toIndex
+    ) {
+      return;
+    }
+    const [moved] = tabs.splice(event.fromIndex, 1);
+    if (!moved) return;
+    tabs.splice(event.toIndex, 0, moved);
+    this.setOpenTabIds(tabs);
   }
 
   protected async onDeleteSession(id: string): Promise<void> {
@@ -333,7 +439,7 @@ export class App implements OnInit, OnDestroy {
       await this.api.deleteSession(id);
       this.sessions.update((list) => list.filter((item) => item.id !== id));
       const nextTabs = this.openTabIds().filter((tabId) => tabId !== id);
-      this.openTabIds.set(nextTabs);
+      this.setOpenTabIds(nextTabs);
       if (this.activeSession()?.id === id) {
         const fallbackId = nextTabs[0];
         if (fallbackId) {
@@ -349,7 +455,7 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
-  protected async onSubmitPrompt(text: string): Promise<void> {
+  protected async onSubmitPrompt(payload: ComposerSubmitEvent): Promise<void> {
     this.errorMessage.set(null);
 
     try {
@@ -360,12 +466,19 @@ export class App implements OnInit, OnDestroy {
         if (!engineId) {
           return;
         }
+        const activeDraftId = this.activeTabId();
         current = await this.api.createSession({
           engineId,
           ...(this.selectedCwd() ? { cwd: this.selectedCwd() } : {}),
         });
         this.activeSession.set(current);
-        this.ensureTabOpen(current.id);
+        if (activeDraftId?.startsWith(DRAFT_TAB_PREFIX)) {
+          this.promoteDraftTab(activeDraftId, current.id);
+        } else {
+          this.ensureTabOpen(current.id);
+        }
+        this.activeTabId.set(current.id);
+        this.persistActiveTab(current.id);
         const hasChosen =
           chosenModel !== 'default' &&
           (!current.models?.length ||
@@ -381,7 +494,10 @@ export class App implements OnInit, OnDestroy {
 
       this.streaming.set(true);
       await this.api.sendPrompt(current.id, {
-        text,
+        text: payload.text,
+        ...(payload.attachments.length > 0
+          ? { attachments: payload.attachments }
+          : {}),
         model: this.selectedModel(),
         ...(this.selectedMode() ? { mode: this.selectedMode() } : {}),
         ...(this.selectedThinking()
@@ -635,8 +751,187 @@ export class App implements OnInit, OnDestroy {
     return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }
 
+  protected formatMessageModelLabel(message: SessionMessage): string {
+    const rawId = message.model;
+    if (rawId) {
+      const hit = this.models().find(
+        (m) => m.id === rawId || m.id.endsWith(`/${rawId}`),
+      );
+      if (hit) return hit.label;
+      const slash = rawId.indexOf('/');
+      return slash >= 0 ? rawId.slice(slash + 1) : rawId;
+    }
+    const activeModel = this.selectedModel();
+    if (activeModel && activeModel !== 'default') {
+      const hit = this.models().find((m) => m.id === activeModel);
+      if (hit) return hit.label;
+    }
+    return this.activeEngineLabel() || 'Assistant';
+  }
+
+  protected formatThinkingLabel(level: string | undefined): string | null {
+    if (!level) return null;
+    const hit = this.thinkingLevels().find((t) => t.id === level);
+    if (hit) return hit.label;
+    return level.charAt(0).toUpperCase() + level.slice(1);
+  }
+
+  protected formatMessageMetaTooltip(message: SessionMessage): string {
+    const parts: string[] = [];
+    if (message.model) {
+      parts.push(message.model);
+    } else if (this.activeEngineLabel()) {
+      parts.push(this.activeEngineLabel()!);
+    }
+    if (message.thinkingLevel) {
+      parts.push(`thinking: ${message.thinkingLevel}`);
+    }
+    const date = new Date(message.createdAt);
+    if (!Number.isNaN(date.getTime())) {
+      parts.push(date.toLocaleString());
+    }
+    return parts.join(' · ');
+  }
+
+  protected copyMessage(message: SessionMessage): void {
+    if (!message.text) return;
+    void navigator.clipboard?.writeText(message.text).then(() => {
+      this.copiedMessageId.set(message.id);
+      setTimeout(() => {
+        if (this.copiedMessageId() === message.id) {
+          this.copiedMessageId.set(null);
+        }
+      }, 1500);
+    });
+  }
+
+  private activateDraftTab(draftId: string): void {
+    const meta = this.draftTabs()[draftId];
+    this.unsubscribeStream?.();
+    this.unsubscribeStream = undefined;
+    this.activeSession.set(null);
+    this.activeTabId.set(draftId);
+    this.persistActiveTab(draftId);
+    this.selectedCwd.set(meta?.cwd);
+    if (meta?.engineId) {
+      this.selectedEngineId.set(meta.engineId);
+    }
+    this.loadingSession.set(false);
+    this.streaming.set(false);
+    this.activity.set(null);
+    this.errorMessage.set(null);
+    const engineId = this.selectedEngineId();
+    if (engineId) {
+      void this.loadEngineModels(engineId);
+    } else {
+      this.selectedModel.set('default');
+    }
+  }
+
+  private clearActiveView(): void {
+    this.unsubscribeStream?.();
+    this.unsubscribeStream = undefined;
+    this.activeSession.set(null);
+    this.activeTabId.set(null);
+    this.persistActiveTab(null);
+    this.loadingSession.set(false);
+    this.streaming.set(false);
+    this.activity.set(null);
+    this.errorMessage.set(null);
+  }
+
+  private promoteDraftTab(draftId: string, sessionId: string): void {
+    const tabs = this.openTabIds();
+    const replaced = tabs.map((t) => (t === draftId ? sessionId : t));
+    this.setOpenTabIds([...new Set(replaced)]);
+    const nextDrafts = { ...this.draftTabs() };
+    delete nextDrafts[draftId];
+    this.setDraftTabs(nextDrafts);
+  }
+
+  private setDraftTabs(drafts: Record<string, DraftTabMeta>): void {
+    this.draftTabs.set(drafts);
+    try {
+      globalThis.localStorage?.setItem(
+        STORAGE_DRAFT_TABS_KEY,
+        JSON.stringify(drafts),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
   private ensureTabOpen(id: string): void {
-    this.openTabIds.update((tabs) => (tabs.includes(id) ? tabs : [...tabs, id]));
+    const current = this.openTabIds();
+    if (!current.includes(id)) {
+      this.setOpenTabIds([...current, id]);
+    }
+  }
+
+  private setOpenTabIds(ids: string[]): void {
+    this.openTabIds.set(ids);
+    try {
+      globalThis.localStorage?.setItem(STORAGE_OPEN_TABS_KEY, JSON.stringify(ids));
+    } catch {
+      // Ignore storage quota or private-mode errors
+    }
+  }
+
+  private persistActiveTab(id: string | null): void {
+    try {
+      if (id) {
+        globalThis.localStorage?.setItem(STORAGE_ACTIVE_TAB_KEY, id);
+      } else {
+        globalThis.localStorage?.removeItem(STORAGE_ACTIVE_TAB_KEY);
+      }
+    } catch {
+      // Ignore storage quota or private-mode errors
+    }
+  }
+
+  private restorePersistedTabs(): void {
+    try {
+      const rawTabs = globalThis.localStorage?.getItem(STORAGE_OPEN_TABS_KEY);
+      const rawDrafts = globalThis.localStorage?.getItem(STORAGE_DRAFT_TABS_KEY);
+      const savedActive = globalThis.localStorage?.getItem(STORAGE_ACTIVE_TAB_KEY);
+      if (!rawTabs) return;
+      const parsed = JSON.parse(rawTabs) as unknown;
+      if (!Array.isArray(parsed)) return;
+
+      let parsedDrafts: Record<string, DraftTabMeta> = {};
+      if (rawDrafts) {
+        const d = JSON.parse(rawDrafts) as unknown;
+        if (d && typeof d === 'object' && !Array.isArray(d)) {
+          parsedDrafts = d as Record<string, DraftTabMeta>;
+        }
+      }
+
+      const knownIds = new Set(this.sessions().map((s) => s.id));
+      const validIds = parsed.filter(
+        (item): item is string =>
+          typeof item === 'string' &&
+          (item.startsWith(DRAFT_TAB_PREFIX) || knownIds.has(item)),
+      );
+      const deduped = [...new Set(validIds)];
+      const keepDrafts: Record<string, DraftTabMeta> = {};
+      for (const id of deduped) {
+        if (id.startsWith(DRAFT_TAB_PREFIX)) {
+          keepDrafts[id] = parsedDrafts[id] ?? {};
+        }
+      }
+      this.setDraftTabs(keepDrafts);
+      this.setOpenTabIds(deduped);
+
+      const targetId =
+        savedActive && deduped.includes(savedActive)
+          ? savedActive
+          : deduped[0];
+      if (targetId) {
+        this.onSelectTab(targetId);
+      }
+    } catch {
+      // Ignore corrupted localStorage entries
+    }
   }
 
   private syncSelectedModel(detail: SessionDetail): void {
@@ -682,6 +977,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   private async loadEngineModels(engineId: string): Promise<void> {
+    this.loadingModels.set(true);
     if (this.engineCatalogForId() !== engineId) {
       this.engineCatalogForId.set(null);
       this.engineModels.set([]);
@@ -696,7 +992,13 @@ export class App implements OnInit, OnDestroy {
         return;
       }
       this.engineCatalogForId.set(engineId);
-      const options = response.models.map((m) => ({ id: m.id, label: m.name }));
+      const options = response.models.map((m) => ({
+        id: m.id,
+        label: m.name,
+        description: m.description,
+        contextWindow: m.contextWindow,
+        outputLimit: m.outputLimit,
+      }));
       this.engineModels.set(options);
       if (!this.activeSession()?.currentModelId) {
         if (response.currentModelId) {
@@ -743,6 +1045,12 @@ export class App implements OnInit, OnDestroy {
       this.engineModels.set([]);
       this.engineModes.set([]);
       this.engineThinkingLevels.set([]);
+    } finally {
+      const currentTarget =
+        this.activeSession()?.engineId ?? this.selectedEngineId();
+      if (currentTarget === engineId) {
+        this.loadingModels.set(false);
+      }
     }
   }
 
@@ -777,6 +1085,12 @@ export class App implements OnInit, OnDestroy {
               event.activity.status === 'idle' ? null : event.activity,
             );
             this.scrollTranscriptToBottom();
+          } else if (event.type === 'session/usage') {
+            this.activeSession.update((current) =>
+              current && current.id === id
+                ? { ...current, usage: event.usage }
+                : current,
+            );
           } else if (event.type === 'turn/done') {
             this.streaming.set(false);
             this.activity.set(null);

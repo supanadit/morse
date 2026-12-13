@@ -63,40 +63,18 @@
     }
 
     <main class="workspace">
-      <div class="tabbar" role="tablist">
-        @for (tab of openTabs(); track tab.id) {
-          <div
-            role="tab"
-            class="tab-item"
-            [class.active]="activeSession()?.id === tab.id"
-            [title]="tab.title"
-            (click)="onSelectSession(tab.id)"
-          >
-            @if (tab.streaming) {
-              <span class="tab-dot streaming"></span>
-            }
-            <span class="tab-label">{{ tab.title }}</span>
-            <button
-              type="button"
-              class="tab-close"
-              title="Close tab"
-              (click)="onCloseTab($event, tab.id)"
-            >
-              ×
-            </button>
-          </div>
-        }
-
-        <button
-          type="button"
-          class="tab-new-btn"
-          [class.active]="isFreshSession()"
-          title="New chat"
-          (click)="onNewSession(selectedCwd())"
-        >
-          + New chat
-        </button>
-      </div>
+      <app-session-tabs
+        [tabs]="openTabs()"
+        [activeTabId]="activeTabId()"
+        [isFreshSession]="false"
+        (selectTab)="onSelectTab($event)"
+        (closeTab)="onCloseTab($event)"
+        (closeOthers)="onCloseOtherTabs($event)"
+        (closeToRight)="onCloseTabsToRight($event)"
+        (closeAll)="onCloseAllTabs()"
+        (reorderTabs)="onReorderTabs($event)"
+        (newTab)="onNewSession(selectedCwd())"
+      />
 
       <div class="stage">
         @if (loadingSession()) {
@@ -162,9 +140,39 @@
                       <div class="user-time">{{ formatMessageTime(message.createdAt) }}</div>
                     } @else if (!(streaming() && isLast)) {
                       <div class="message-footer">
-                        <span>{{ activeEngineLabel() }}</span>
-                        <span>·</span>
-                        <span>{{ formatMessageTime(message.createdAt) }}</span>
+                        <span
+                          class="message-meta-info"
+                          [title]="formatMessageMetaTooltip(message)"
+                        >
+                          <span>{{ formatMessageModelLabel(message) }}</span>
+                          @if (formatThinkingLabel(message.thinkingLevel); as level) {
+                            <span class="footer-sep">·</span>
+                            <span class="footer-thinking">{{ level }}</span>
+                          }
+                          <span class="footer-sep">·</span>
+                          <span>{{ formatMessageTime(message.createdAt) }}</span>
+                        </span>
+                        <button
+                          type="button"
+                          class="message-copy-btn"
+                          [class.copied]="copiedMessageId() === message.id"
+                          title="Copy message"
+                          (click)="copyMessage(message)"
+                        >
+                          <svg
+                            viewBox="0 0 16 16"
+                            width="12"
+                            height="12"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.4"
+                            aria-hidden="true"
+                          >
+                            <rect x="5" y="5" width="8" height="8" rx="1.5" />
+                            <path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11" />
+                          </svg>
+                          <span>{{ copiedMessageId() === message.id ? 'Copied' : 'Copy' }}</span>
+                        </button>
                       </div>
                     }
                   </article>
@@ -182,7 +190,7 @@
                       <span></span><span></span><span></span>
                     </span>
                     <span class="activity-label">
-                      {{ activity()?.detail || 'Thinking...' }}
+                      {{ activity()?.detail || 'Working...' }}
                     </span>
                   </div>
                 }
@@ -213,33 +221,51 @@
           </div>
         }
 
-        @if (errorMessage(); as error) {
-          <div class="error-banner">{{ error }}</div>
-        }
+        <div class="floating-dock">
+          @if (errorMessage(); as error) {
+            <div class="error-banner" role="alert">
+              <span class="error-icon" aria-hidden="true">!</span>
+              <span class="error-text">{{ error }}</span>
+              <button
+                type="button"
+                class="error-dismiss"
+                title="Dismiss"
+                aria-label="Dismiss error"
+                (click)="errorMessage.set(null)"
+              >
+                ×
+              </button>
+            </div>
+          }
 
-        <app-chat-composer
-          [engines]="engines()"
-          [selectedEngineId]="selectedEngineId()"
-          [loadingEngines]="loadingEngines()"
-          [isFreshSession]="isFreshSession()"
-          [modes]="modes()"
-          [selectedMode]="selectedMode()"
-          [models]="models()"
-          [selectedModel]="selectedModel()"
-          [thinkingLevels]="thinkingLevels()"
-          [selectedThinking]="selectedThinking()"
-          [engineLabel]="activeEngineLabel()"
-          [workspaceLabel]="activeWorkspaceLabel()"
-          [sessionId]="activeSession()?.id"
-          [disabled]="composerDisabled()"
-          [streaming]="streaming()"
-          (engineChange)="onSelectEngine($event)"
-          (modeChange)="onModeChange($event)"
-          (modelChange)="onModelChange($event)"
-          (thinkingChange)="onThinkingChange($event)"
-          (submitPrompt)="onSubmitPrompt($event)"
-          (abortTurn)="onAbortTurn()"
-        />
+          <app-chat-composer
+            class="floating-composer"
+            [engines]="engines()"
+            [selectedEngineId]="selectedEngineId()"
+            [loadingEngines]="loadingEngines()"
+            [loadingModels]="loadingModels()"
+            [isFreshSession]="isFreshSession()"
+            [modes]="modes()"
+            [selectedMode]="selectedMode()"
+            [models]="models()"
+            [selectedModel]="selectedModel()"
+            [thinkingLevels]="thinkingLevels()"
+            [selectedThinking]="selectedThinking()"
+            [engineLabel]="activeEngineLabel()"
+            [workspaceLabel]="activeWorkspaceLabel()"
+            [sessionId]="activeSession()?.engineSessionId || activeSession()?.id"
+            [sessionTitle]="activeSession()?.title"
+            [usage]="activeSession()?.usage"
+            [disabled]="composerDisabled()"
+            [streaming]="streaming()"
+            (engineChange)="onSelectEngine($event)"
+            (modeChange)="onModeChange($event)"
+            (modelChange)="onModelChange($event)"
+            (thinkingChange)="onThinkingChange($event)"
+            (submitPrompt)="onSubmitPrompt($event)"
+            (abortTurn)="onAbortTurn()"
+          />
+        </div>
       </div>
     </main>
   </div>

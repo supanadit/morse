@@ -34,6 +34,7 @@ export interface EngineInfo {
 export interface SessionSummary {
   id: string;
   engineId: string;
+  engineSessionId?: string;
   cwd: string;
   title: string;
   titlePinned?: boolean;
@@ -63,6 +64,8 @@ export interface SessionMessage {
   text: string;
   thinking?: string;
   steps?: SessionTraceStep[];
+  model?: string;
+  thinkingLevel?: string;
   createdAt: string;
 }
 
@@ -76,6 +79,8 @@ export interface ModelOption {
   id: string;
   name: string;
   description?: string;
+  contextWindow?: number;
+  outputLimit?: number;
 }
 
 export interface EngineModelsResponse {
@@ -93,12 +98,38 @@ export interface SessionTurnSummary {
   messageIndex: number;
 }
 
+export interface SessionUsage {
+  contextTokens?: number;
+  contextWindow?: number;
+  outputLimit?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  reasoningTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  cost?: number;
+  totalMessages: number;
+  userMessages: number;
+  assistantMessages: number;
+  toolCalls: number;
+}
+
+export interface PromptAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  dataUrl?: string;
+  textContent?: string;
+}
+
 export interface SessionDetail extends SessionSummary {
   messages: SessionMessage[];
   totalMessages?: number;
   hasMoreMessages?: boolean;
   firstMessageIndex?: number;
   turns?: SessionTurnSummary[];
+  usage?: SessionUsage;
   models?: ModelOption[];
   currentModelId?: string;
   modes?: ModelOption[];
@@ -129,6 +160,7 @@ export interface SendPromptRequest {
   model?: string;
   mode?: string;
   thinkingLevel?: string;
+  attachments?: PromptAttachment[];
 }
 
 export interface SetSessionModelRequest {

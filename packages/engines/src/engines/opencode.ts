@@ -1,9 +1,14 @@
 import type {
   EngineCapabilities,
+  EngineSession,
   EngineSessionHistory,
+  EngineSessionOptions,
 } from '@morse/core';
 import { AcpEngine } from '../acp/acp-engine.js';
-import { readOpenCodeSessionHistory } from './opencode-history.js';
+import {
+  readOpenCodeSessionHistory,
+  resolveOpenCodeModelLimits,
+} from './opencode-history.js';
 
 export class EngineOpenCode extends AcpEngine {
   readonly id = 'opencode';
@@ -23,9 +28,34 @@ export class EngineOpenCode extends AcpEngine {
     multiPhase: true,
   };
 
+  override async createSession(
+    options: EngineSessionOptions,
+  ): Promise<EngineSession> {
+    const session = await super.createSession(options);
+    enrichModels(session);
+    return session;
+  }
+
+  override async loadSession(
+    sessionId: string,
+    cwd: string,
+  ): Promise<EngineSession> {
+    const session = await super.loadSession(sessionId, cwd);
+    enrichModels(session);
+    return session;
+  }
+
   override async readHistory(
     sessionId: string,
   ): Promise<EngineSessionHistory | undefined> {
     return readOpenCodeSessionHistory(sessionId);
+  }
+}
+
+function enrichModels(session: EngineSession): void {
+  for (const model of session.models) {
+    const limits = resolveOpenCodeModelLimits(model.id);
+    if (limits?.contextWindow) model.contextWindow = limits.contextWindow;
+    if (limits?.outputLimit) model.outputLimit = limits.outputLimit;
   }
 }

@@ -19,7 +19,14 @@ export class TurnTrace {
   readonly fallbackThinking = input<string | undefined>(undefined);
   readonly streaming = input<boolean>(false);
 
-  protected readonly expanded = signal(false);
+  protected readonly userExpanded = signal<boolean | null>(null);
+  protected readonly expanded = computed(() => {
+    const manual = this.userExpanded();
+    if (manual !== null) {
+      return manual;
+    }
+    return this.streaming();
+  });
   protected readonly openStepIds = signal<ReadonlySet<string>>(new Set());
 
   protected readonly resolvedSteps = computed<SessionTraceStep[]>(() => {
@@ -57,7 +64,7 @@ export class TurnTrace {
     const list = this.resolvedSteps();
     if (
       this.streaming() &&
-      list.some((s) => s.kind === 'tool' && s.status === 'running')
+      list.some((s) => s.status === 'running')
     ) {
       return 'running';
     }
@@ -81,7 +88,7 @@ export class TurnTrace {
   });
 
   protected toggleGroup(): void {
-    this.expanded.update((v) => !v);
+    this.userExpanded.set(!this.expanded());
   }
 
   protected isStepOpen(id: string): boolean {

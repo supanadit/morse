@@ -12,6 +12,7 @@ import type {
   SessionMessage,
   SessionMessagesPage,
   SessionSummary,
+  SessionUsage,
   SetSessionModeRequest,
   SetSessionModelRequest,
   SetSessionThinkingRequest,
@@ -21,6 +22,7 @@ import { firstValueFrom } from 'rxjs';
 export type SessionStreamEvent =
   | { type: 'session/message'; message: SessionMessage }
   | { type: 'session/activity'; activity: SessionActivity }
+  | { type: 'session/usage'; usage: SessionUsage }
   | { type: 'turn/done' }
   | { type: 'turn/error'; message: string };
 
@@ -169,6 +171,11 @@ export class MorseApiService {
     source.addEventListener('session/activity', (ev) => {
       const activity = JSON.parse((ev as MessageEvent<string>).data) as SessionActivity;
       onEvent({ type: 'session/activity', activity });
+    });
+
+    source.addEventListener('session/usage', (ev) => {
+      const usage = JSON.parse((ev as MessageEvent<string>).data) as SessionUsage;
+      onEvent({ type: 'session/usage', usage });
     });
 
     source.addEventListener('turn/done', () => {

@@ -25,6 +25,8 @@ export interface EngineModelOption {
   id: string;
   name: string;
   description?: string;
+  contextWindow?: number;
+  outputLimit?: number;
 }
 
 /**

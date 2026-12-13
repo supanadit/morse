@@ -2,14 +2,23 @@ import {
   ChangeDetectionStrategy,
   Component,
   type ElementRef,
+  HostListener,
   computed,
+  inject,
   input,
   output,
   signal,
   viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import type { EngineInfo } from '@morse/protocol';
+import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
+import type {
+  EngineInfo,
+  PromptAttachment,
+  SessionUsage,
+} from '@morse/protocol';
+import { highlightComposerMarkdown } from '../../utils/composer-markdown';
+import { ContextUsage } from '../context-usage/context-usage';
 import {
   UiDropdown,
   type DropdownOption,
@@ -19,23 +28,46 @@ export interface ModelOption {
   id: string;
   label: string;
   description?: string;
+  contextWindow?: number;
+  outputLimit?: number;
 }
+
+export interface ComposerSubmitEvent {
+  text: string;
+  attachments: PromptAttachment[];
+}
+
+const MIN_EDITOR_HEIGHT = 48;
+const MAX_AUTO_HEIGHT = 220;
+const MAX_TEXT_FILE_BYTES = 256 * 1024;
+const MAX_IMAGE_FILE_BYTES = 4 * 1024 * 1024;
 
 @Component({
   selector: 'app-chat-composer',
   standalone: true,
-  imports: [FormsModule, UiDropdown],
+  imports: [FormsModule, UiDropdown, ContextUsage],
   templateUrl: './chat-composer.html',
   styleUrl: './chat-composer.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '[class.folded]': 'folded()',
+    '[class.maximized]': 'maximized()',
+  },
 })
 export class ChatComposer {
+  private readonly sanitizer = inject(DomSanitizer);
+
   private readonly textareaRef =
     viewChild<ElementRef<HTMLTextAreaElement>>('promptEl');
+  private readonly mirrorRef =
+    viewChild<ElementRef<HTMLDivElement>>('mirrorEl');
+  private readonly fileInputRef =
+    viewChild<ElementRef<HTMLInputElement>>('fileInput');
 
   readonly engines = input<EngineInfo[]>([]);
   readonly selectedEngineId = input<string | null>(null);
   readonly loadingEngines = input<boolean>(false);
+  readonly loadingModels = input<boolean>(false);
   readonly isFreshSession = input<boolean>(true);
 
   readonly models = input<ModelOption[]>([
@@ -52,6 +84,8 @@ export class ChatComposer {
   readonly engineLabel = input<string | undefined>(undefined);
   readonly workspaceLabel = input<string | undefined>(undefined);
   readonly sessionId = input<string | undefined>(undefined);
+  readonly sessionTitle = input<string | undefined>(undefined);
+  readonly usage = input<SessionUsage | undefined>(undefined);
   readonly disabled = input<boolean>(false);
   readonly streaming = input<boolean>(false);
 
@@ -59,10 +93,57 @@ export class ChatComposer {
   readonly modeChange = output<string>();
   readonly modelChange = output<string>();
   readonly thinkingChange = output<string>();
-  readonly submitPrompt = output<string>();
+  readonly submitPrompt = output<ComposerSubmitEvent>();
   readonly abortTurn = output<void>();
 
   protected readonly draft = signal('');
+  protected readonly attachments = signal<PromptAttachment[]>([]);
+  protected readonly folded = signal(false);
+  protected readonly maximized = signal(false);
+  protected readonly composing = signal(false);
+  protected readonly draggingOver = signal(false);
+  protected readonly resizing = signal(false);
+  protected readonly manualHeight = signal<number | null>(null);
+  protected readonly autoHeight = signal<number>(MIN_EDITOR_HEIGHT);
+
+  private resizeStartY = 0;
+  private resizeStartHeight = MIN_EDITOR_HEIGHT;
+
+  protected readonly highlightedHtml = computed<SafeHtml>(() => {
+    const html = highlightComposerMarkdown(this.draft());
+    return this.sanitizer.bypassSecurityTrustHtml(html);
+  });
+
+  protected readonly editorHeightPx = computed<number | null>(() => {
+    if (this.maximized()) return null;
+    return this.manualHeight() ?? this.autoHeight();
+  });
+
+  protected readonly canSend = computed(
+    () =>
+      !this.disabled() &&
+      !this.loadingEngines() &&
+      !this.loadingModels() &&
+      !this.streaming() &&
+      (this.draft().trim().length > 0 || this.attachments().length > 0),
+  );
+
+  protected readonly selectedModelOption = computed(() => {
+    const id = this.selectedModel();
+    return this.models().find((m) => m.id === id);
+  });
+
+  protected readonly selectedModelLabel = computed(
+    () => this.selectedModelOption()?.label ?? this.selectedModel(),
+  );
+
+  protected readonly selectedModelContextWindow = computed(
+    () => this.selectedModelOption()?.contextWindow,
+  );
+
+  protected readonly selectedModelOutputLimit = computed(
+    () => this.selectedModelOption()?.outputLimit,
+  );
 
   protected readonly engineOptions = computed<DropdownOption[]>(() =>
     this.engines().map((e) => ({
@@ -95,30 +176,243 @@ export class ChatComposer {
 
   protected onDraftInput(value: string): void {
     this.draft.set(value);
-    const el = this.textareaRef()?.nativeElement;
-    if (el) {
-      el.style.height = 'auto';
-      el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
-    }
+    this.recomputeAutoHeight();
+    queueMicrotask(() => this.syncMirrorScroll());
+  }
+
+  protected onCompositionStart(): void {
+    this.composing.set(true);
+  }
+
+  protected onCompositionEnd(): void {
+    this.composing.set(false);
+  }
+
+  protected syncMirrorScroll(): void {
+    const ta = this.textareaRef()?.nativeElement;
+    const mirror = this.mirrorRef()?.nativeElement;
+    if (!ta || !mirror) return;
+    mirror.scrollTop = ta.scrollTop;
+    mirror.scrollLeft = ta.scrollLeft;
   }
 
   protected onKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (this.composing()) return;
+    if (event.key === 'Escape' && this.maximized()) {
+      event.preventDefault();
+      this.maximized.set(false);
+      return;
+    }
+    if (event.key === 'Enter' && !event.shiftKey && !this.maximized()) {
+      event.preventDefault();
+      this.send();
+      return;
+    }
+    if (
+      event.key === 'Enter' &&
+      (event.ctrlKey || event.metaKey) &&
+      this.maximized()
+    ) {
       event.preventDefault();
       this.send();
     }
   }
 
-  protected send(): void {
-    const text = this.draft().trim();
-    if (!text || this.disabled() || this.streaming()) {
-      return;
+  protected toggleFolded(): void {
+    this.folded.update((v) => !v);
+    if (this.folded()) {
+      this.maximized.set(false);
     }
-    this.draft.set('');
-    const el = this.textareaRef()?.nativeElement;
-    if (el) {
-      el.style.height = 'auto';
-    }
-    this.submitPrompt.emit(text);
   }
+
+  protected toggleMaximized(): void {
+    this.maximized.update((v) => !v);
+    if (this.maximized()) {
+      this.folded.set(false);
+      setTimeout(() => this.textareaRef()?.nativeElement.focus(), 0);
+    }
+  }
+
+  protected openFileDialog(): void {
+    this.fileInputRef()?.nativeElement.click();
+  }
+
+  protected onFilesSelected(event: Event): void {
+    const input = event.target as HTMLInputElement | null;
+    const files = input?.files;
+    if (files && files.length > 0) {
+      void this.addFiles(Array.from(files));
+    }
+    if (input) {
+      input.value = '';
+    }
+  }
+
+  protected onPaste(event: ClipboardEvent): void {
+    const items = event.clipboardData?.items;
+    if (!items) return;
+    const files: File[] = [];
+    for (const item of Array.from(items)) {
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length > 0) {
+      void this.addFiles(files);
+    }
+  }
+
+  protected onDragOver(event: DragEvent): void {
+    if (event.dataTransfer?.types.includes('Files')) {
+      event.preventDefault();
+      this.draggingOver.set(true);
+    }
+  }
+
+  protected onDragLeave(event: DragEvent): void {
+    const related = event.relatedTarget as Node | null;
+    const current = event.currentTarget as HTMLElement | null;
+    if (!current || !related || !current.contains(related)) {
+      this.draggingOver.set(false);
+    }
+  }
+
+  protected onDrop(event: DragEvent): void {
+    event.preventDefault();
+    this.draggingOver.set(false);
+    const files = event.dataTransfer?.files;
+    if (files && files.length > 0) {
+      void this.addFiles(Array.from(files));
+    }
+  }
+
+  protected removeAttachment(id: string): void {
+    this.attachments.update((list) => list.filter((item) => item.id !== id));
+  }
+
+  protected onResizeStart(event: PointerEvent): void {
+    if (this.maximized()) return;
+    event.preventDefault();
+    this.resizing.set(true);
+    this.resizeStartY = event.clientY;
+    const ta = this.textareaRef()?.nativeElement;
+    this.resizeStartHeight =
+      this.manualHeight() ??
+      (ta ? Math.max(MIN_EDITOR_HEIGHT, ta.clientHeight) : this.autoHeight());
+  }
+
+  protected resetResize(): void {
+    this.manualHeight.set(null);
+    this.recomputeAutoHeight();
+  }
+
+  @HostListener('window:pointermove', ['$event'])
+  protected onResizeMove(event: PointerEvent): void {
+    if (!this.resizing()) return;
+    const deltaY = this.resizeStartY - event.clientY;
+    const maxHeight = Math.max(240, Math.round(window.innerHeight * 0.65));
+    const next = Math.min(
+      maxHeight,
+      Math.max(MIN_EDITOR_HEIGHT, Math.round(this.resizeStartHeight + deltaY)),
+    );
+    this.manualHeight.set(next);
+  }
+
+  @HostListener('window:pointerup')
+  protected onResizeEnd(): void {
+    if (this.resizing()) {
+      this.resizing.set(false);
+    }
+  }
+
+  protected send(): void {
+    if (!this.canSend()) return;
+    const text = this.draft().trim();
+    const files = this.attachments();
+    this.draft.set('');
+    this.attachments.set([]);
+    this.autoHeight.set(MIN_EDITOR_HEIGHT);
+    if (this.maximized()) {
+      this.maximized.set(false);
+    }
+    this.submitPrompt.emit({ text, attachments: files });
+  }
+
+  protected isImage(att: PromptAttachment): boolean {
+    return att.mimeType.startsWith('image/') && Boolean(att.dataUrl);
+  }
+
+  protected formatSize(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  private recomputeAutoHeight(): void {
+    if (this.manualHeight() !== null || this.maximized()) return;
+    const ta = this.textareaRef()?.nativeElement;
+    if (!ta) return;
+    ta.style.height = 'auto';
+    const next = Math.min(
+      MAX_AUTO_HEIGHT,
+      Math.max(MIN_EDITOR_HEIGHT, ta.scrollHeight),
+    );
+    ta.style.height = `${next}px`;
+    this.autoHeight.set(next);
+  }
+
+  private async addFiles(files: File[]): Promise<void> {
+    const added: PromptAttachment[] = [];
+    for (const file of files) {
+      const mimeType = file.type || 'application/octet-stream';
+      const att: PromptAttachment = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name: file.name || 'attachment',
+        mimeType,
+        size: file.size,
+      };
+      if (mimeType.startsWith('image/') && file.size <= MAX_IMAGE_FILE_BYTES) {
+        att.dataUrl = await readAsDataUrl(file);
+      } else if (isLikelyTextFile(file) && file.size <= MAX_TEXT_FILE_BYTES) {
+        att.textContent = await readAsText(file);
+      }
+      added.push(att);
+    }
+    if (added.length > 0) {
+      this.attachments.update((prev) => [...prev, ...added]);
+    }
+  }
+}
+
+function isLikelyTextFile(file: File): boolean {
+  if (file.type.startsWith('text/')) return true;
+  if (
+    file.type === 'application/json' ||
+    file.type === 'application/xml' ||
+    file.type === 'application/javascript'
+  ) {
+    return true;
+  }
+  return /\.(ts|tsx|js|jsx|mjs|cjs|json|md|txt|yaml|yml|toml|ini|env|sh|bash|py|go|rs|java|kt|dart|css|scss|html|xml|sql|csv|log|dockerfile)$/i.test(
+    file.name,
+  );
+}
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+function readAsText(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(file);
+  });
 }

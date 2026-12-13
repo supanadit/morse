@@ -1,0 +1,115 @@
+<button
+  type="button"
+  class="mini"
+  aria-label="Context usage"
+  [attr.aria-expanded]="open()"
+  (click)="toggle()"
+>
+  <svg
+    class="ring"
+    [class.warn]="level() === 'warn'"
+    [class.danger]="level() === 'danger'"
+    viewBox="0 0 36 36"
+    aria-hidden="true"
+  >
+    <circle class="track" cx="18" cy="18" r="15.5" />
+    <circle
+      class="value"
+      cx="18"
+      cy="18"
+      r="15.5"
+      [attr.stroke-dasharray]="circumference"
+      [attr.stroke-dashoffset]="dashOffset()"
+    />
+  </svg>
+  <span class="pct">{{ percentLabel() }}</span>
+</button>
+
+@if (open()) {
+  <div class="scrim" (click)="close()"></div>
+  <div class="panel" role="dialog" aria-label="Context usage">
+    <header>
+      <h3>Context</h3>
+      <button type="button" class="close" aria-label="Close" (click)="close()">
+        ×
+      </button>
+    </header>
+
+    <div class="subtitle">
+      {{ modelLabel() || 'Default model' }}
+      @if (sessionTitle(); as title) {
+        <span> · {{ title }}</span>
+      }
+    </div>
+
+    <div class="bar-head">
+      <span>Context</span>
+      <span class="mono">{{ usedLabel() }} / {{ limitLabel() }}</span>
+    </div>
+    <div class="bar">
+      <span
+        class="fill"
+        [class.warn]="level() === 'warn'"
+        [class.danger]="level() === 'danger'"
+        [style.width.%]="percent()"
+      ></span>
+    </div>
+    <div class="bar-foot">
+      <span>{{ percentLabel() }} used</span>
+    </div>
+
+    <div class="grid">
+      <div class="cell">
+        <span class="k">Messages</span>
+        <span class="v">{{ usage()?.totalMessages ?? 0 }}</span>
+      </div>
+      <div class="cell">
+        <span class="k">User</span>
+        <span class="v">{{ usage()?.userMessages ?? 0 }}</span>
+      </div>
+      <div class="cell">
+        <span class="k">Assistant</span>
+        <span class="v">{{ usage()?.assistantMessages ?? 0 }}</span>
+      </div>
+      <div class="cell">
+        <span class="k">Tool calls</span>
+        <span class="v">{{ usage()?.toolCalls ?? 0 }}</span>
+      </div>
+      <div class="cell">
+        <span class="k">Cost</span>
+        <span class="v">{{ costLabel() }}</span>
+      </div>
+      <div class="cell">
+        <span class="k">Output limit</span>
+        <span class="v">{{ outputLimitLabel() }}</span>
+      </div>
+    </div>
+
+    <section>
+      <h4>Session totals</h4>
+      <div class="grid">
+        <div class="cell">
+          <span class="k">Cached</span>
+          <span class="v">{{ cachedLabel() }}</span>
+        </div>
+        <div class="cell">
+          <span class="k">Miss</span>
+          <span class="v">{{ missLabel() }}</span>
+        </div>
+        <div class="cell">
+          <span class="k">Input</span>
+          <span class="v">{{ inputLabel() }}</span>
+        </div>
+        <div class="cell">
+          <span class="k">Output</span>
+          <span class="v">{{ outputLabel() }}</span>
+        </div>
+        <div class="cell">
+          <span class="k">Reasoning</span>
+          <span class="v">{{ reasoningLabel() }}</span>
+        </div>
+      </div>
+      <div class="totals">{{ footerLine() }}</div>
+    </section>
+  </div>
+}

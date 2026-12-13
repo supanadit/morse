@@ -1,96 +1,288 @@
-<div class="composer-wrap">
-  <div class="composer">
-    <textarea
-      #promptEl
-      class="prompt-input"
-      rows="2"
-      placeholder="Ask Morse... (Enter to send, Shift+Enter for a new line)"
-      [ngModel]="draft()"
-      (ngModelChange)="onDraftInput($event)"
-      (keydown)="onKeydown($event)"
-      [disabled]="disabled()"
-    ></textarea>
+@if (folded()) {
+  <div class="composer-wrap">
+    <button
+      type="button"
+      class="fold-open"
+      aria-expanded="false"
+      title="Show the composer"
+      (click)="toggleFolded()"
+    >
+      <span aria-hidden="true">▴</span>
+      <span>Ask Morse…</span>
+    </button>
+  </div>
+} @else {
+  @if (maximized()) {
+    <div class="fullscreen-scrim" (click)="toggleMaximized()"></div>
+  }
 
-    @if (!isFreshSession() && (engineLabel() || workspaceLabel() || sessionId())) {
-      <div class="composer-meta">
-        @if (engineLabel(); as engine) {
-          <span>{{ engine }}</span>
-        }
-        @if (workspaceLabel(); as ws) {
-          <span class="meta-sep">·</span>
-          <span>{{ ws }}</span>
-        }
-        @if (sessionId(); as id) {
-          <span class="meta-sep">·</span>
-          <span class="meta-id">{{ id }}</span>
-        }
-      </div>
-    }
+  <div class="composer-wrap">
+    <div
+      class="composer-card"
+      [class.drag-over]="draggingOver()"
+      [class.resizing]="resizing()"
+      (dragover)="onDragOver($event)"
+      (dragleave)="onDragLeave($event)"
+      (drop)="onDrop($event)"
+    >
+      @if (!maximized()) {
+        <div
+          class="resize-grip"
+          title="Drag to resize · Double-click to reset"
+          (pointerdown)="onResizeStart($event)"
+          (dblclick)="resetResize()"
+        ></div>
+      }
 
-    <div class="composer-bar">
-      <div class="left-controls">
-        @if (isFreshSession()) {
-          <app-ui-dropdown
-            [options]="engineOptions()"
-            [value]="selectedEngineId()"
-            [placeholder]="loadingEngines() ? 'Finding engines...' : 'Engine'"
-            [disabled]="loadingEngines() || engineOptions().length === 0"
-            (valueChange)="engineChange.emit($event)"
-          />
-        }
+      <input
+        #fileInput
+        type="file"
+        multiple
+        hidden
+        (change)="onFilesSelected($event)"
+      />
 
-        @if (modeOptions().length > 0) {
-          <app-ui-dropdown
-            [options]="modeOptions()"
-            [value]="selectedMode()"
-            placeholder="Mode"
-            [disabled]="disabled()"
-            (valueChange)="modeChange.emit($event)"
-          />
-        }
-
-        <app-ui-dropdown
-          [options]="modelOptions()"
-          [value]="selectedModel()"
-          placeholder="Model"
+      <div class="toolbar">
+        <button
+          type="button"
+          class="tool-icon"
+          title="Add files"
+          aria-label="Add files"
           [disabled]="disabled()"
-          (valueChange)="modelChange.emit($event)"
-        />
+          (click)="openFileDialog()"
+        >
+          +
+        </button>
 
-        @if (thinkingOptions().length > 0) {
-          <app-ui-dropdown
-            prefix="✦"
-            [options]="thinkingOptions()"
-            [value]="selectedThinking()"
-            placeholder="Thinking"
-            [disabled]="disabled()"
-            (valueChange)="thinkingChange.emit($event)"
+        <button
+          type="button"
+          class="tool-icon"
+          title="Upload a file from this device"
+          aria-label="Upload a file from this device"
+          [disabled]="disabled()"
+          (click)="openFileDialog()"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            aria-hidden="true"
+          >
+            <path
+              d="M8 11V2.5M4.5 6 8 2.5 11.5 6M2.5 11.5v1a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1"
+            />
+          </svg>
+        </button>
+
+        <span class="toolbar-hint">
+          add files · &#64; to mention · / for commands
+        </span>
+
+        <button
+          type="button"
+          class="toolbar-edge-btn"
+          title="Fold the composer away"
+          aria-label="Fold the composer away"
+          (click)="toggleFolded()"
+        >
+          ▾
+        </button>
+
+        <button
+          type="button"
+          class="toolbar-edge-btn"
+          [attr.aria-pressed]="maximized()"
+          [title]="maximized() ? 'Restore prompt size (Esc)' : 'Maximize prompt'"
+          [attr.aria-label]="maximized() ? 'Restore prompt size' : 'Maximize prompt'"
+          (click)="toggleMaximized()"
+        >
+          @if (maximized()) {
+            <svg
+              viewBox="0 0 16 16"
+              width="13"
+              height="13"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              aria-hidden="true"
+            >
+              <path d="M6 2v4H2M10 2v4h4M6 14v-4H2M10 14v-4h4" />
+            </svg>
+          } @else {
+            <svg
+              viewBox="0 0 16 16"
+              width="13"
+              height="13"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              aria-hidden="true"
+            >
+              <path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4" />
+            </svg>
+          }
+        </button>
+      </div>
+
+      @if (attachments().length > 0) {
+        <ul class="attachments">
+          @for (att of attachments(); track att.id) {
+            <li class="chip">
+              @if (isImage(att)) {
+                <img [src]="att.dataUrl" [alt]="att.name" class="chip-thumb" />
+              } @else {
+                <span class="chip-icon" aria-hidden="true">📎</span>
+              }
+              <span class="chip-name" [title]="att.name">{{ att.name }}</span>
+              <span class="chip-size">{{ formatSize(att.size) }}</span>
+              <button
+                type="button"
+                class="chip-remove"
+                [attr.aria-label]="'Remove ' + att.name"
+                (click)="removeAttachment(att.id)"
+              >
+                ×
+              </button>
+            </li>
+          }
+        </ul>
+      }
+
+      <div
+        class="editor-surface"
+        [class.composing]="composing()"
+        [style.height.px]="editorHeightPx()"
+      >
+        <div
+          #mirrorEl
+          class="md-mirror"
+          aria-hidden="true"
+          [innerHTML]="highlightedHtml()"
+        ></div>
+        <textarea
+          #promptEl
+          class="prompt-input"
+          spellcheck="false"
+          [placeholder]="
+            maximized()
+              ? 'Write your prompt in Markdown... (Ctrl+Enter to send, Esc to restore)'
+              : 'Ask Morse... (Enter to send, Shift+Enter for a new line)'
+          "
+          [ngModel]="draft()"
+          (ngModelChange)="onDraftInput($event)"
+          (scroll)="syncMirrorScroll()"
+          (keydown)="onKeydown($event)"
+          (paste)="onPaste($event)"
+          (compositionstart)="onCompositionStart()"
+          (compositionend)="onCompositionEnd()"
+          [disabled]="disabled()"
+        ></textarea>
+      </div>
+
+      @if (maximized()) {
+        <div class="legend">
+          <span><kbd>Ctrl+Enter</kbd> send</span>
+          <span><kbd>Enter</kbd> newline</span>
+          <span><kbd>Esc</kbd> restore</span>
+        </div>
+      }
+
+      <div class="composer-meta-row">
+        <div class="composer-meta">
+          @if (!isFreshSession()) {
+            @if (engineLabel(); as engine) {
+              <span>{{ engine }}</span>
+            }
+            @if (workspaceLabel(); as ws) {
+              <span class="meta-sep">·</span>
+              <span>{{ ws }}</span>
+            }
+            @if (sessionId(); as id) {
+              <span class="meta-sep">·</span>
+              <span class="meta-id">{{ id }}</span>
+            }
+          }
+        </div>
+
+        @if (!isFreshSession()) {
+          <app-context-usage
+            [usage]="usage()"
+            [modelLabel]="selectedModelLabel()"
+            [modelContextWindow]="selectedModelContextWindow()"
+            [modelOutputLimit]="selectedModelOutputLimit()"
+            [sessionTitle]="sessionTitle()"
           />
         }
       </div>
 
-      <div class="right-controls">
-        @if (streaming()) {
-          <button
-            type="button"
-            class="icon-action abort-btn"
-            title="Stop generating"
-            (click)="abortTurn.emit()"
-          >
-            ■
-          </button>
-        } @else {
-          <button
-            type="button"
-            class="icon-action send-btn"
-            title="Send message"
-            [disabled]="disabled() || !draft().trim()"
-            (click)="send()"
-          >
-            ↑
-          </button>
-        }
+      <div class="composer-bar">
+        <div class="left-controls">
+          @if (isFreshSession()) {
+            <app-ui-dropdown
+              [options]="engineOptions()"
+              [value]="selectedEngineId()"
+              [placeholder]="loadingEngines() ? 'Finding engines...' : 'Engine'"
+              [disabled]="loadingEngines() || engineOptions().length === 0"
+              (valueChange)="engineChange.emit($event)"
+            />
+          }
+
+          @if (modeOptions().length > 0) {
+            <app-ui-dropdown
+              [options]="modeOptions()"
+              [value]="selectedMode()"
+              placeholder="Mode"
+              [disabled]="disabled() || loadingModels()"
+              (valueChange)="modeChange.emit($event)"
+            />
+          }
+
+          <app-ui-dropdown
+            [options]="modelOptions()"
+            [value]="loadingModels() ? null : selectedModel()"
+            [placeholder]="loadingModels() ? 'Loading models...' : 'Model'"
+            [disabled]="disabled() || loadingEngines() || loadingModels() || modelOptions().length === 0"
+            (valueChange)="modelChange.emit($event)"
+          />
+
+          @if (thinkingOptions().length > 0) {
+            <app-ui-dropdown
+              prefix="✦"
+              [options]="thinkingOptions()"
+              [value]="selectedThinking()"
+              placeholder="Thinking"
+              [disabled]="disabled() || loadingModels()"
+              (valueChange)="thinkingChange.emit($event)"
+            />
+          }
+        </div>
+
+        <div class="right-controls">
+          @if (streaming()) {
+            <button
+              type="button"
+              class="icon-action abort-btn"
+              title="Stop generating"
+              (click)="abortTurn.emit()"
+            >
+              ■
+            </button>
+          } @else {
+            <button
+              type="button"
+              class="icon-action send-btn"
+              title="Send message"
+              [disabled]="!canSend()"
+              (click)="send()"
+            >
+              ↑
+            </button>
+          }
+        </div>
       </div>
     </div>
   </div>
-</div>
+}

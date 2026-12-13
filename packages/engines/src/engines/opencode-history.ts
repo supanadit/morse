@@ -1,6 +1,6 @@
 import type { EngineSessionHistory } from '@morse/core';
 import type { SessionMessage, TraceStepStatus } from '@morse/protocol';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -71,6 +71,14 @@ export function readOpenCodeSessionHistory(
   let currentModelId: string | undefined;
   let currentModeId: string | undefined;
   let currentThinkingLevel: string | undefined;
+  let totalInput = 0;
+  let totalOutput = 0;
+  let totalReasoning = 0;
+  let totalCacheRead = 0;
+  let totalCacheWrite = 0;
+  let totalCost = 0;
+  let lastContextTokens: number | undefined;
+  let hasUsage = false;
 
   for (const row of rows) {
     let data: Record<string, unknown>;
@@ -102,6 +110,46 @@ export function readOpenCodeSessionHistory(
     }
 
     if (row.type === 'assistant') {
+      const tokens = data['tokens'] as Record<string, unknown> | undefined;
+      if (tokens && typeof tokens === 'object') {
+        const inp = asNumber(tokens['input']);
+        const out = asNumber(tokens['output']);
+        const reas = asNumber(tokens['reasoning']);
+        const cache = tokens['cache'] as Record<string, unknown> | undefined;
+        const cr = asNumber(cache?.['read']);
+        const cw = asNumber(cache?.['write']);
+        if (inp !== undefined) {
+          totalInput += inp;
+          hasUsage = true;
+        }
+        if (out !== undefined) {
+          totalOutput += out;
+          hasUsage = true;
+        }
+        if (reas !== undefined) {
+          totalReasoning += reas;
+          hasUsage = true;
+        }
+        if (cr !== undefined) {
+          totalCacheRead += cr;
+          hasUsage = true;
+        }
+        if (cw !== undefined) {
+          totalCacheWrite += cw;
+          hasUsage = true;
+        }
+        const ctx = (inp ?? 0) + (cr ?? 0) + (cw ?? 0);
+        if (ctx > 0) {
+          lastContextTokens = ctx;
+          hasUsage = true;
+        }
+      }
+      const rowCost = asNumber(data['cost']);
+      if (rowCost !== undefined) {
+        totalCost += rowCost;
+        hasUsage = true;
+      }
+
       const agent = asString(data['agent']);
       if (agent) currentModeId = agent;
       const model = data['model'] as Record<string, unknown> | undefined;
@@ -114,8 +162,24 @@ export function readOpenCodeSessionHistory(
       }
 
       if (!currentAssistant) {
-        currentAssistant = { id: row.id, role: 'assistant', text: '', createdAt };
+        currentAssistant = {
+          id: row.id,
+          role: 'assistant',
+          text: '',
+          ...(currentModelId ? { model: currentModelId } : {}),
+          ...(currentThinkingLevel
+            ? { thinkingLevel: currentThinkingLevel }
+            : {}),
+          createdAt,
+        };
         messages.push(currentAssistant);
+      } else {
+        if (currentModelId && !currentAssistant.model) {
+          currentAssistant.model = currentModelId;
+        }
+        if (currentThinkingLevel && !currentAssistant.thinkingLevel) {
+          currentAssistant.thinkingLevel = currentThinkingLevel;
+        }
       }
 
       const content = data['content'];
@@ -210,12 +274,104 @@ export function readOpenCodeSessionHistory(
     }
   }
 
+  const limits = resolveOpenCodeModelLimits(currentModelId);
+
   return {
     messages,
     currentModelId,
     currentModeId,
     currentThinkingLevel,
+    ...(hasUsage || limits
+      ? {
+          usage: {
+            contextTokens: lastContextTokens,
+            contextWindow: limits?.contextWindow,
+            outputLimit: limits?.outputLimit,
+            inputTokens: totalInput || undefined,
+            outputTokens: totalOutput || undefined,
+            reasoningTokens: totalReasoning || undefined,
+            cacheReadTokens: totalCacheRead || undefined,
+            cacheWriteTokens: totalCacheWrite || undefined,
+            cost: totalCost || undefined,
+          },
+        }
+      : {}),
   };
+}
+
+export interface ModelLimitInfo {
+  contextWindow?: number;
+  outputLimit?: number;
+}
+
+let cachedOpenCodeConfigMtime = -1;
+let cachedOpenCodeLimits = new Map<string, ModelLimitInfo>();
+
+export function resolveOpenCodeModelLimits(
+  modelId: string | undefined,
+): ModelLimitInfo | undefined {
+  if (!modelId) return undefined;
+  const map = loadOpenCodeModelLimitsMap();
+  const direct = map.get(modelId);
+  if (direct) return direct;
+  const slash = modelId.indexOf('/');
+  if (slash !== -1) {
+    return map.get(modelId.slice(slash + 1));
+  }
+  return undefined;
+}
+
+function loadOpenCodeModelLimitsMap(): Map<string, ModelLimitInfo> {
+  const xdgConfig = process.env['XDG_CONFIG_HOME']?.trim();
+  const configPath = join(
+    xdgConfig || join(homedir(), '.config'),
+    'opencode',
+    'opencode.json',
+  );
+  if (!existsSync(configPath)) {
+    return cachedOpenCodeLimits;
+  }
+  try {
+    const mtime = statSync(configPath).mtimeMs;
+    if (mtime === cachedOpenCodeConfigMtime) {
+      return cachedOpenCodeLimits;
+    }
+    const raw = JSON.parse(readFileSync(configPath, 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    const next = new Map<string, ModelLimitInfo>();
+    const providers = raw['provider'];
+    if (providers && typeof providers === 'object') {
+      for (const [providerId, cfg] of Object.entries(
+        providers as Record<string, unknown>,
+      )) {
+        if (!cfg || typeof cfg !== 'object') continue;
+        const models = (cfg as Record<string, unknown>)['models'];
+        if (!models || typeof models !== 'object') continue;
+        for (const [id, modelCfg] of Object.entries(
+          models as Record<string, unknown>,
+        )) {
+          if (!modelCfg || typeof modelCfg !== 'object') continue;
+          const limit = (modelCfg as Record<string, unknown>)['limit'] as
+            | Record<string, unknown>
+            | undefined;
+          const contextWindow = asNumber(limit?.['context']);
+          const outputLimit = asNumber(limit?.['output']);
+          if (contextWindow || outputLimit) {
+            const info: ModelLimitInfo = { contextWindow, outputLimit };
+            next.set(`${providerId}/${id}`, info);
+            if (!next.has(id)) next.set(id, info);
+          }
+        }
+      }
+    }
+    cachedOpenCodeConfigMtime = mtime;
+    cachedOpenCodeLimits = next;
+    return next;
+  } catch {
+    return cachedOpenCodeLimits;
+  }
 }
 
 function appendText(message: SessionMessage, chunk: string): void {
@@ -304,4 +460,8 @@ function asString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim().length > 0
     ? value.trim()
     : undefined;
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }

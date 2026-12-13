@@ -1,6 +1,6 @@
 import type { EngineReadHistoryOptions, EngineSessionHistory } from '@morse/core';
 import type { SessionMessage, SessionTraceStep } from '@morse/protocol';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -19,6 +19,13 @@ export function readPiSessionHistory(
   let currentModelId: string | undefined;
   let currentThinkingLevel: string | undefined;
   const toolStepById = new Map<string, SessionTraceStep>();
+  let totalInput = 0;
+  let totalOutput = 0;
+  let totalCacheRead = 0;
+  let totalCacheWrite = 0;
+  let totalCost = 0;
+  let lastContextTokens: number | undefined;
+  let hasUsage = false;
 
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
@@ -65,9 +72,64 @@ export function readPiSessionHistory(
     }
 
     if (role === 'assistant') {
+      const msgUsage = msg['usage'] as Record<string, unknown> | undefined;
+      if (msgUsage && typeof msgUsage === 'object') {
+        const inp = asNumber(msgUsage['input']);
+        const out = asNumber(msgUsage['output']);
+        const cr = asNumber(msgUsage['cacheRead']);
+        const cw = asNumber(msgUsage['cacheWrite']);
+        const tot = asNumber(msgUsage['totalTokens']);
+        const costObj = msgUsage['cost'] as Record<string, unknown> | undefined;
+        const cost = asNumber(costObj?.['total']);
+        if (inp !== undefined) {
+          totalInput += inp;
+          hasUsage = true;
+        }
+        if (out !== undefined) {
+          totalOutput += out;
+          hasUsage = true;
+        }
+        if (cr !== undefined) {
+          totalCacheRead += cr;
+          hasUsage = true;
+        }
+        if (cw !== undefined) {
+          totalCacheWrite += cw;
+          hasUsage = true;
+        }
+        if (cost !== undefined) {
+          totalCost += cost;
+          hasUsage = true;
+        }
+        const ctx = tot ?? (inp ?? 0) + (cr ?? 0) + (cw ?? 0);
+        if (ctx > 0) {
+          lastContextTokens = ctx;
+          hasUsage = true;
+        }
+      }
+
+      const msgProvider = asString(msg['provider']);
+      const msgModel = asString(msg['model']);
+      const resolvedModel = msgModel
+        ? msgProvider
+          ? `${msgProvider}/${msgModel}`
+          : msgModel
+        : currentModelId;
+
       if (!currentAssistant) {
-        currentAssistant = { id, role: 'assistant', text: '', createdAt };
+        currentAssistant = {
+          id,
+          role: 'assistant',
+          text: '',
+          ...(resolvedModel ? { model: resolvedModel } : {}),
+          ...(currentThinkingLevel
+            ? { thinkingLevel: currentThinkingLevel }
+            : {}),
+          createdAt,
+        };
         messages.push(currentAssistant);
+      } else if (resolvedModel && !currentAssistant.model) {
+        currentAssistant.model = resolvedModel;
       }
 
       const content = msg['content'];
@@ -134,11 +196,94 @@ export function readPiSessionHistory(
     }
   }
 
+  const limits = resolvePiModelLimits(currentModelId);
+
   return {
     messages,
     currentModelId,
     currentThinkingLevel,
+    ...(hasUsage || limits
+      ? {
+          usage: {
+            contextTokens: lastContextTokens,
+            contextWindow: limits?.contextWindow,
+            outputLimit: limits?.outputLimit,
+            inputTokens: totalInput || undefined,
+            outputTokens: totalOutput || undefined,
+            cacheReadTokens: totalCacheRead || undefined,
+            cacheWriteTokens: totalCacheWrite || undefined,
+            cost: totalCost || undefined,
+          },
+        }
+      : {}),
   };
+}
+
+export interface PiModelLimitInfo {
+  contextWindow?: number;
+  outputLimit?: number;
+}
+
+let cachedPiModelsMtime = -1;
+let cachedPiLimits = new Map<string, PiModelLimitInfo>();
+
+export function resolvePiModelLimits(
+  modelId: string | undefined,
+): PiModelLimitInfo | undefined {
+  if (!modelId) return undefined;
+  const map = loadPiModelLimitsMap();
+  const direct = map.get(modelId);
+  if (direct) return direct;
+  const slash = modelId.indexOf('/');
+  if (slash !== -1) {
+    return map.get(modelId.slice(slash + 1));
+  }
+  return undefined;
+}
+
+function loadPiModelLimitsMap(): Map<string, PiModelLimitInfo> {
+  const modelsPath = join(homedir(), '.pi', 'agent', 'models.json');
+  if (!existsSync(modelsPath)) {
+    return cachedPiLimits;
+  }
+  try {
+    const mtime = statSync(modelsPath).mtimeMs;
+    if (mtime === cachedPiModelsMtime) {
+      return cachedPiLimits;
+    }
+    const raw = JSON.parse(readFileSync(modelsPath, 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    const next = new Map<string, PiModelLimitInfo>();
+    const providers = raw['providers'];
+    if (providers && typeof providers === 'object') {
+      for (const [providerId, cfg] of Object.entries(
+        providers as Record<string, unknown>,
+      )) {
+        if (!cfg || typeof cfg !== 'object') continue;
+        const models = (cfg as Record<string, unknown>)['models'];
+        if (!Array.isArray(models)) continue;
+        for (const item of models) {
+          if (!item || typeof item !== 'object') continue;
+          const m = item as Record<string, unknown>;
+          const id = asString(m['id']);
+          const contextWindow = asNumber(m['contextWindow']);
+          const outputLimit = asNumber(m['maxTokens']);
+          if (id && (contextWindow || outputLimit)) {
+            const info: PiModelLimitInfo = { contextWindow, outputLimit };
+            next.set(`${providerId}/${id}`, info);
+            if (!next.has(id)) next.set(id, info);
+          }
+        }
+      }
+    }
+    cachedPiModelsMtime = mtime;
+    cachedPiLimits = next;
+    return next;
+  } catch {
+    return cachedPiLimits;
+  }
 }
 
 function resolvePiJsonlPath(
@@ -246,4 +391,8 @@ function asString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim().length > 0
     ? value.trim()
     : undefined;
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
