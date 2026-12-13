@@ -156,6 +156,17 @@ export class MorseApiService {
     return firstValueFrom(this.http.delete<void>(`/api/sessions/${id}`));
   }
 
+  deleteProject(
+    cwd: string,
+  ): Promise<{ deletedCount: number; deletedIds: string[] }> {
+    return firstValueFrom(
+      this.http.delete<{ deletedCount: number; deletedIds: string[] }>(
+        '/api/sessions/project',
+        { params: { cwd } },
+      ),
+    );
+  }
+
   subscribeSessionEvents(
     id: string,
     onEvent: (event: SessionStreamEvent) => void,

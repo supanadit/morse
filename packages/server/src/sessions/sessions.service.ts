@@ -465,6 +465,35 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     await this.store.remove(id);
   }
 
+  async deleteProject(
+    cwd: string,
+  ): Promise<{ deletedCount: number; deletedIds: string[] }> {
+    const targetCwd = cwd ?? '';
+    const all = await this.store.list();
+    const matching = all.filter((record) => record.cwd === targetCwd);
+    const deletedIds: string[] = [];
+
+    for (const record of matching) {
+      if (this.sessions.has(record.id)) {
+        await this.closeHotSession(record.id);
+      }
+      try {
+        const engine = await this.enginesService.getOrStartEngine(
+          record.engineRef.engine,
+        );
+        if (engine.deleteSession) {
+          await engine.deleteSession(record.engineRef.sessionId);
+        }
+      } catch {
+        // Best-effort engine delete; always remove from Morse index.
+      }
+      await this.store.remove(record.id);
+      deletedIds.push(record.id);
+    }
+
+    return { deletedCount: deletedIds.length, deletedIds };
+  }
+
   streamEvents(id: string): Observable<MessageEvent> {
     const managed = this.requireHotSession(id);
     return managed.events$.asObservable();

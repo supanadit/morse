@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  HostListener,
   type ElementRef,
   computed,
   input,
@@ -31,6 +32,22 @@ export interface ProjectGroup {
   collapsed: boolean;
 }
 
+type SidebarContextMenu =
+  | {
+      kind: 'session';
+      session: SessionSummary;
+      x: number;
+      y: number;
+    }
+  | {
+      kind: 'project';
+      cwd: string;
+      name: string;
+      sessionCount: number;
+      x: number;
+      y: number;
+    };
+
 @Component({
   selector: 'app-session-sidebar',
   standalone: true,
@@ -41,11 +58,14 @@ export interface ProjectGroup {
 export class SessionSidebar {
   readonly sessions = input.required<SessionSummary[]>();
   readonly activeSessionId = input<string | null>(null);
+  readonly openTabIds = input<string[]>([]);
   readonly reconciling = input<boolean>(false);
 
   readonly newSession = output<string | undefined>();
   readonly selectSession = output<string>();
+  readonly closeSession = output<string>();
   readonly deleteSession = output<string>();
+  readonly deleteProject = output<string>();
   readonly renameSession = output<{ id: string; title: string }>();
   readonly reconcile = output<void>();
 
@@ -60,6 +80,7 @@ export class SessionSidebar {
   );
   protected readonly editingId = signal<string | null>(null);
   protected readonly editingTitle = signal('');
+  protected readonly contextMenu = signal<SidebarContextMenu | null>(null);
 
   protected readonly runningSessions = computed(() =>
     this.sessions().filter((s) => s.streaming === true),
@@ -237,8 +258,123 @@ export class SessionSidebar {
 
   protected startRename(event: Event, session: SessionSummary): void {
     event.stopPropagation();
+    this.beginRename(session);
+  }
+
+  private beginRename(session: SessionSummary): void {
     this.editingId.set(session.id);
     this.editingTitle.set(session.title);
+    setTimeout(() => {
+      const input = document.querySelector<HTMLInputElement>('.rename-input');
+      input?.focus();
+      input?.select();
+    }, 0);
+  }
+
+  protected onSessionContextMenu(
+    event: MouseEvent,
+    session: SessionSummary,
+  ): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const menuWidth = 196;
+    const menuHeight = 128;
+    const x = Math.min(
+      event.clientX,
+      Math.max(8, window.innerWidth - menuWidth - 8),
+    );
+    const y = Math.min(
+      event.clientY,
+      Math.max(8, window.innerHeight - menuHeight - 8),
+    );
+    this.contextMenu.set({ kind: 'session', session, x, y });
+  }
+
+  protected onProjectContextMenu(
+    event: MouseEvent,
+    group: ProjectGroup,
+  ): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const menuWidth = 220;
+    const menuHeight = 84;
+    const x = Math.min(
+      event.clientX,
+      Math.max(8, window.innerWidth - menuWidth - 8),
+    );
+    const y = Math.min(
+      event.clientY,
+      Math.max(8, window.innerHeight - menuHeight - 8),
+    );
+    this.contextMenu.set({
+      kind: 'project',
+      cwd: group.cwd,
+      name: group.name,
+      sessionCount: group.totalRootCount,
+      x,
+      y,
+    });
+  }
+
+  protected closeContextMenu(): void {
+    if (this.contextMenu()) {
+      this.contextMenu.set(null);
+    }
+  }
+
+  protected isSessionOpenInTab(sessionId: string): boolean {
+    return (
+      this.activeSessionId() === sessionId ||
+      this.openTabIds().includes(sessionId)
+    );
+  }
+
+  protected onMenuRenameSession(): void {
+    const menu = this.contextMenu();
+    this.contextMenu.set(null);
+    if (!menu || menu.kind !== 'session' || menu.session.subagent) return;
+    this.beginRename(menu.session);
+  }
+
+  protected onMenuCloseSession(): void {
+    const menu = this.contextMenu();
+    this.contextMenu.set(null);
+    if (!menu || menu.kind !== 'session') return;
+    if (!this.isSessionOpenInTab(menu.session.id)) return;
+    this.closeSession.emit(menu.session.id);
+  }
+
+  protected onMenuDeleteSession(): void {
+    const menu = this.contextMenu();
+    this.contextMenu.set(null);
+    if (!menu || menu.kind !== 'session') return;
+    const ok = globalThis.confirm?.(
+      `Delete session "${menu.session.title}"? This cannot be undone.`,
+    );
+    if (ok === false) return;
+    this.deleteSession.emit(menu.session.id);
+  }
+
+  protected onMenuDeleteProject(): void {
+    const menu = this.contextMenu();
+    this.contextMenu.set(null);
+    if (!menu || menu.kind !== 'project') return;
+    const noun = menu.sessionCount === 1 ? 'session' : 'sessions';
+    const ok = globalThis.confirm?.(
+      `Delete project "${menu.name}" and all ${menu.sessionCount} ${noun}? This cannot be undone.`,
+    );
+    if (ok === false) return;
+    this.deleteProject.emit(menu.cwd === '(No workspace)' ? '' : menu.cwd);
+  }
+
+  @HostListener('document:click')
+  protected onDocumentClick(): void {
+    this.closeContextMenu();
+  }
+
+  @HostListener('document:keydown.escape')
+  protected onEscape(): void {
+    this.closeContextMenu();
   }
 
   protected onEditInput(event: Event): void {

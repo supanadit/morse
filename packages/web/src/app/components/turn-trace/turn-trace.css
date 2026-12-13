@@ -3,7 +3,7 @@
 }
 
 .trace-root {
-  margin-bottom: 10px;
+  margin-bottom: 6px;
   min-width: 0;
   max-width: 100%;
 }
@@ -11,16 +11,17 @@
 .trace-summary {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   max-width: 100%;
-  padding: 2px 8px 2px 4px;
-  margin-left: -4px;
+  padding: 1px 6px 1px 3px;
+  margin-left: -3px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 4px;
   background: transparent;
   color: var(--text-muted);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 11.5px;
+  line-height: 1.35;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
@@ -35,8 +36,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 14px;
-  font-size: 11.5px;
+  width: 12px;
+  font-size: 10.5px;
   flex-shrink: 0;
 }
 
@@ -54,7 +55,7 @@
 
 .thought-glyph {
   color: #7dd3fc;
-  font-size: 11px;
+  font-size: 10px;
   transform-origin: center;
 }
 
@@ -63,17 +64,17 @@
 }
 
 .spinner {
-  width: 10px;
-  height: 10px;
+  width: 8.5px;
+  height: 8.5px;
   border-radius: 50%;
-  border: 1.5px solid var(--border-strong);
+  border: 1.4px solid var(--border-strong);
   border-top-color: var(--accent);
   animation: spin 0.8s linear infinite;
 }
 
 .chev {
   display: inline-block;
-  font-size: 12px;
+  font-size: 10.5px;
   line-height: 1;
   opacity: 0.7;
   transition: transform 170ms cubic-bezier(0.2, 0.7, 0.3, 1);
@@ -87,9 +88,9 @@
 .trace-tree {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin: 6px 0 2px 6px;
-  padding: 0 0 0 14px;
+  gap: 0;
+  margin: 3px 0 1px 5px;
+  padding: 0 0 0 11px;
   border-left: 1px solid rgb(255 255 255 / 12%);
   list-style: none;
   min-width: 0;
@@ -104,9 +105,9 @@
 .trace-node::before {
   content: '';
   position: absolute;
-  left: -14px;
-  top: 11px;
-  width: 8px;
+  left: -11px;
+  top: 9px;
+  width: 6px;
   height: 1px;
   background: rgb(255 255 255 / 12%);
 }
@@ -116,15 +117,15 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 6px 2px 2px;
+  gap: 5px;
+  padding: 1px 5px 1px 2px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 4px;
   background: transparent;
   color: var(--text-muted);
   font-family: inherit;
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 11px;
+  line-height: 1.35;
   text-align: left;
   overflow: hidden;
   cursor: default;
@@ -142,7 +143,7 @@
 
 .tool-arrow {
   color: var(--success);
-  font-size: 12px;
+  font-size: 10.5px;
   line-height: 1;
   opacity: 0.85;
   flex-shrink: 0;
@@ -169,7 +170,7 @@
 
 .row-preview.mono {
   font-family: var(--morse-font-mono);
-  font-size: 11.5px;
+  font-size: 10.5px;
 }
 
 .row-chevron {
@@ -180,21 +181,21 @@
 
 /* Nested detail fold under an expanded node */
 .trace-body {
-  margin: 4px 0 6px 6px;
-  padding: 0 0 2px 14px;
+  margin: 2px 0 4px 5px;
+  padding: 0 0 1px 11px;
   border-left: 1px solid rgb(255 255 255 / 12%);
   animation: trace-reveal 160ms cubic-bezier(0.2, 0.7, 0.3, 1);
 }
 
 .trace-body-card {
-  padding: 10px 12px;
+  padding: 7px 9px;
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: 5px;
   background: var(--surface-chrome);
   color: var(--text-primary);
   font-family: var(--morse-font-mono);
-  font-size: 12px;
-  line-height: 1.55;
+  font-size: 11px;
+  line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 320px;

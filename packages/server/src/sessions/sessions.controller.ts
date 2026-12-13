@@ -127,6 +127,13 @@ export class SessionsController {
     return this.sessionsService.abortSession(id);
   }
 
+  @Delete('project')
+  deleteProject(
+    @Query('cwd') cwd?: string,
+  ): Promise<{ deletedCount: number; deletedIds: string[] }> {
+    return this.sessionsService.deleteProject(cwd ?? '');
+  }
+
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   deleteSession(@Param('id') id: string): Promise<void> {

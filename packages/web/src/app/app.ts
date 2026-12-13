@@ -45,6 +45,8 @@ const DEFAULT_SIDEBAR_WIDTH = 256;
 const MIN_SIDEBAR_WIDTH = 200;
 const MAX_SIDEBAR_WIDTH = 480;
 const DRAFT_TAB_PREFIX = 'draft:';
+const PENDING_SESSION_PREFIX = 'pending:';
+const OPTIMISTIC_USER_PREFIX = 'optimistic-user-';
 
 interface DraftTabMeta {
   cwd?: string;
@@ -122,6 +124,14 @@ export class App implements OnInit, OnDestroy {
     return this.openTabIds()
       .map((id) => {
         if (id.startsWith(DRAFT_TAB_PREFIX)) {
+          if (active && active.id === id) {
+            return {
+              id,
+              title: active.title,
+              engineId: active.engineId,
+              streaming: this.streaming(),
+            };
+          }
           const meta = drafts[id];
           return {
             id,
@@ -217,6 +227,18 @@ export class App implements OnInit, OnDestroy {
     if (!cwd) return undefined;
     const parts = cwd.split(/[\\/]/).filter(Boolean);
     return parts.at(-1) ?? cwd;
+  });
+
+  protected readonly activeDisplaySessionId = computed(() => {
+    const active = this.activeSession();
+    if (!active) return undefined;
+    if (
+      active.id.startsWith(DRAFT_TAB_PREFIX) ||
+      active.id.startsWith(PENDING_SESSION_PREFIX)
+    ) {
+      return undefined;
+    }
+    return active.engineSessionId || active.id;
   });
 
   protected readonly isFreshSession = computed(
@@ -510,44 +532,165 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
+  protected async onDeleteProject(cwd: string): Promise<void> {
+    try {
+      const { deletedIds } = await this.api.deleteProject(cwd);
+      const removed = new Set(deletedIds);
+      this.sessions.update((list) =>
+        list.filter((item) => !removed.has(item.id) && item.cwd !== cwd),
+      );
+      const nextTabs = this.openTabIds().filter((tabId) => !removed.has(tabId));
+      this.setOpenTabIds(nextTabs);
+      const activeId = this.activeSession()?.id;
+      if (activeId && removed.has(activeId)) {
+        const fallbackId = nextTabs[0];
+        if (fallbackId) {
+          this.onSelectTab(fallbackId);
+        } else {
+          this.clearActiveView();
+        }
+      }
+    } catch (error) {
+      this.errorMessage.set(
+        error instanceof Error ? error.message : 'Failed to delete project',
+      );
+    }
+  }
+
   protected async onSubmitPrompt(payload: ComposerSubmitEvent): Promise<void> {
     this.errorMessage.set(null);
+    const chosenModel = this.selectedModel();
+    const nowIso = new Date().toISOString();
+    const optimisticText = formatOptimisticPromptText(payload);
+    const optimisticUserMessage: SessionMessage = {
+      id: `${OPTIMISTIC_USER_PREFIX}${Date.now()}`,
+      role: 'user',
+      text: optimisticText,
+      createdAt: nowIso,
+    };
+
+    let current = this.activeSession();
+    const creatingNew = !current;
+    const activeDraftId = this.activeTabId();
+    const pendingId = activeDraftId ?? `${PENDING_SESSION_PREFIX}${Date.now()}`;
+    let createdSessionId: string | null = null;
 
     try {
-      const chosenModel = this.selectedModel();
-      let current = this.activeSession();
       if (!current) {
         const engineId = this.selectedEngineId();
         if (!engineId) {
           return;
         }
-        const activeDraftId = this.activeTabId();
+        const optimisticTitle = (
+          payload.text.trim() ||
+          payload.attachments[0]?.name ||
+          'New session'
+        ).slice(0, 64);
+
+        // Show the user's message and live status immediately instead of leaving
+        // the welcome screen blank while the backend starts the engine session.
+        this.activeSession.set({
+          id: pendingId,
+          engineId,
+          cwd: this.selectedCwd() ?? '',
+          title: optimisticTitle,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          messageCount: 1,
+          streaming: true,
+          messages: [optimisticUserMessage],
+          totalMessages: 1,
+          hasMoreMessages: false,
+          firstMessageIndex: 0,
+          turns: [
+            {
+              id: optimisticUserMessage.id,
+              text: optimisticText.slice(0, 160),
+              messageIndex: 0,
+            },
+          ],
+        });
+        this.streaming.set(true);
+        this.activity.set({
+          sessionId: pendingId,
+          status: 'thinking',
+          detail: 'Starting session...',
+        });
+        this.scrollTranscriptToBottom();
+
         current = await this.api.createSession({
           engineId,
           ...(this.selectedCwd() ? { cwd: this.selectedCwd() } : {}),
         });
-        this.activeSession.set(current);
+        createdSessionId = current.id;
+
+        const stillOnPending = this.activeSession()?.id === pendingId;
         if (activeDraftId?.startsWith(DRAFT_TAB_PREFIX)) {
           this.promoteDraftTab(activeDraftId, current.id);
         } else {
           this.ensureTabOpen(current.id);
         }
-        this.activeTabId.set(current.id);
-        this.persistActiveTab(current.id);
-        const hasChosen =
-          chosenModel !== 'default' &&
-          (!current.models?.length ||
-            current.models.some((m) => m.id === chosenModel));
-        if (hasChosen) {
-          this.selectedModel.set(chosenModel);
-        } else {
-          this.syncSelectedModel(current);
+
+        const initialTitle =
+          !current.titlePinned &&
+          (current.title === 'Untitled session' ||
+            current.title === 'New Session')
+            ? optimisticTitle
+            : current.title;
+
+        const hydratedSession: SessionDetail = {
+          ...current,
+          title: initialTitle,
+          streaming: true,
+          messages: [optimisticUserMessage],
+          totalMessages: 1,
+          hasMoreMessages: false,
+          firstMessageIndex: 0,
+          turns: [
+            {
+              id: optimisticUserMessage.id,
+              text: optimisticText.slice(0, 160),
+              messageIndex: 0,
+            },
+          ],
+        };
+
+        this.sessions.update((list) => [
+          { ...current!, title: initialTitle, streaming: true },
+          ...list,
+        ]);
+
+        if (stillOnPending) {
+          this.activeSession.set(hydratedSession);
+          this.activeTabId.set(current.id);
+          this.persistActiveTab(current.id);
+          const hasChosen =
+            chosenModel !== 'default' &&
+            (!current.models?.length ||
+              current.models.some((m) => m.id === chosenModel));
+          if (hasChosen) {
+            this.selectedModel.set(chosenModel);
+          } else {
+            this.syncSelectedModel(current);
+          }
+          this.activity.set({
+            sessionId: current.id,
+            status: 'thinking',
+            detail: 'Sending prompt...',
+          });
+          await this.subscribeToSession(current.id);
         }
-        this.sessions.update((list) => [current!, ...list]);
-        await this.subscribeToSession(current.id);
+      } else {
+        this.upsertMessage(optimisticUserMessage);
+        this.streaming.set(true);
+        this.activity.set({
+          sessionId: current.id,
+          status: 'thinking',
+          detail: 'Sending prompt...',
+        });
+        this.scrollTranscriptToBottom();
       }
 
-      this.streaming.set(true);
       await this.api.sendPrompt(current.id, {
         text: payload.text,
         ...(payload.attachments.length > 0
@@ -560,7 +703,13 @@ export class App implements OnInit, OnDestroy {
           : {}),
       });
     } catch (error) {
+      if (creatingNew && !createdSessionId && this.activeSession()?.id === pendingId) {
+        this.activeSession.set(null);
+      } else {
+        this.removeOptimisticMessage(optimisticUserMessage.id);
+      }
       this.streaming.set(false);
+      this.activity.set(null);
       this.errorMessage.set(
         error instanceof Error ? error.message : 'Failed to send prompt',
       );
@@ -570,6 +719,14 @@ export class App implements OnInit, OnDestroy {
   protected async onAbortTurn(): Promise<void> {
     const current = this.activeSession();
     if (!current) {
+      return;
+    }
+    if (
+      current.id.startsWith(DRAFT_TAB_PREFIX) ||
+      current.id.startsWith(PENDING_SESSION_PREFIX)
+    ) {
+      this.streaming.set(false);
+      this.activity.set(null);
       return;
     }
     try {
@@ -1206,14 +1363,55 @@ export class App implements OnInit, OnDestroy {
     });
   }
 
+  private removeOptimisticMessage(optimisticId: string): void {
+    this.activeSession.update((session) => {
+      if (!session) return session;
+      if (!session.messages.some((m) => m.id === optimisticId)) {
+        return session;
+      }
+      const messages = session.messages.filter((m) => m.id !== optimisticId);
+      const turns = session.turns?.filter((t) => t.id !== optimisticId);
+      const totalMessages =
+        session.totalMessages !== undefined
+          ? Math.max(0, session.totalMessages - 1)
+          : messages.length;
+      return {
+        ...session,
+        messages,
+        totalMessages,
+        turns,
+      };
+    });
+  }
+
   private upsertMessage(message: SessionMessage): void {
     this.activeSession.update((session) => {
       if (!session) {
         return session;
       }
-      const existingIndex = session.messages.findIndex(
+      let existingIndex = session.messages.findIndex(
         (m) => m.id === message.id,
       );
+      let replacedOptimisticId: string | null = null;
+      if (
+        existingIndex < 0 &&
+        message.role === 'user' &&
+        !message.id.startsWith(OPTIMISTIC_USER_PREFIX)
+      ) {
+        for (let i = session.messages.length - 1; i >= 0; i -= 1) {
+          const candidate = session.messages[i];
+          if (
+            candidate &&
+            candidate.role === 'user' &&
+            candidate.id.startsWith(OPTIMISTIC_USER_PREFIX)
+          ) {
+            existingIndex = i;
+            replacedOptimisticId = candidate.id;
+            break;
+          }
+        }
+      }
+
       const messages =
         existingIndex >= 0
           ? session.messages.map((m, idx) =>
@@ -1227,7 +1425,13 @@ export class App implements OnInit, OnDestroy {
           : (session.totalMessages ?? session.messages.length) + 1;
 
       let turns = session.turns;
-      if (existingIndex < 0 && message.role === 'user') {
+      if (replacedOptimisticId && turns) {
+        turns = turns.map((t) =>
+          t.id === replacedOptimisticId
+            ? { ...t, id: message.id, text: message.text.slice(0, 160) }
+            : t,
+        );
+      } else if (existingIndex < 0 && message.role === 'user') {
         const nextTurn = {
           id: message.id,
           text: message.text.slice(0, 160),
@@ -1251,6 +1455,14 @@ export class App implements OnInit, OnDestroy {
       };
     });
   }
+}
+
+function formatOptimisticPromptText(payload: ComposerSubmitEvent): string {
+  const text = payload.text.trim();
+  const names = payload.attachments.map((a) => `\`${a.name}\``);
+  if (names.length === 0) return text;
+  const label = `Attached: ${names.join(', ')}`;
+  return text ? `${text}\n\n${label}` : label;
 }
 
 function readStoredSidebarWidth(): number {

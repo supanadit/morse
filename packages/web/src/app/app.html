@@ -58,10 +58,13 @@
         <app-session-sidebar
           [sessions]="sessions()"
           [activeSessionId]="activeSession()?.id ?? null"
+          [openTabIds]="openTabIds()"
           [reconciling]="reconciling()"
           (newSession)="onNewSession($event)"
           (selectSession)="onSelectSession($event)"
+          (closeSession)="onCloseTab($event)"
           (deleteSession)="onDeleteSession($event)"
+          (deleteProject)="onDeleteProject($event)"
           (renameSession)="onRenameSession($event)"
           (reconcile)="onReconcileSessions()"
         />
@@ -145,7 +148,12 @@
                       class="message-text md-content"
                       [innerHTML]="renderMessageHtml(message.text)"
                     ></div>
-                    @if (streaming() && isLast && message.role === 'assistant') {
+                    @if (
+                      streaming() &&
+                      isLast &&
+                      message.role === 'assistant' &&
+                      activity()?.status === 'typing'
+                    ) {
                       <span class="stream-cursor"></span>
                     }
                     @if (message.role === 'user') {
@@ -293,7 +301,7 @@
               [selectedThinking]="selectedThinking()"
               [engineLabel]="activeEngineLabel()"
               [workspaceLabel]="activeWorkspaceLabel()"
-              [sessionId]="activeSession()?.engineSessionId || activeSession()?.id"
+              [sessionId]="activeDisplaySessionId()"
               [sessionTitle]="activeSession()?.title"
               [usage]="activeSession()?.usage"
               [disabled]="composerDisabled()"

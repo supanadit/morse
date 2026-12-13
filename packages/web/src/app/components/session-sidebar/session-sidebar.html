@@ -39,7 +39,7 @@
     </div>
   </div>
 
-  <div class="session-list" role="list">
+  <div class="session-list" role="list" (scroll)="closeContextMenu()">
     @if (runningSessions().length > 0 && !searchQuery().trim()) {
       <section class="running-section">
         <div class="section-heading">
@@ -52,6 +52,7 @@
             class="session-item"
             [class.active]="session.id === activeSessionId()"
             (click)="selectSession.emit(session.id)"
+            (contextmenu)="onSessionContextMenu($event, session)"
           >
             <span class="status-dot streaming"></span>
             <span class="session-title" [title]="session.title">{{ session.title }}</span>
@@ -67,6 +68,7 @@
           class="project-header"
           [title]="group.cwd"
           (click)="toggleProject(group.cwd)"
+          (contextmenu)="onProjectContextMenu($event, group)"
         >
           <span class="project-chevron" [class.open]="!group.collapsed">›</span>
           <svg
@@ -104,6 +106,7 @@
                 [class.is-subagent]="row.kind === 'subagent'"
                 [style.padding-left.px]="6 + row.depth * 14"
                 (click)="selectSession.emit(row.session.id)"
+                (contextmenu)="onSessionContextMenu($event, row.session)"
               >
                 @if (row.hasChildren) {
                   <button
@@ -242,4 +245,57 @@
       </div>
     }
   </div>
+  @if (contextMenu(); as menu) {
+    <div
+      class="sidebar-context-menu"
+      role="menu"
+      [style.left.px]="menu.x"
+      [style.top.px]="menu.y"
+      (click)="$event.stopPropagation()"
+      (contextmenu)="$event.preventDefault()"
+    >
+      @if (menu.kind === 'session') {
+        @if (!menu.session.subagent) {
+          <button
+            type="button"
+            class="ctx-item"
+            role="menuitem"
+            (click)="onMenuRenameSession()"
+          >
+            Rename session...
+          </button>
+        }
+        <button
+          type="button"
+          class="ctx-item"
+          role="menuitem"
+          [disabled]="!isSessionOpenInTab(menu.session.id)"
+          (click)="onMenuCloseSession()"
+        >
+          Close session
+        </button>
+        <button
+          type="button"
+          class="ctx-item danger"
+          role="menuitem"
+          (click)="onMenuDeleteSession()"
+        >
+          Delete session...
+        </button>
+      } @else {
+        <div class="ctx-header">
+          {{ menu.name }} · {{ menu.sessionCount }}
+          {{ menu.sessionCount === 1 ? 'session' : 'sessions' }}
+        </div>
+        <button
+          type="button"
+          class="ctx-item danger"
+          role="menuitem"
+          (click)="onMenuDeleteProject()"
+        >
+          Delete project...
+        </button>
+      }
+    </div>
+  }
 </aside>
