@@ -300,8 +300,11 @@ export function readOpenCodeSessionHistory(
 }
 
 export interface ModelLimitInfo {
+  provider?: string;
+  name?: string;
   contextWindow?: number;
   outputLimit?: number;
+  capabilities?: string[];
 }
 
 let cachedOpenCodeConfigMtime = -1;
@@ -356,10 +359,24 @@ function loadOpenCodeModelLimitsMap(): Map<string, ModelLimitInfo> {
           const limit = (modelCfg as Record<string, unknown>)['limit'] as
             | Record<string, unknown>
             | undefined;
+          const modalities = (modelCfg as Record<string, unknown>)[
+            'modalities'
+          ] as Record<string, unknown> | undefined;
+          const rawInput = modalities?.['input'];
+          const capabilities = Array.isArray(rawInput)
+            ? rawInput.filter((x): x is string => typeof x === 'string')
+            : undefined;
+          const name = asString((modelCfg as Record<string, unknown>)['name']);
           const contextWindow = asNumber(limit?.['context']);
           const outputLimit = asNumber(limit?.['output']);
-          if (contextWindow || outputLimit) {
-            const info: ModelLimitInfo = { contextWindow, outputLimit };
+          if (contextWindow || outputLimit || capabilities?.length || name) {
+            const info: ModelLimitInfo = {
+              provider: providerId,
+              name,
+              contextWindow,
+              outputLimit,
+              capabilities,
+            };
             next.set(`${providerId}/${id}`, info);
             if (!next.has(id)) next.set(id, info);
           }

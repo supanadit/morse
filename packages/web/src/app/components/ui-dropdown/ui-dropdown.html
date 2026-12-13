@@ -12,17 +12,54 @@
     <span class="dropdown-label">
       {{ selectedOption()?.label || placeholder() }}
     </span>
+    @if (hasTag(selectedOption(), 'text')) {
+      <span class="trigger-cap" title="Text">T</span>
+    }
+    @if (hasTag(selectedOption(), 'image')) {
+      <span class="trigger-cap trigger-cap-img" title="Image">
+        <svg
+          viewBox="0 0 16 16"
+          width="11"
+          height="11"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.4"
+          aria-hidden="true"
+        >
+          <rect x="2" y="3" width="12" height="10" rx="1.5" />
+          <circle cx="5.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
+          <path d="M2.5 11.5 6 8l2.5 2.5L10.5 8.5 13.5 11.5" />
+        </svg>
+      </span>
+    }
     <span class="dropdown-caret" aria-hidden="true">▾</span>
   </button>
 
   @if (open()) {
-    <div class="dropdown-menu" role="listbox">
+    <div
+      class="dropdown-menu"
+      [class.rich]="hasRichMeta()"
+      role="listbox"
+    >
       @if (showSearch()) {
         <div class="dropdown-search-wrap">
+          <svg
+            class="search-icon"
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            aria-hidden="true"
+          >
+            <circle cx="7" cy="7" r="4.5" />
+            <path d="m10.5 10.5 3 3" />
+          </svg>
           <input
             type="text"
             class="dropdown-search"
-            placeholder="Filter..."
+            [placeholder]="searchPlaceholder()"
             [value]="filter()"
             (input)="onFilterInput($event)"
             (click)="$event.stopPropagation()"
@@ -31,29 +68,45 @@
       }
 
       <div class="dropdown-items">
-        @for (opt of filteredOptions(); track opt.id) {
-          <button
-            type="button"
-            role="option"
-            class="dropdown-item"
-            [class.selected]="opt.id === value()"
-            [class.has-desc]="!!opt.description"
-            [disabled]="opt.disabled"
-            (click)="select(opt)"
-          >
-            <div class="item-main">
-              <div class="item-head">
-                <span class="item-label">{{ opt.label }}</span>
-                @if (opt.badge) {
-                  <span class="item-badge">{{ opt.badge }}</span>
+        @for (group of groupedOptions(); track group.label ?? $index) {
+          @if (group.label) {
+            <div class="dropdown-group-label">{{ group.label }}</div>
+          }
+
+          @for (opt of group.items; track opt.id) {
+            <button
+              type="button"
+              role="option"
+              class="dropdown-item"
+              [class.selected]="opt.id === value()"
+              [class.has-desc]="!!opt.description"
+              [disabled]="opt.disabled"
+              (click)="select(opt)"
+            >
+              <div class="item-main">
+                <div class="item-head">
+                  <span class="item-label">{{ opt.label }}</span>
+                  @if (opt.tags?.length) {
+                    <span class="item-tags">
+                      @for (tag of opt.tags; track tag) {
+                        <span class="item-tag">{{ tag }}</span>
+                      }
+                    </span>
+                  }
+                  @if (opt.badge) {
+                    <span class="item-badge">{{ opt.badge }}</span>
+                  }
+                </div>
+                @if (opt.description) {
+                  <div class="item-desc">{{ opt.description }}</div>
                 }
               </div>
-              @if (opt.description) {
-                <div class="item-desc">{{ opt.description }}</div>
+
+              @if (opt.meta) {
+                <span class="item-meta">{{ opt.meta }}</span>
               }
-            </div>
-            <span class="item-check">{{ opt.id === value() ? '✓' : '' }}</span>
-          </button>
+            </button>
+          }
         } @empty {
           <div class="dropdown-empty">No options</div>
         }

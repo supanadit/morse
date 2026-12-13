@@ -40,6 +40,10 @@ const MESSAGE_PAGE_SIZE = 30;
 const STORAGE_OPEN_TABS_KEY = 'morse.v2.openTabs';
 const STORAGE_ACTIVE_TAB_KEY = 'morse.v2.activeTabId';
 const STORAGE_DRAFT_TABS_KEY = 'morse.v2.draftTabs';
+const STORAGE_SIDEBAR_WIDTH_KEY = 'morse.v2.sidebarWidth';
+const DEFAULT_SIDEBAR_WIDTH = 256;
+const MIN_SIDEBAR_WIDTH = 200;
+const MAX_SIDEBAR_WIDTH = 480;
 const DRAFT_TAB_PREFIX = 'draft:';
 
 interface DraftTabMeta {
@@ -61,12 +65,17 @@ export class App implements OnInit, OnDestroy {
   private readonly api = inject(MorseApiService);
   private unsubscribeStream?: () => void;
   private scrollRafId: number | null = null;
+  private modelLoadSeq = 0;
 
   private readonly transcriptRef =
     viewChild<ElementRef<HTMLElement>>('transcriptEl');
   private readonly sidebarRef = viewChild(SessionSidebar);
 
   protected readonly sidebarOpen = signal(true);
+  protected readonly sidebarWidth = signal(readStoredSidebarWidth());
+  protected readonly resizingSidebar = signal(false);
+  private sidebarResizeStartX = 0;
+  private sidebarResizeStartWidth = DEFAULT_SIDEBAR_WIDTH;
   protected readonly engines = signal<EngineInfo[]>([]);
   protected readonly loadingEngines = signal(true);
   protected readonly loadingModels = signal(false);
@@ -150,9 +159,11 @@ export class App implements OnInit, OnDestroy {
       return active.models.map((m) => ({
         id: m.id,
         label: m.name,
+        provider: m.provider,
         description: m.description,
         contextWindow: m.contextWindow,
         outputLimit: m.outputLimit,
+        capabilities: m.capabilities,
       }));
     }
     const targetEngine = active?.engineId ?? this.selectedEngineId();
@@ -238,6 +249,49 @@ export class App implements OnInit, OnDestroy {
 
   protected toggleSidebar(): void {
     this.sidebarOpen.update((v) => !v);
+  }
+
+  protected onSidebarResizeStart(event: PointerEvent): void {
+    event.preventDefault();
+    this.resizingSidebar.set(true);
+    this.sidebarResizeStartX = event.clientX;
+    this.sidebarResizeStartWidth = this.sidebarWidth();
+  }
+
+  protected resetSidebarWidth(): void {
+    this.setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+  }
+
+  @HostListener('window:pointermove', ['$event'])
+  protected onSidebarResizeMove(event: PointerEvent): void {
+    if (!this.resizingSidebar()) return;
+    const next = Math.min(
+      MAX_SIDEBAR_WIDTH,
+      Math.max(
+        MIN_SIDEBAR_WIDTH,
+        Math.round(
+          this.sidebarResizeStartWidth +
+            (event.clientX - this.sidebarResizeStartX),
+        ),
+      ),
+    );
+    this.setSidebarWidth(next);
+  }
+
+  @HostListener('window:pointerup')
+  protected onSidebarResizeEnd(): void {
+    if (this.resizingSidebar()) {
+      this.resizingSidebar.set(false);
+    }
+  }
+
+  private setSidebarWidth(width: number): void {
+    this.sidebarWidth.set(width);
+    try {
+      globalThis.localStorage?.setItem(STORAGE_SIDEBAR_WIDTH_KEY, String(width));
+    } catch {
+      // Ignore storage errors
+    }
   }
 
   protected focusSearch(): void {
@@ -338,6 +392,7 @@ export class App implements OnInit, OnDestroy {
         limit: MESSAGE_PAGE_SIZE,
       });
       this.activeSession.set(detail);
+      this.streaming.set(Boolean(detail.streaming));
       this.selectedCwd.set(detail.cwd);
       this.syncSelectedModel(detail);
       if (!detail.models?.length) {
@@ -534,7 +589,7 @@ export class App implements OnInit, OnDestroy {
 
     try {
       const updated = await this.api.setSessionModel(current.id, { modelId });
-      this.activeSession.set(updated);
+      this.mergeSessionControls(current.id, updated);
     } catch (error) {
       this.errorMessage.set(
         error instanceof Error ? error.message : 'Failed to change model',
@@ -551,7 +606,7 @@ export class App implements OnInit, OnDestroy {
 
     try {
       const updated = await this.api.setSessionMode(current.id, { modeId });
-      this.activeSession.set(updated);
+      this.mergeSessionControls(current.id, updated);
     } catch (error) {
       this.errorMessage.set(
         error instanceof Error ? error.message : 'Failed to change mode',
@@ -568,7 +623,7 @@ export class App implements OnInit, OnDestroy {
 
     try {
       const updated = await this.api.setSessionThinking(current.id, { level });
-      this.activeSession.set(updated);
+      this.mergeSessionControls(current.id, updated);
     } catch (error) {
       this.errorMessage.set(
         error instanceof Error
@@ -576,6 +631,25 @@ export class App implements OnInit, OnDestroy {
           : 'Failed to change thinking level',
       );
     }
+  }
+
+  private mergeSessionControls(id: string, updated: SessionDetail): void {
+    this.activeSession.update((session) =>
+      session && session.id === id
+        ? {
+            ...session,
+            currentModelId: updated.currentModelId ?? session.currentModelId,
+            currentModeId: updated.currentModeId ?? session.currentModeId,
+            currentThinkingLevel:
+              updated.currentThinkingLevel ?? session.currentThinkingLevel,
+            ...(updated.models?.length ? { models: updated.models } : {}),
+            ...(updated.modes?.length ? { modes: updated.modes } : {}),
+            ...(updated.thinkingLevels?.length
+              ? { thinkingLevels: updated.thinkingLevels }
+              : {}),
+          }
+        : session,
+    );
   }
 
   protected renderMessageHtml(text: string): string {
@@ -977,6 +1051,15 @@ export class App implements OnInit, OnDestroy {
   }
 
   private async loadEngineModels(engineId: string): Promise<void> {
+    if (
+      this.engineCatalogForId() === engineId &&
+      this.engineModels().length > 0
+    ) {
+      this.loadingModels.set(false);
+      return;
+    }
+
+    const seq = ++this.modelLoadSeq;
     this.loadingModels.set(true);
     if (this.engineCatalogForId() !== engineId) {
       this.engineCatalogForId.set(null);
@@ -986,18 +1069,18 @@ export class App implements OnInit, OnDestroy {
     }
     try {
       const response = await this.api.getEngineModels(engineId);
-      const currentTarget =
-        this.activeSession()?.engineId ?? this.selectedEngineId();
-      if (currentTarget !== engineId) {
+      if (seq !== this.modelLoadSeq) {
         return;
       }
       this.engineCatalogForId.set(engineId);
       const options = response.models.map((m) => ({
         id: m.id,
         label: m.name,
+        provider: m.provider,
         description: m.description,
         contextWindow: m.contextWindow,
         outputLimit: m.outputLimit,
+        capabilities: m.capabilities,
       }));
       this.engineModels.set(options);
       if (!this.activeSession()?.currentModelId) {
@@ -1046,9 +1129,7 @@ export class App implements OnInit, OnDestroy {
       this.engineModes.set([]);
       this.engineThinkingLevels.set([]);
     } finally {
-      const currentTarget =
-        this.activeSession()?.engineId ?? this.selectedEngineId();
-      if (currentTarget === engineId) {
+      if (seq === this.modelLoadSeq) {
         this.loadingModels.set(false);
       }
     }
@@ -1056,7 +1137,7 @@ export class App implements OnInit, OnDestroy {
 
   private async loadSessions(): Promise<void> {
     try {
-      const list = await this.api.listSessions();
+      const list = await this.api.listSessions({ includeSubagents: true });
       this.sessions.set(list);
     } catch {
       this.sessions.set([]);
@@ -1169,5 +1250,17 @@ export class App implements OnInit, OnDestroy {
         turns,
       };
     });
+  }
+}
+
+function readStoredSidebarWidth(): number {
+  try {
+    const raw = globalThis.localStorage?.getItem(STORAGE_SIDEBAR_WIDTH_KEY);
+    if (!raw) return DEFAULT_SIDEBAR_WIDTH;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return DEFAULT_SIDEBAR_WIDTH;
+    return Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, Math.round(parsed)));
+  } catch {
+    return DEFAULT_SIDEBAR_WIDTH;
   }
 }

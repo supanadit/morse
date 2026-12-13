@@ -12,12 +12,21 @@ import type { SessionSummary } from '@morse/protocol';
 
 const DEFAULT_PAGE_SIZE = 10;
 
+export interface SessionTreeRow {
+  session: SessionSummary;
+  depth: number;
+  hasChildren: boolean;
+  childCount: number;
+  expanded: boolean;
+  kind: 'session' | 'subagent' | 'fork';
+}
+
 export interface ProjectGroup {
   cwd: string;
   name: string;
-  sessions: SessionSummary[];
-  visibleSessions: SessionSummary[];
-  totalCount: number;
+  rows: SessionTreeRow[];
+  visibleRootCount: number;
+  totalRootCount: number;
   hasMore: boolean;
   collapsed: boolean;
 }
@@ -45,6 +54,7 @@ export class SessionSidebar {
 
   protected readonly searchQuery = signal('');
   protected readonly collapsedProjects = signal<ReadonlySet<string>>(new Set());
+  protected readonly expandedParents = signal<ReadonlySet<string>>(new Set());
   protected readonly pageLimits = signal<ReadonlyMap<string, number>>(
     new Map(),
   );
@@ -55,59 +65,128 @@ export class SessionSidebar {
     this.sessions().filter((s) => s.streaming === true),
   );
 
+  protected readonly totalTopLevelCount = computed(() => {
+    const all = this.sessions();
+    const ids = new Set(all.map((s) => s.id));
+    return all.filter((s) => !s.parentId || !ids.has(s.parentId)).length;
+  });
+
   focusSearch(): void {
     this.searchInputRef()?.nativeElement.focus();
   }
 
-  protected readonly filteredSessions = computed(() => {
-    const q = this.searchQuery().trim().toLowerCase();
-    const list = this.sessions();
-    if (!q) {
-      return list;
-    }
-    return list.filter(
-      (s) =>
-        s.title.toLowerCase().includes(q) ||
-        s.cwd.toLowerCase().includes(q) ||
-        s.engineId.toLowerCase().includes(q),
-    );
-  });
-
   protected readonly projectGroups = computed<ProjectGroup[]>(() => {
-    const grouped = new Map<string, SessionSummary[]>();
-    for (const session of this.filteredSessions()) {
-      const key = session.cwd || '(No workspace)';
-      const bucket = grouped.get(key);
-      if (bucket) {
-        bucket.push(session);
+    const all = this.sessions();
+    const q = this.searchQuery().trim().toLowerCase();
+    const searching = q.length > 0;
+    const activeId = this.activeSessionId();
+    const byId = new Map(all.map((s) => [s.id, s]));
+
+    // Build parent -> children adjacency map
+    const childrenByParent = new Map<string, SessionSummary[]>();
+    const roots: SessionSummary[] = [];
+
+    for (const s of all) {
+      if (s.parentId && byId.has(s.parentId)) {
+        const list = childrenByParent.get(s.parentId);
+        if (list) list.push(s);
+        else childrenByParent.set(s.parentId, [s]);
       } else {
-        grouped.set(key, [session]);
+        roots.push(s);
       }
     }
 
-    const collapsed = this.collapsedProjects();
-    const limits = this.pageLimits();
-    const searching = this.searchQuery().trim().length > 0;
+    // Track ancestors of the active session so its branch auto-expands
+    const activeAncestors = new Set<string>();
+    if (activeId) {
+      let cur = byId.get(activeId);
+      while (cur?.parentId && byId.has(cur.parentId) && !activeAncestors.has(cur.parentId)) {
+        activeAncestors.add(cur.parentId);
+        cur = byId.get(cur.parentId);
+      }
+    }
 
-    return [...grouped.entries()]
+    const matchesQuery = (s: SessionSummary): boolean =>
+      s.title.toLowerCase().includes(q) ||
+      s.cwd.toLowerCase().includes(q) ||
+      s.engineId.toLowerCase().includes(q);
+
+    const subtreeMatches = (s: SessionSummary): boolean => {
+      if (!searching) return true;
+      if (matchesQuery(s)) return true;
+      const kids = childrenByParent.get(s.id);
+      return kids ? kids.some(subtreeMatches) : false;
+    };
+
+    const groupedRoots = new Map<string, SessionSummary[]>();
+    for (const root of roots) {
+      if (!subtreeMatches(root)) continue;
+      const key = root.cwd || '(No workspace)';
+      const bucket = groupedRoots.get(key);
+      if (bucket) bucket.push(root);
+      else groupedRoots.set(key, [root]);
+    }
+
+    const collapsed = this.collapsedProjects();
+    const expandedSet = this.expandedParents();
+    const limits = this.pageLimits();
+
+    const flattenNode = (
+      node: SessionSummary,
+      depth: number,
+      out: SessionTreeRow[],
+    ): void => {
+      const rawChildren = childrenByParent.get(node.id) ?? [];
+      const kids = searching ? rawChildren.filter(subtreeMatches) : rawChildren;
+      const hasChildren = kids.length > 0;
+      const expanded =
+        hasChildren &&
+        (searching || expandedSet.has(node.id) || activeAncestors.has(node.id));
+      const kind: SessionTreeRow['kind'] = node.subagent
+        ? 'subagent'
+        : depth > 0
+          ? 'fork'
+          : 'session';
+
+      out.push({
+        session: node,
+        depth,
+        hasChildren,
+        childCount: kids.length,
+        expanded,
+        kind,
+      });
+
+      if (expanded) {
+        for (const child of kids) {
+          flattenNode(child, Math.min(depth + 1, 4), out);
+        }
+      }
+    };
+
+    return [...groupedRoots.entries()]
       .map(([cwd, items]) => {
         const limit = searching
           ? items.length
           : (limits.get(cwd) ?? DEFAULT_PAGE_SIZE);
-        const visibleSessions = items.slice(0, limit);
+        const visibleRoots = items.slice(0, limit);
+        const rows: SessionTreeRow[] = [];
+        for (const root of visibleRoots) {
+          flattenNode(root, 0, rows);
+        }
         return {
           cwd,
           name: projectBaseName(cwd),
-          sessions: items,
-          visibleSessions,
-          totalCount: items.length,
-          hasMore: visibleSessions.length < items.length,
+          rows,
+          visibleRootCount: visibleRoots.length,
+          totalRootCount: items.length,
+          hasMore: visibleRoots.length < items.length,
           collapsed: !searching && collapsed.has(cwd),
         };
       })
       .sort((a, b) => {
-        const aTime = a.sessions[0]?.updatedAt ?? '';
-        const bTime = b.sessions[0]?.updatedAt ?? '';
+        const aTime = a.rows[0]?.session.updatedAt ?? '';
+        const bTime = b.rows[0]?.session.updatedAt ?? '';
         return bTime.localeCompare(aTime);
       });
   });
@@ -124,6 +203,19 @@ export class SessionSidebar {
         next.delete(cwd);
       } else {
         next.add(cwd);
+      }
+      return next;
+    });
+  }
+
+  protected toggleParent(event: Event, id: string): void {
+    event.stopPropagation();
+    this.expandedParents.update((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
       }
       return next;
     });

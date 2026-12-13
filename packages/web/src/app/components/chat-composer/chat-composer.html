@@ -196,9 +196,9 @@
             @if (engineLabel(); as engine) {
               <span>{{ engine }}</span>
             }
-            @if (workspaceLabel(); as ws) {
+            @if (selectedModelProvider(); as provider) {
               <span class="meta-sep">·</span>
-              <span>{{ ws }}</span>
+              <span>{{ provider }}</span>
             }
             @if (sessionId(); as id) {
               <span class="meta-sep">·</span>
@@ -244,6 +244,7 @@
             [options]="modelOptions()"
             [value]="loadingModels() ? null : selectedModel()"
             [placeholder]="loadingModels() ? 'Loading models...' : 'Model'"
+            searchPlaceholder="Search models"
             [disabled]="disabled() || loadingEngines() || loadingModels() || modelOptions().length === 0"
             (valueChange)="modelChange.emit($event)"
           />

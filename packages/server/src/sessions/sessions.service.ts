@@ -397,6 +397,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       .catch((error: unknown) => {
         managed.activeAssistantMessageId = undefined;
         managed.streaming = false;
+        this.finalizeRunningSteps(managed, 'failed');
         this.emitActivity(managed, { sessionId: id, status: 'idle' });
         const message =
           error instanceof Error ? error.message : 'Prompt failed';
@@ -412,8 +413,31 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   async abortSession(id: string): Promise<void> {
     const managed = this.requireHotSession(id);
     managed.streaming = false;
+    this.finalizeRunningSteps(managed, 'failed');
     this.emitActivity(managed, { sessionId: id, status: 'idle' });
     await managed.engineSession?.abort();
+  }
+
+  private finalizeRunningSteps(
+    managed: ManagedSession,
+    finalStatus: TraceStepStatus,
+  ): void {
+    const lastMsg = managed.messages[managed.messages.length - 1];
+    if (lastMsg?.role === 'assistant' && lastMsg.steps) {
+      let changed = false;
+      for (const step of lastMsg.steps) {
+        if (step.status === 'running') {
+          step.status = finalStatus;
+          changed = true;
+        }
+      }
+      if (changed) {
+        managed.events$.next({
+          type: 'session/message',
+          data: cloneMessage(lastMsg),
+        });
+      }
+    }
   }
 
   async deleteSession(id: string): Promise<void> {
@@ -874,6 +898,22 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
 
+    if (updateKind === 'usage_update') {
+      applyUsageUpdate(managed, event.payload);
+      this.emitUsage(managed);
+      managed.events$.next({
+        type: event.type,
+        data: event,
+      });
+      return;
+    }
+
+    // Ignore unsolicited startup banners (e.g. pi-acp's Skills/Prompts/Extensions
+    // splash emitted right after session/new) when no prompt turn is active.
+    if (!managed.streaming) {
+      return;
+    }
+
     if (updateKind === 'agent_message_chunk') {
       const textChunk = extractUpdateText(event.payload);
       if (textChunk !== undefined) {
@@ -932,9 +972,6 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       if (updateKind === 'tool_call') {
         this.emitUsage(managed);
       }
-    } else if (updateKind === 'usage_update') {
-      applyUsageUpdate(managed, event.payload);
-      this.emitUsage(managed);
     }
 
     managed.events$.next({

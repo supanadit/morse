@@ -220,8 +220,11 @@ export function readPiSessionHistory(
 }
 
 export interface PiModelLimitInfo {
+  provider?: string;
+  name?: string;
   contextWindow?: number;
   outputLimit?: number;
+  capabilities?: string[];
 }
 
 let cachedPiModelsMtime = -1;
@@ -268,10 +271,21 @@ function loadPiModelLimitsMap(): Map<string, PiModelLimitInfo> {
           if (!item || typeof item !== 'object') continue;
           const m = item as Record<string, unknown>;
           const id = asString(m['id']);
+          const name = asString(m['name']);
           const contextWindow = asNumber(m['contextWindow']);
           const outputLimit = asNumber(m['maxTokens']);
-          if (id && (contextWindow || outputLimit)) {
-            const info: PiModelLimitInfo = { contextWindow, outputLimit };
+          const rawInput = m['input'];
+          const capabilities = Array.isArray(rawInput)
+            ? rawInput.filter((x): x is string => typeof x === 'string')
+            : undefined;
+          if (id && (contextWindow || outputLimit || capabilities?.length || name)) {
+            const info: PiModelLimitInfo = {
+              provider: providerId,
+              name,
+              contextWindow,
+              outputLimit,
+              capabilities,
+            };
             next.set(`${providerId}/${id}`, info);
             if (!next.has(id)) next.set(id, info);
           }

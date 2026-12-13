@@ -17,7 +17,16 @@ export class EnginesService implements OnModuleDestroy {
   private readonly registry: EngineRegistry = createDefaultEngines();
   private readonly discovery = new CliEngineDiscoveryBatch();
   private readonly running = new Map<string, Engine>();
-  private readonly modelCache = new Map<string, EngineModelsResponse>();
+  private readonly starting = new Map<string, Promise<Engine>>();
+  private readonly modelCache = new Map<
+    string,
+    { value: EngineModelsResponse; cachedAt: number }
+  >();
+  private readonly probingModels = new Map<
+    string,
+    Promise<EngineModelsResponse>
+  >();
+  private static readonly MODEL_CACHE_TTL_MS = 60_000;
 
   async listEngines(): Promise<EngineInfo[]> {
     const discovered = await this.discovery.resolve();
@@ -39,14 +48,26 @@ export class EnginesService implements OnModuleDestroy {
       return existing;
     }
 
+    const inflight = this.starting.get(resolvedId);
+    if (inflight) {
+      return inflight;
+    }
+
     if (!this.registry.has(resolvedId)) {
       throw new NotFoundException(`Unknown engine: ${engineId}`);
     }
 
-    const engine = this.registry.create(resolvedId);
-    await engine.start();
-    this.running.set(resolvedId, engine);
-    return engine;
+    const task = (async () => {
+      const engine = this.registry.create(resolvedId);
+      await engine.start();
+      this.running.set(resolvedId, engine);
+      return engine;
+    })().finally(() => {
+      this.starting.delete(resolvedId);
+    });
+
+    this.starting.set(resolvedId, task);
+    return task;
   }
 
   async getEngineModels(
@@ -56,32 +77,50 @@ export class EnginesService implements OnModuleDestroy {
     const resolvedId = ENGINE_ID_ALIASES[engineId] ?? engineId;
     if (!refresh) {
       const cached = this.modelCache.get(resolvedId);
-      if (cached) {
-        return cached;
+      if (
+        cached &&
+        Date.now() - cached.cachedAt < EnginesService.MODEL_CACHE_TTL_MS
+      ) {
+        return cached.value;
       }
     }
 
-    const engine = await this.getOrStartEngine(resolvedId);
-    const probeSession = await engine.createSession({ cwd: process.cwd() });
-    const response: EngineModelsResponse = {
-      models: [...probeSession.models],
-      currentModelId: probeSession.currentModelId,
-      modes: [...probeSession.modes],
-      currentModeId: probeSession.currentModeId,
-      thinkingLevels: [...probeSession.thinkingLevels],
-      currentThinkingLevel: probeSession.currentThinkingLevel,
-    };
-
-    try {
-      await probeSession.close();
-    } catch {
-      // Ignore close errors on probe session
+    const inflight = this.probingModels.get(resolvedId);
+    if (inflight) {
+      return inflight;
     }
 
-    if (response.models.length > 0 || (response.modes?.length ?? 0) > 0) {
-      this.modelCache.set(resolvedId, response);
-    }
-    return response;
+    const task = (async () => {
+      const engine = await this.getOrStartEngine(resolvedId);
+      const probeSession = await engine.createSession({ cwd: process.cwd() });
+      const response: EngineModelsResponse = {
+        models: [...probeSession.models],
+        currentModelId: probeSession.currentModelId,
+        modes: [...probeSession.modes],
+        currentModeId: probeSession.currentModeId,
+        thinkingLevels: [...probeSession.thinkingLevels],
+        currentThinkingLevel: probeSession.currentThinkingLevel,
+      };
+
+      try {
+        await probeSession.close();
+      } catch {
+        // Ignore close errors on probe session
+      }
+
+      if (response.models.length > 0 || (response.modes?.length ?? 0) > 0) {
+        this.modelCache.set(resolvedId, {
+          value: response,
+          cachedAt: Date.now(),
+        });
+      }
+      return response;
+    })().finally(() => {
+      this.probingModels.delete(resolvedId);
+    });
+
+    this.probingModels.set(resolvedId, task);
+    return task;
   }
 
   async readSessionHistory(

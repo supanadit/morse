@@ -1,4 +1,5 @@
 import {
+  ChangeDetectionStrategy,
   Component,
   ElementRef,
   HostListener,
@@ -12,9 +13,17 @@ import {
 export interface DropdownOption {
   id: string;
   label: string;
+  group?: string;
   description?: string;
   badge?: string;
+  tags?: string[];
+  meta?: string;
   disabled?: boolean;
+}
+
+export interface DropdownGroup {
+  label: string | null;
+  items: DropdownOption[];
 }
 
 @Component({
@@ -22,6 +31,7 @@ export interface DropdownOption {
   standalone: true,
   templateUrl: './ui-dropdown.html',
   styleUrl: './ui-dropdown.css',
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class UiDropdown {
   private readonly host = inject(ElementRef<HTMLElement>);
@@ -29,6 +39,7 @@ export class UiDropdown {
   readonly options = input.required<DropdownOption[]>();
   readonly value = input<string | null | undefined>(undefined);
   readonly placeholder = input<string>('Select');
+  readonly searchPlaceholder = input<string>('Search...');
   readonly prefix = input<string | undefined>(undefined);
   readonly disabled = input<boolean>(false);
   readonly searchable = input<boolean>(false);
@@ -47,6 +58,12 @@ export class UiDropdown {
     () => this.searchable() || this.options().length > 8,
   );
 
+  protected readonly hasRichMeta = computed(() =>
+    this.options().some(
+      (o) => Boolean(o.group) || Boolean(o.meta) || (o.tags?.length ?? 0) > 0,
+    ),
+  );
+
   protected readonly filteredOptions = computed(() => {
     const q = this.filter().trim().toLowerCase();
     const list = this.options();
@@ -55,8 +72,36 @@ export class UiDropdown {
     }
     return list.filter(
       (o) =>
-        o.label.toLowerCase().includes(q) || o.id.toLowerCase().includes(q),
+        o.label.toLowerCase().includes(q) ||
+        o.id.toLowerCase().includes(q) ||
+        (o.group?.toLowerCase().includes(q) ?? false),
     );
+  });
+
+  protected readonly groupedOptions = computed<DropdownGroup[]>(() => {
+    const items = this.filteredOptions();
+    const hasGroups = items.some((o) => Boolean(o.group));
+    if (!hasGroups) {
+      return items.length > 0 ? [{ label: null, items }] : [];
+    }
+
+    const order: string[] = [];
+    const buckets = new Map<string, DropdownOption[]>();
+    for (const item of items) {
+      const key = item.group ?? '';
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = [];
+        buckets.set(key, bucket);
+        order.push(key);
+      }
+      bucket.push(item);
+    }
+
+    return order.map((key) => ({
+      label: key || null,
+      items: buckets.get(key)!,
+    }));
   });
 
   @HostListener('document:mousedown', ['$event'])
@@ -98,6 +143,11 @@ export class UiDropdown {
 
   protected onFilterInput(event: Event): void {
     this.filter.set((event.target as HTMLInputElement).value);
+  }
+
+  protected hasTag(option: DropdownOption | undefined, tag: string): boolean {
+    if (!option?.tags?.length) return false;
+    return option.tags.some((t) => t.toLowerCase() === tag);
   }
 
   private close(): void {

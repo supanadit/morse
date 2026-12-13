@@ -55,7 +55,17 @@ export class EngineOpenCode extends AcpEngine {
 function enrichModels(session: EngineSession): void {
   for (const model of session.models) {
     const limits = resolveOpenCodeModelLimits(model.id);
+    if (limits?.provider) model.provider = limits.provider;
+    if (limits?.name) model.name = limits.name;
     if (limits?.contextWindow) model.contextWindow = limits.contextWindow;
     if (limits?.outputLimit) model.outputLimit = limits.outputLimit;
+    if (limits?.capabilities?.length) model.capabilities = limits.capabilities;
+    if (!model.provider && model.id.includes('/')) {
+      const slash = model.id.indexOf('/');
+      model.provider = model.id.slice(0, slash);
+    }
+    if (model.provider && model.name.startsWith(`${model.provider}/`)) {
+      model.name = model.name.slice(model.provider.length + 1);
+    }
   }
 }

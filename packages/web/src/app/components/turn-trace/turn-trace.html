@@ -56,7 +56,7 @@
                 >
                   @if (step.status === 'failed') {
                     ×
-                  } @else if (step.status === 'running') {
+                  } @else if (streaming() && step.status === 'running') {
                     <span class="spinner" aria-hidden="true"></span>
                   } @else {
                     ✓

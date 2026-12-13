@@ -78,9 +78,11 @@ export interface SessionActivity {
 export interface ModelOption {
   id: string;
   name: string;
+  provider?: string;
   description?: string;
   contextWindow?: number;
   outputLimit?: number;
+  capabilities?: string[];
 }
 
 export interface EngineModelsResponse {

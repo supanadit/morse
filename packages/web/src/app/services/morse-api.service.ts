@@ -44,11 +44,15 @@ export class MorseApiService {
     q?: string;
     cwd?: string;
     engine?: string;
+    includeSubagents?: boolean;
   }): Promise<SessionSummary[]> {
     let params = new HttpParams();
     if (filter?.q) params = params.set('q', filter.q);
     if (filter?.cwd) params = params.set('cwd', filter.cwd);
     if (filter?.engine) params = params.set('engine', filter.engine);
+    if (filter?.includeSubagents) {
+      params = params.set('includeSubagents', 'true');
+    }
     return firstValueFrom(
       this.http.get<SessionSummary[]>('/api/sessions', { params }),
     );

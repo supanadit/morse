@@ -50,16 +50,28 @@
 
   <div class="shell">
     @if (sidebarOpen()) {
-      <app-session-sidebar
-        [sessions]="sessions()"
-        [activeSessionId]="activeSession()?.id ?? null"
-        [reconciling]="reconciling()"
-        (newSession)="onNewSession($event)"
-        (selectSession)="onSelectSession($event)"
-        (deleteSession)="onDeleteSession($event)"
-        (renameSession)="onRenameSession($event)"
-        (reconcile)="onReconcileSessions()"
-      />
+      <div
+        class="sidebar-pane"
+        [class.resizing]="resizingSidebar()"
+        [style.width.px]="sidebarWidth()"
+      >
+        <app-session-sidebar
+          [sessions]="sessions()"
+          [activeSessionId]="activeSession()?.id ?? null"
+          [reconciling]="reconciling()"
+          (newSession)="onNewSession($event)"
+          (selectSession)="onSelectSession($event)"
+          (deleteSession)="onDeleteSession($event)"
+          (renameSession)="onRenameSession($event)"
+          (reconcile)="onReconcileSessions()"
+        />
+        <div
+          class="sidebar-resize-handle"
+          title="Drag to resize sidebar · Double-click to reset"
+          (pointerdown)="onSidebarResizeStart($event)"
+          (dblclick)="resetSidebarWidth()"
+        ></div>
+      </div>
     }
 
     <main class="workspace">
@@ -238,33 +250,62 @@
             </div>
           }
 
-          <app-chat-composer
-            class="floating-composer"
-            [engines]="engines()"
-            [selectedEngineId]="selectedEngineId()"
-            [loadingEngines]="loadingEngines()"
-            [loadingModels]="loadingModels()"
-            [isFreshSession]="isFreshSession()"
-            [modes]="modes()"
-            [selectedMode]="selectedMode()"
-            [models]="models()"
-            [selectedModel]="selectedModel()"
-            [thinkingLevels]="thinkingLevels()"
-            [selectedThinking]="selectedThinking()"
-            [engineLabel]="activeEngineLabel()"
-            [workspaceLabel]="activeWorkspaceLabel()"
-            [sessionId]="activeSession()?.engineSessionId || activeSession()?.id"
-            [sessionTitle]="activeSession()?.title"
-            [usage]="activeSession()?.usage"
-            [disabled]="composerDisabled()"
-            [streaming]="streaming()"
-            (engineChange)="onSelectEngine($event)"
-            (modeChange)="onModeChange($event)"
-            (modelChange)="onModelChange($event)"
-            (thinkingChange)="onThinkingChange($event)"
-            (submitPrompt)="onSubmitPrompt($event)"
-            (abortTurn)="onAbortTurn()"
-          />
+          @if (activeSession()?.subagent) {
+            <div class="subagent-readonly-bar" role="status">
+              <span class="subagent-badge">
+                <svg
+                  viewBox="0 0 16 16"
+                  width="13"
+                  height="13"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.4"
+                  aria-hidden="true"
+                >
+                  <rect x="3" y="5" width="10" height="8" rx="2" />
+                  <path d="M8 2.5V5M6 8.5h.01M10 8.5h.01M6 11h4" stroke-linecap="round" />
+                </svg>
+                Subagent · Read-only
+              </span>
+              @if (activeSession()?.parentId; as parentId) {
+                <button
+                  type="button"
+                  class="subagent-parent-btn"
+                  (click)="onSelectSession(parentId)"
+                >
+                  Open parent session →
+                </button>
+              }
+            </div>
+          } @else {
+            <app-chat-composer
+              class="floating-composer"
+              [engines]="engines()"
+              [selectedEngineId]="selectedEngineId()"
+              [loadingEngines]="loadingEngines()"
+              [loadingModels]="loadingModels()"
+              [isFreshSession]="isFreshSession()"
+              [modes]="modes()"
+              [selectedMode]="selectedMode()"
+              [models]="models()"
+              [selectedModel]="selectedModel()"
+              [thinkingLevels]="thinkingLevels()"
+              [selectedThinking]="selectedThinking()"
+              [engineLabel]="activeEngineLabel()"
+              [workspaceLabel]="activeWorkspaceLabel()"
+              [sessionId]="activeSession()?.engineSessionId || activeSession()?.id"
+              [sessionTitle]="activeSession()?.title"
+              [usage]="activeSession()?.usage"
+              [disabled]="composerDisabled()"
+              [streaming]="streaming()"
+              (engineChange)="onSelectEngine($event)"
+              (modeChange)="onModeChange($event)"
+              (modelChange)="onModelChange($event)"
+              (thinkingChange)="onThinkingChange($event)"
+              (submitPrompt)="onSubmitPrompt($event)"
+              (abortTurn)="onAbortTurn()"
+            />
+          }
         </div>
       </div>
     </main>

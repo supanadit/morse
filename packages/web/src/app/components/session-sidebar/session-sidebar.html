@@ -21,7 +21,7 @@
     <div class="sessions-bar">
       <span class="sessions-label">
         Sessions
-        <span class="count-pill">{{ filteredSessions().length }}</span>
+        <span class="count-pill">{{ totalTopLevelCount() }}</span>
       </span>
       <div class="sessions-bar-right">
         <span class="scope-label">All projects</span>
@@ -44,7 +44,7 @@
       <section class="running-section">
         <div class="section-heading">
           <span>Active</span>
-          <span class="project-count">{{ runningSessions().length }}</span>
+          <span class="pill-badge">{{ runningSessions().length }}</span>
         </div>
         @for (session of runningSessions(); track session.id) {
           <div
@@ -55,7 +55,7 @@
           >
             <span class="status-dot streaming"></span>
             <span class="session-title" [title]="session.title">{{ session.title }}</span>
-            <span class="time-label">{{ formatRelativeTime(session.updatedAt) }}</span>
+            <span class="time-pill">{{ formatRelativeTime(session.updatedAt) }}</span>
           </div>
         }
       </section>
@@ -68,9 +68,21 @@
           [title]="group.cwd"
           (click)="toggleProject(group.cwd)"
         >
-          <span class="project-chevron">{{ group.collapsed ? '▸' : '▾' }}</span>
+          <span class="project-chevron" [class.open]="!group.collapsed">›</span>
+          <svg
+            class="folder-icon"
+            viewBox="0 0 16 16"
+            width="12"
+            height="12"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.35"
+            aria-hidden="true"
+          >
+            <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.3 1.5h4.7A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12V4.5Z" />
+          </svg>
           <span class="project-name">{{ group.name }}</span>
-          <span class="project-count">{{ group.totalCount }}</span>
+          <span class="pill-badge">{{ group.totalRootCount }}</span>
           <button
             type="button"
             class="project-new-btn"
@@ -83,51 +95,123 @@
 
         @if (!group.collapsed) {
           <div class="project-sessions">
-            @for (session of group.visibleSessions; track session.id) {
+            @for (row of group.rows; track row.session.id) {
               <div
                 role="listitem"
                 class="session-item"
-                [class.active]="session.id === activeSessionId()"
-                (click)="selectSession.emit(session.id)"
+                [class.active]="row.session.id === activeSessionId()"
+                [class.is-child]="row.depth > 0"
+                [class.is-subagent]="row.kind === 'subagent'"
+                [style.padding-left.px]="6 + row.depth * 14"
+                (click)="selectSession.emit(row.session.id)"
               >
+                @if (row.hasChildren) {
+                  <button
+                    type="button"
+                    class="tree-toggle"
+                    [class.open]="row.expanded"
+                    [title]="row.expanded ? 'Collapse children' : 'Show ' + row.childCount + ' nested'"
+                    (click)="toggleParent($event, row.session.id)"
+                  >
+                    ›
+                  </button>
+                } @else {
+                  <span class="tree-spacer"></span>
+                }
+
+                <span class="session-icon-wrap" [class.has-dot]="row.session.streaming">
+                  @if (row.kind === 'subagent') {
+                    <svg
+                      class="session-icon subagent-icon"
+                      viewBox="0 0 16 16"
+                      width="12"
+                      height="12"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.35"
+                      aria-hidden="true"
+                    >
+                      <rect x="3" y="5" width="10" height="8" rx="2" />
+                      <path d="M8 2.5V5M6 8.5h.01M10 8.5h.01M6 11h4" stroke-linecap="round" />
+                    </svg>
+                  } @else if (row.kind === 'fork') {
+                    <svg
+                      class="session-icon fork-icon"
+                      viewBox="0 0 16 16"
+                      width="12"
+                      height="12"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.35"
+                      aria-hidden="true"
+                    >
+                      <circle cx="5" cy="3.5" r="1.5" />
+                      <circle cx="11" cy="3.5" r="1.5" />
+                      <circle cx="5" cy="12.5" r="1.5" />
+                      <path d="M5 5v6M11 5c0 2.5-2 3-6 3" />
+                    </svg>
+                  } @else {
+                    <svg
+                      class="session-icon"
+                      viewBox="0 0 16 16"
+                      width="12"
+                      height="12"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.35"
+                      aria-hidden="true"
+                    >
+                      <path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H6.5L3.5 14v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" />
+                    </svg>
+                  }
+                  @if (row.session.streaming) {
+                    <span class="icon-live-dot" aria-label="Running"></span>
+                  }
+                </span>
+
                 <div class="session-main">
-                  @if (editingId() === session.id) {
+                  @if (editingId() === row.session.id) {
                     <input
                       type="text"
                       class="rename-input"
                       [value]="editingTitle()"
                       (click)="$event.stopPropagation()"
                       (input)="onEditInput($event)"
-                      (keydown.enter)="commitRename(session.id)"
+                      (keydown.enter)="commitRename(row.session.id)"
                       (keydown.escape)="cancelRename()"
-                      (blur)="commitRename(session.id)"
+                      (blur)="commitRename(row.session.id)"
                     />
                   } @else {
                     <div class="session-row-top">
-                      @if (session.streaming) {
-                        <span class="status-dot streaming" aria-label="Running"></span>
-                      }
-                      <span class="session-title" [title]="session.title">{{ session.title }}</span>
-                      <span class="time-label">{{ formatRelativeTime(session.updatedAt) }}</span>
+                      <span
+                        class="session-title"
+                        [class.bold]="row.hasChildren || row.session.streaming"
+                        [title]="row.session.title"
+                      >
+                        {{ row.session.title }}
+                      </span>
+                      <span class="time-pill">{{ formatRelativeTime(row.session.updatedAt) }}</span>
                     </div>
                   }
                 </div>
 
                 <div class="session-actions">
-                  <span class="engine-badge">{{ session.engineId }}</span>
-                  <button
-                    type="button"
-                    class="action-btn"
-                    title="Rename session"
-                    (click)="startRename($event, session)"
-                  >
-                    ✎
-                  </button>
+                  <span class="engine-badge">{{ row.session.engineId }}</span>
+                  @if (row.kind !== 'subagent') {
+                    <button
+                      type="button"
+                      class="action-btn"
+                      title="Rename session"
+                      (click)="startRename($event, row.session)"
+                    >
+                      ✎
+                    </button>
+                  }
                   <button
                     type="button"
                     class="action-btn delete-btn"
                     title="Delete session"
-                    (click)="onDelete($event, session.id)"
+                    (click)="onDelete($event, row.session.id)"
                   >
                     ×
                   </button>
@@ -141,7 +225,8 @@
                 class="load-more-btn"
                 (click)="loadMore(group.cwd)"
               >
-                Load more · {{ group.visibleSessions.length }} of {{ group.totalCount }}
+                <span>Load more</span>
+                <span class="load-more-meta">{{ group.visibleRootCount }} of {{ group.totalRootCount }}</span>
               </button>
             }
           </div>

@@ -24,9 +24,11 @@ export interface EngineSessionForkOptions {
 export interface EngineModelOption {
   id: string;
   name: string;
+  provider?: string;
   description?: string;
   contextWindow?: number;
   outputLimit?: number;
+  capabilities?: string[];
 }
 
 /**

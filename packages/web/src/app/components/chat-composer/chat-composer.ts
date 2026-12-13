@@ -27,9 +27,11 @@ import {
 export interface ModelOption {
   id: string;
   label: string;
+  provider?: string;
   description?: string;
   contextWindow?: number;
   outputLimit?: number;
+  capabilities?: string[];
 }
 
 export interface ComposerSubmitEvent {
@@ -133,6 +135,14 @@ export class ChatComposer {
     return this.models().find((m) => m.id === id);
   });
 
+  protected readonly selectedModelProvider = computed(() => {
+    const opt = this.selectedModelOption();
+    if (opt?.provider) return opt.provider;
+    const id = this.selectedModel();
+    const slash = id.indexOf('/');
+    return slash > 0 ? id.slice(0, slash) : undefined;
+  });
+
   protected readonly selectedModelLabel = computed(
     () => this.selectedModelOption()?.label ?? this.selectedModel(),
   );
@@ -155,11 +165,23 @@ export class ChatComposer {
   );
 
   protected readonly modelOptions = computed<DropdownOption[]>(() =>
-    this.models().map((m) => ({
-      id: m.id,
-      label: m.label,
-      description: m.description,
-    })),
+    this.models().map((m) => {
+      const slash = !m.provider && m.id.includes('/') ? m.id.indexOf('/') : -1;
+      const group =
+        m.provider ?? (slash > 0 ? m.id.slice(0, slash) : undefined);
+      const cleanLabel =
+        group && m.label.startsWith(`${group}/`)
+          ? m.label.slice(group.length + 1)
+          : m.label;
+      return {
+        id: m.id,
+        label: cleanLabel,
+        group,
+        description: m.description,
+        tags: m.capabilities,
+        meta: formatContextLimit(m.contextWindow),
+      };
+    }),
   );
 
   protected readonly modeOptions = computed<DropdownOption[]>(() =>
@@ -415,4 +437,15 @@ function readAsText(file: File): Promise<string> {
     reader.onerror = () => reject(reader.error);
     reader.readAsText(file);
   });
+}
+
+function formatContextLimit(tokens: number | undefined): string | undefined {
+  if (!tokens || tokens <= 0) return undefined;
+  if (tokens >= 1_000_000) {
+    return `${(tokens / 1_000_000).toFixed(1)}M`;
+  }
+  if (tokens >= 1_000) {
+    return `${Math.round(tokens / 1_000)}k`;
+  }
+  return String(tokens);
 }

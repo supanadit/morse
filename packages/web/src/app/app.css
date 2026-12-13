@@ -110,6 +110,30 @@
   overflow: hidden;
 }
 
+.sidebar-pane {
+  position: relative;
+  flex-shrink: 0;
+  height: 100%;
+  min-width: 200px;
+  max-width: 480px;
+}
+
+.sidebar-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -3px;
+  width: 6px;
+  z-index: 20;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.sidebar-resize-handle:hover,
+.sidebar-pane.resizing .sidebar-resize-handle {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
 .workspace {
   flex: 1;
   min-width: 0;
@@ -288,28 +312,6 @@
   color: var(--text-muted);
 }
 
-.thinking-block {
-  margin-bottom: 10px;
-  border-left: 2px solid var(--border-strong);
-  padding-left: 10px;
-}
-
-.thinking-summary {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--text-muted);
-  cursor: pointer;
-  user-select: none;
-}
-
-.thinking-body {
-  margin-top: 6px;
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  color: var(--text-muted);
-}
-
 .message-footer {
   margin-top: 8px;
   display: flex;
@@ -464,6 +466,50 @@
 .error-dismiss:hover {
   background: rgb(255 255 255 / 10%);
   color: var(--text-primary);
+}
+
+.subagent-readonly-bar {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 852px;
+  width: calc(100% - 56px);
+  margin: 0 auto 12px;
+  transform: translateX(-8px);
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--surface-main) 80%, transparent);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 -4px 20px rgb(0 0 0 / 28%);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.subagent-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #f87171;
+  font-weight: 500;
+}
+
+.subagent-parent-btn {
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.subagent-parent-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
 }
 
 .statusbar {
