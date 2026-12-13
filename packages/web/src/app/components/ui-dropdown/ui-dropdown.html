@@ -1,0 +1,63 @@
+<div class="dropdown-root">
+  <button
+    type="button"
+    class="dropdown-trigger"
+    [class.open]="open()"
+    [disabled]="disabled()"
+    (click)="toggle()"
+  >
+    @if (prefix(); as p) {
+      <span class="dropdown-prefix">{{ p }}</span>
+    }
+    <span class="dropdown-label">
+      {{ selectedOption()?.label || placeholder() }}
+    </span>
+    <span class="dropdown-caret" aria-hidden="true">▾</span>
+  </button>
+
+  @if (open()) {
+    <div class="dropdown-menu" role="listbox">
+      @if (showSearch()) {
+        <div class="dropdown-search-wrap">
+          <input
+            type="text"
+            class="dropdown-search"
+            placeholder="Filter..."
+            [value]="filter()"
+            (input)="onFilterInput($event)"
+            (click)="$event.stopPropagation()"
+          />
+        </div>
+      }
+
+      <div class="dropdown-items">
+        @for (opt of filteredOptions(); track opt.id) {
+          <button
+            type="button"
+            role="option"
+            class="dropdown-item"
+            [class.selected]="opt.id === value()"
+            [class.has-desc]="!!opt.description"
+            [disabled]="opt.disabled"
+            (click)="select(opt)"
+          >
+            <div class="item-main">
+              <div class="item-head">
+                <span class="item-label">{{ opt.label }}</span>
+                @if (opt.badge) {
+                  <span class="item-badge">{{ opt.badge }}</span>
+                }
+              </div>
+              @if (opt.description) {
+                <div class="item-desc">{{ opt.description }}</div>
+              }
+            </div>
+            <span class="item-check">{{ opt.id === value() ? '✓' : '' }}</span>
+          </button>
+        } @empty {
+          <div class="dropdown-empty">No options</div>
+        }
+      </div>
+    </div>
+  }
+</div>

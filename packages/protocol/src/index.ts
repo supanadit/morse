@@ -10,3 +10,149 @@ export interface HostTransport {
   send(message: ClientMessage): void;
   onEvent(handler: (event: HostEvent) => void): () => void;
 }
+
+export interface EngineCapabilitiesDto {
+  streaming: boolean;
+  modes: boolean;
+  models: boolean;
+  resume: boolean;
+  messageEdit: boolean;
+  messageFork: boolean;
+  multiPhase: boolean;
+}
+
+export interface EngineInfo {
+  id: string;
+  name: string;
+  transport: string;
+  available: boolean;
+  executablePath?: string;
+  error?: string;
+  capabilities: EngineCapabilitiesDto;
+}
+
+export interface SessionSummary {
+  id: string;
+  engineId: string;
+  cwd: string;
+  title: string;
+  titlePinned?: boolean;
+  messageCount?: number;
+  parentId?: string;
+  subagent?: boolean;
+  active?: boolean;
+  streaming?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type TraceStepStatus = 'running' | 'completed' | 'failed';
+
+export interface SessionTraceStep {
+  id: string;
+  kind: 'thought' | 'tool';
+  title: string;
+  preview?: string;
+  content?: string;
+  status?: TraceStepStatus;
+}
+
+export interface SessionMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  text: string;
+  thinking?: string;
+  steps?: SessionTraceStep[];
+  createdAt: string;
+}
+
+export interface SessionActivity {
+  sessionId: string;
+  status: 'thinking' | 'typing' | 'tool' | 'idle';
+  detail?: string;
+}
+
+export interface ModelOption {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+export interface EngineModelsResponse {
+  models: ModelOption[];
+  currentModelId?: string;
+  modes?: ModelOption[];
+  currentModeId?: string;
+  thinkingLevels?: ModelOption[];
+  currentThinkingLevel?: string;
+}
+
+export interface SessionTurnSummary {
+  id: string;
+  text: string;
+  messageIndex: number;
+}
+
+export interface SessionDetail extends SessionSummary {
+  messages: SessionMessage[];
+  totalMessages?: number;
+  hasMoreMessages?: boolean;
+  firstMessageIndex?: number;
+  turns?: SessionTurnSummary[];
+  models?: ModelOption[];
+  currentModelId?: string;
+  modes?: ModelOption[];
+  currentModeId?: string;
+  thinkingLevels?: ModelOption[];
+  currentThinkingLevel?: string;
+}
+
+export interface SessionMessagesPage {
+  messages: SessionMessage[];
+  totalMessages: number;
+  hasMoreMessages: boolean;
+  firstMessageIndex: number;
+}
+
+export interface CreateSessionRequest {
+  engineId: string;
+  cwd?: string;
+  title?: string;
+}
+
+export interface RenameSessionRequest {
+  title: string;
+}
+
+export interface SendPromptRequest {
+  text: string;
+  model?: string;
+  mode?: string;
+  thinkingLevel?: string;
+}
+
+export interface SetSessionModelRequest {
+  modelId: string;
+}
+
+export interface SetSessionModeRequest {
+  modeId: string;
+}
+
+export interface SetSessionThinkingRequest {
+  level: string;
+}
+
+export interface ReconcileEngineSummary {
+  engineId: string;
+  reported: number;
+  upserted: number;
+  removed: number;
+  error?: string;
+}
+
+export interface ReconcileSessionsResponse {
+  totalSessions: number;
+  engines: ReconcileEngineSummary[];
+  reconciledAt: string;
+}

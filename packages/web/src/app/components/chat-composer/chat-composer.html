@@ -1,0 +1,96 @@
+<div class="composer-wrap">
+  <div class="composer">
+    <textarea
+      #promptEl
+      class="prompt-input"
+      rows="2"
+      placeholder="Ask Morse... (Enter to send, Shift+Enter for a new line)"
+      [ngModel]="draft()"
+      (ngModelChange)="onDraftInput($event)"
+      (keydown)="onKeydown($event)"
+      [disabled]="disabled()"
+    ></textarea>
+
+    @if (!isFreshSession() && (engineLabel() || workspaceLabel() || sessionId())) {
+      <div class="composer-meta">
+        @if (engineLabel(); as engine) {
+          <span>{{ engine }}</span>
+        }
+        @if (workspaceLabel(); as ws) {
+          <span class="meta-sep">·</span>
+          <span>{{ ws }}</span>
+        }
+        @if (sessionId(); as id) {
+          <span class="meta-sep">·</span>
+          <span class="meta-id">{{ id }}</span>
+        }
+      </div>
+    }
+
+    <div class="composer-bar">
+      <div class="left-controls">
+        @if (isFreshSession()) {
+          <app-ui-dropdown
+            [options]="engineOptions()"
+            [value]="selectedEngineId()"
+            [placeholder]="loadingEngines() ? 'Finding engines...' : 'Engine'"
+            [disabled]="loadingEngines() || engineOptions().length === 0"
+            (valueChange)="engineChange.emit($event)"
+          />
+        }
+
+        @if (modeOptions().length > 0) {
+          <app-ui-dropdown
+            [options]="modeOptions()"
+            [value]="selectedMode()"
+            placeholder="Mode"
+            [disabled]="disabled()"
+            (valueChange)="modeChange.emit($event)"
+          />
+        }
+
+        <app-ui-dropdown
+          [options]="modelOptions()"
+          [value]="selectedModel()"
+          placeholder="Model"
+          [disabled]="disabled()"
+          (valueChange)="modelChange.emit($event)"
+        />
+
+        @if (thinkingOptions().length > 0) {
+          <app-ui-dropdown
+            prefix="✦"
+            [options]="thinkingOptions()"
+            [value]="selectedThinking()"
+            placeholder="Thinking"
+            [disabled]="disabled()"
+            (valueChange)="thinkingChange.emit($event)"
+          />
+        }
+      </div>
+
+      <div class="right-controls">
+        @if (streaming()) {
+          <button
+            type="button"
+            class="icon-action abort-btn"
+            title="Stop generating"
+            (click)="abortTurn.emit()"
+          >
+            ■
+          </button>
+        } @else {
+          <button
+            type="button"
+            class="icon-action send-btn"
+            title="Send message"
+            [disabled]="disabled() || !draft().trim()"
+            (click)="send()"
+          >
+            ↑
+          </button>
+        }
+      </div>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,94 @@
+.engine-picker {
+  max-width: 640px;
+  width: 100%;
+  margin: auto;
+  padding: 24px;
+}
+
+.heading {
+  margin: 0 0 6px;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.subtitle {
+  margin: 0 0 20px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.status {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.engine-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.engine-card {
+  text-align: left;
+  padding: 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.engine-card:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.engine-card.selected {
+  border-color: var(--accent);
+  background: var(--surface-active);
+}
+
+.engine-card:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.engine-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.engine-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.availability {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.availability.available {
+  color: var(--accent);
+}
+
+.capabilities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cap-tag {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--surface-main);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+}

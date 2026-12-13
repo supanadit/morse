@@ -1,0 +1,73 @@
+import type { Engine, EngineEvent } from './engine.js';
+
+export interface EngineSessionOptions {
+  cwd: string;
+  sessionId?: string;
+  additionalDirectories?: string[];
+}
+
+export interface EngineSessionSummary {
+  sessionId: string;
+  cwd: string;
+  title?: string;
+  updatedAt?: string;
+}
+
+export interface EngineSessionListOptions {
+  cwd?: string;
+}
+
+export interface EngineSessionForkOptions {
+  messageId?: string;
+}
+
+export interface EngineModelOption {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+/**
+ * Represents an active conversation session bound to an {@link Engine}.
+ */
+export abstract class EngineSession {
+  private readonly listeners = new Set<(event: EngineEvent) => void>();
+  readonly models: EngineModelOption[] = [];
+  readonly modes: EngineModelOption[] = [];
+  readonly thinkingLevels: EngineModelOption[] = [];
+  readonly replayEvents: EngineEvent[] = [];
+  currentModelId?: string;
+  currentModeId?: string;
+  currentThinkingLevel?: string;
+
+  constructor(
+    readonly id: string,
+    readonly cwd: string,
+    readonly engine: Engine,
+  ) {}
+
+  abstract prompt(text: string): Promise<void>;
+  abstract abort(): Promise<void>;
+  abstract close(): Promise<void>;
+
+  setModel?(modelId: string): Promise<void>;
+  setMode?(modeId: string): Promise<void>;
+  setThinkingLevel?(level: string): Promise<void>;
+
+  onEvent(handler: (event: EngineEvent) => void): () => void {
+    this.listeners.add(handler);
+    return () => {
+      this.listeners.delete(handler);
+    };
+  }
+
+  protected emit(event: EngineEvent): void {
+    for (const listener of [...this.listeners]) {
+      listener(event);
+    }
+  }
+
+  protected clearListeners(): void {
+    this.listeners.clear();
+  }
+}

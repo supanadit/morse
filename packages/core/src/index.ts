@@ -11,9 +11,44 @@ export {
   Engine,
   type EngineCapabilities,
   type EngineEvent,
-  type EngineSessionOptions,
+  type EngineReadHistoryOptions,
+  type EngineSessionHistory,
 } from './engine/engine.js';
 export { EngineRegistry, type EngineFactory } from './engine/registry.js';
+export {
+  EngineSession,
+  type EngineModelOption,
+  type EngineSessionForkOptions,
+  type EngineSessionListOptions,
+  type EngineSessionOptions,
+  type EngineSessionSummary,
+} from './engine/session.js';
+export { morseDataDir, morseSessionsDir } from './session/data-dir.js';
+export {
+  deriveSessionId,
+  extractLegacyPiUuid,
+  type EngineSessionIdentityRef,
+} from './session/identity.js';
+export {
+  UNTITLED_SESSION,
+  parseTimestampMs,
+  titleForReport,
+  toSessionRecord,
+  type AgentEngineRef,
+  type MorseSessionRecord,
+} from './session/record.js';
+export {
+  planReconcile,
+  reconcileSessions,
+  type ReconcilePlan,
+  type ReconcilePlanOptions,
+  type ReconcileResult,
+} from './session/reconcile.js';
+export {
+  FileSessionStore,
+  InMemorySessionStore,
+  type SessionStore,
+} from './session/store.js';
 
 export interface HostRuntime {
   handleMessage(message: ClientMessage): void | Promise<void>;

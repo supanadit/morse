@@ -1,0 +1,223 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { morseDataDir, morseSessionsDir } from './data-dir.js';
+import { deriveSessionId, extractLegacyPiUuid } from './identity.js';
+import type { MorseSessionRecord } from './record.js';
+import { planReconcile, reconcileSessions } from './reconcile.js';
+import { FileSessionStore, InMemorySessionStore } from './store.js';
+
+const tempDirs: string[] = [];
+
+function createTempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'morse-core-session-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('session identity & data-dir', () => {
+  it('derives the exact same FNV-1a id as Morse v1 (~/.morse)', () => {
+    // Verified against real ~/.morse/sessions/index.jsonl records from master v0.34.0
+    const piId = deriveSessionId({
+      engine: 'pi',
+      sessionId:
+        '/home/supanadit/.pi/agent/sessions/--home-supanadit-Workspaces-Eigen-PHP-jiraya--/2026-10-02T05-35-04-654Z_01a0fb1b-e5ce-713d-a5f4-c41571605d63.jsonl',
+    });
+    expect(piId).toBe('000uolf08t227l');
+
+    const opencodeId = deriveSessionId({
+      engine: 'opencode',
+      sessionId: 'ses_e12eea987ffeyP32bMWa9tyt8K',
+    });
+    expect(opencodeId).toBe('001i8ea1mujqp8');
+  });
+
+  it('extracts UUID from legacy Pi jsonl paths', () => {
+    expect(
+      extractLegacyPiUuid(
+        '/home/user/.pi/agent/sessions/--proj--/2026-10-02T05-35-04-654Z_01a0fb1b-e5ce-713d-a5f4-c41571605d63.jsonl',
+      ),
+    ).toBe('01a0fb1b-e5ce-713d-a5f4-c41571605d63');
+    expect(extractLegacyPiUuid('ses_abc123')).toBeUndefined();
+  });
+
+  it('respects MORSE_HOME override', () => {
+    expect(morseDataDir({ MORSE_HOME: '/tmp/custom-morse' })).toBe(
+      '/tmp/custom-morse',
+    );
+    expect(morseSessionsDir({ MORSE_HOME: '/tmp/custom-morse' })).toBe(
+      '/tmp/custom-morse/sessions',
+    );
+  });
+});
+
+describe('FileSessionStore', () => {
+  it('reads existing v1 ~/.morse/sessions records and persists updates atomically', async () => {
+    const dir = createTempDir();
+    const legacyRecord: MorseSessionRecord = {
+      version: 2,
+      id: '001i8ea1mujqp8',
+      title: 'Existing session',
+      cwd: '/work/morse',
+      engineRef: {
+        engine: 'opencode',
+        sessionId: 'ses_e12eea987ffeyP32bMWa9tyt8K',
+      },
+      createdAt: 1794978698879,
+      updatedAt: 1794979863678,
+      messageCount: 12,
+    };
+
+    mkdirSync(join(dir, 'records', '00'), { recursive: true });
+    writeFileSync(
+      join(dir, 'records', '00', '001i8ea1mujqp8.json'),
+      JSON.stringify(legacyRecord),
+    );
+    writeFileSync(
+      join(dir, 'index.jsonl'),
+      `${JSON.stringify({ token: '1794979863678:succeeded', record: legacyRecord })}\n`,
+    );
+
+    const store = new FileSessionStore(dir);
+    expect(await store.list()).toEqual([legacyRecord]);
+    expect((await store.tokens()).get('001i8ea1mujqp8')).toBe(
+      '1794979863678:succeeded',
+    );
+
+    const renamed: MorseSessionRecord = {
+      ...legacyRecord,
+      title: 'Pinned Name',
+      titlePinned: true,
+    };
+    await store.write(renamed);
+
+    const reloaded = new FileSessionStore(dir);
+    expect(await reloaded.read('001i8ea1mujqp8')).toEqual(renamed);
+    expect((await reloaded.tokens()).get('001i8ea1mujqp8')).toBe(
+      '1794979863678:succeeded',
+    );
+
+    await reloaded.remove('001i8ea1mujqp8');
+    const afterRemove = new FileSessionStore(dir);
+    expect(await afterRemove.list()).toEqual([]);
+  });
+});
+
+describe('reconcileSessions', () => {
+  it('matches pi-acp UUID sessions to legacy Pi .jsonl records without duplicating', async () => {
+    const store = new InMemorySessionStore();
+    const legacyPiPath =
+      '/home/supanadit/.pi/agent/sessions/--proj--/2026-10-02T05-35-04-654Z_01a0fb1b-e5ce-713d-a5f4-c41571605d63.jsonl';
+    const legacyPiRecord: MorseSessionRecord = {
+      version: 2,
+      id: deriveSessionId({ engine: 'pi', sessionId: legacyPiPath }),
+      title: 'My Pinned Pi Session',
+      titlePinned: true,
+      cwd: '/work/proj',
+      engineRef: {
+        engine: 'pi',
+        sessionId: legacyPiPath,
+        file: legacyPiPath,
+      },
+      createdAt: 1_700_000_000_000,
+      updatedAt: 1_700_000_000_000,
+      messageCount: 42,
+      subagent: false,
+    };
+    await store.write(legacyPiRecord, '1700000000000:42');
+
+    const result = await reconcileSessions({
+      engineId: 'pi',
+      store,
+      scan: async () => [
+        {
+          sessionId: '01a0fb1b-e5ce-713d-a5f4-c41571605d63',
+          cwd: '/work/proj',
+          title: 'Engine Reported Title',
+          updatedAt: '2026-12-10T10:00:00.000Z',
+        },
+        {
+          sessionId: '01a23653-e38b-77a1-948c-a11cd8a3eecc',
+          cwd: '/work/morse',
+          title: 'Brand New ACP Pi Session',
+          updatedAt: '2026-12-11T10:00:00.000Z',
+        },
+      ],
+    });
+
+    expect(result.reported).toBe(2);
+    const all = await store.list();
+    expect(all).toHaveLength(2);
+
+    const matched = await store.read(legacyPiRecord.id);
+    expect(matched?.title).toBe('My Pinned Pi Session');
+    expect(matched?.titlePinned).toBe(true);
+    expect(matched?.engineRef.sessionId).toBe(legacyPiPath);
+    expect(matched?.engineRef.file).toBe(legacyPiPath);
+    expect(matched?.messageCount).toBe(42);
+  });
+
+  it('preserves older records by default (non-destructive reconcile) and respects running set when pruning', () => {
+    const existing: MorseSessionRecord[] = [
+      {
+        version: 2,
+        id: deriveSessionId({ engine: 'opencode', sessionId: 'ses_keep' }),
+        title: 'Kept',
+        cwd: '/work/a',
+        engineRef: { engine: 'opencode', sessionId: 'ses_keep' },
+        createdAt: 1000,
+        updatedAt: 1000,
+        messageCount: 2,
+      },
+      {
+        version: 2,
+        id: deriveSessionId({ engine: 'opencode', sessionId: 'ses_old' }),
+        title: 'Old',
+        cwd: '/work/a',
+        engineRef: { engine: 'opencode', sessionId: 'ses_old' },
+        createdAt: 500,
+        updatedAt: 500,
+        messageCount: 5,
+      },
+    ];
+
+    const nonPruning = planReconcile(
+      'opencode',
+      [{ sessionId: 'ses_keep', cwd: '/work/a', title: 'Kept' }],
+      existing,
+      new Map(),
+    );
+    expect(nonPruning.removals).toEqual([]);
+
+    const pruningWithRunning = planReconcile(
+      'opencode',
+      [{ sessionId: 'ses_keep', cwd: '/work/a', title: 'Kept' }],
+      existing,
+      new Map(),
+      {
+        pruneMissing: true,
+        running: new Set([existing[1].id]),
+      },
+    );
+    expect(pruningWithRunning.removals).toEqual([]);
+
+    const pruning = planReconcile(
+      'opencode',
+      [{ sessionId: 'ses_keep', cwd: '/work/a', title: 'Kept' }],
+      existing,
+      new Map(),
+      { pruneMissing: true },
+    );
+    expect(pruning.removals).toEqual([existing[1].id]);
+  });
+});

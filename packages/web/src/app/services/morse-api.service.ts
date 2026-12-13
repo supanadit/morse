@@ -1,0 +1,192 @@
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import type {
+  CreateSessionRequest,
+  EngineInfo,
+  EngineModelsResponse,
+  ReconcileSessionsResponse,
+  RenameSessionRequest,
+  SendPromptRequest,
+  SessionActivity,
+  SessionDetail,
+  SessionMessage,
+  SessionMessagesPage,
+  SessionSummary,
+  SetSessionModeRequest,
+  SetSessionModelRequest,
+  SetSessionThinkingRequest,
+} from '@morse/protocol';
+import { firstValueFrom } from 'rxjs';
+
+export type SessionStreamEvent =
+  | { type: 'session/message'; message: SessionMessage }
+  | { type: 'session/activity'; activity: SessionActivity }
+  | { type: 'turn/done' }
+  | { type: 'turn/error'; message: string };
+
+@Injectable({ providedIn: 'root' })
+export class MorseApiService {
+  private readonly http = inject(HttpClient);
+
+  listEngines(): Promise<EngineInfo[]> {
+    return firstValueFrom(this.http.get<EngineInfo[]>('/api/engines'));
+  }
+
+  getEngineModels(id: string): Promise<EngineModelsResponse> {
+    return firstValueFrom(
+      this.http.get<EngineModelsResponse>(`/api/engines/${id}/models`),
+    );
+  }
+
+  listSessions(filter?: {
+    q?: string;
+    cwd?: string;
+    engine?: string;
+  }): Promise<SessionSummary[]> {
+    let params = new HttpParams();
+    if (filter?.q) params = params.set('q', filter.q);
+    if (filter?.cwd) params = params.set('cwd', filter.cwd);
+    if (filter?.engine) params = params.set('engine', filter.engine);
+    return firstValueFrom(
+      this.http.get<SessionSummary[]>('/api/sessions', { params }),
+    );
+  }
+
+  reconcileSessions(): Promise<ReconcileSessionsResponse> {
+    return firstValueFrom(
+      this.http.post<ReconcileSessionsResponse>('/api/sessions/reconcile', {}),
+    );
+  }
+
+  renameSession(
+    id: string,
+    payload: RenameSessionRequest,
+  ): Promise<SessionSummary> {
+    return firstValueFrom(
+      this.http.patch<SessionSummary>(`/api/sessions/${id}`, payload),
+    );
+  }
+
+  getSession(
+    id: string,
+    options?: { limit?: number; before?: number },
+  ): Promise<SessionDetail> {
+    let params = new HttpParams();
+    if (options?.limit !== undefined) {
+      params = params.set('limit', String(options.limit));
+    }
+    if (options?.before !== undefined) {
+      params = params.set('before', String(options.before));
+    }
+    return firstValueFrom(
+      this.http.get<SessionDetail>(`/api/sessions/${id}`, { params }),
+    );
+  }
+
+  getSessionMessages(
+    id: string,
+    options?: { limit?: number; before?: number },
+  ): Promise<SessionMessagesPage> {
+    let params = new HttpParams();
+    if (options?.limit !== undefined) {
+      params = params.set('limit', String(options.limit));
+    }
+    if (options?.before !== undefined) {
+      params = params.set('before', String(options.before));
+    }
+    return firstValueFrom(
+      this.http.get<SessionMessagesPage>(`/api/sessions/${id}/messages`, {
+        params,
+      }),
+    );
+  }
+
+  createSession(payload: CreateSessionRequest): Promise<SessionDetail> {
+    return firstValueFrom(
+      this.http.post<SessionDetail>('/api/sessions', payload),
+    );
+  }
+
+  sendPrompt(id: string, payload: SendPromptRequest): Promise<SessionMessage> {
+    return firstValueFrom(
+      this.http.post<SessionMessage>(`/api/sessions/${id}/prompt`, payload),
+    );
+  }
+
+  setSessionModel(
+    id: string,
+    payload: SetSessionModelRequest,
+  ): Promise<SessionDetail> {
+    return firstValueFrom(
+      this.http.post<SessionDetail>(`/api/sessions/${id}/model`, payload),
+    );
+  }
+
+  setSessionMode(
+    id: string,
+    payload: SetSessionModeRequest,
+  ): Promise<SessionDetail> {
+    return firstValueFrom(
+      this.http.post<SessionDetail>(`/api/sessions/${id}/mode`, payload),
+    );
+  }
+
+  setSessionThinking(
+    id: string,
+    payload: SetSessionThinkingRequest,
+  ): Promise<SessionDetail> {
+    return firstValueFrom(
+      this.http.post<SessionDetail>(`/api/sessions/${id}/thinking`, payload),
+    );
+  }
+
+  abortSession(id: string): Promise<void> {
+    return firstValueFrom(
+      this.http.post<void>(`/api/sessions/${id}/abort`, {}),
+    );
+  }
+
+  deleteSession(id: string): Promise<void> {
+    return firstValueFrom(this.http.delete<void>(`/api/sessions/${id}`));
+  }
+
+  subscribeSessionEvents(
+    id: string,
+    onEvent: (event: SessionStreamEvent) => void,
+    onOpen?: () => void,
+  ): () => void {
+    const source = new EventSource(`/api/sessions/${id}/events`);
+
+    if (onOpen) {
+      source.addEventListener('open', () => onOpen(), { once: true });
+    }
+
+    source.addEventListener('session/message', (ev) => {
+      const message = JSON.parse((ev as MessageEvent<string>).data) as SessionMessage;
+      onEvent({ type: 'session/message', message });
+    });
+
+    source.addEventListener('session/activity', (ev) => {
+      const activity = JSON.parse((ev as MessageEvent<string>).data) as SessionActivity;
+      onEvent({ type: 'session/activity', activity });
+    });
+
+    source.addEventListener('turn/done', () => {
+      onEvent({ type: 'turn/done' });
+    });
+
+    source.addEventListener('turn/error', (ev) => {
+      const data = JSON.parse((ev as MessageEvent<string>).data) as {
+        message?: string;
+      };
+      onEvent({
+        type: 'turn/error',
+        message: data.message ?? 'Prompt failed',
+      });
+    });
+
+    return () => {
+      source.close();
+    };
+  }
+}

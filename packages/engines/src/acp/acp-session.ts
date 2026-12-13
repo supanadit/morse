@@ -1,0 +1,109 @@
+import {
+  EngineSession,
+  type Engine,
+  type EngineEvent,
+  type EngineModelOption,
+} from '@morse/core';
+import type { AcpClient } from './acp-client.js';
+
+export interface AcpSessionConfig {
+  supportsClose: boolean;
+  models?: EngineModelOption[];
+  currentModelId?: string;
+  modes?: EngineModelOption[];
+  currentModeId?: string;
+  modeConfigId?: string;
+  thinkingLevels?: EngineModelOption[];
+  currentThinkingLevel?: string;
+  thinkingConfigId?: string;
+  replayEvents?: EngineEvent[];
+  onClose?: () => void;
+}
+
+/**
+ * An {@link EngineSession} backed by an {@link AcpClient}.
+ */
+export class AcpSession extends EngineSession {
+  constructor(
+    id: string,
+    cwd: string,
+    engine: Engine,
+    private readonly client: AcpClient,
+    private readonly config: AcpSessionConfig,
+  ) {
+    super(id, cwd, engine);
+    if (config.models?.length) {
+      this.models.push(...config.models);
+    }
+    if (config.modes?.length) {
+      this.modes.push(...config.modes);
+    }
+    if (config.thinkingLevels?.length) {
+      this.thinkingLevels.push(...config.thinkingLevels);
+    }
+    if (config.replayEvents?.length) {
+      this.replayEvents.push(...config.replayEvents);
+    }
+    this.currentModelId = config.currentModelId;
+    this.currentModeId = config.currentModeId;
+    this.currentThinkingLevel = config.currentThinkingLevel;
+  }
+
+  async prompt(text: string): Promise<void> {
+    await this.client.prompt({
+      sessionId: this.id,
+      prompt: [{ type: 'text', text }],
+    });
+  }
+
+  async abort(): Promise<void> {
+    await this.client.cancel({ sessionId: this.id });
+  }
+
+  override async setModel(modelId: string): Promise<void> {
+    await this.client.setConfigOption({
+      sessionId: this.id,
+      configId: 'model',
+      value: modelId,
+    });
+    this.currentModelId = modelId;
+  }
+
+  override async setMode(modeId: string): Promise<void> {
+    await this.client.setConfigOption({
+      sessionId: this.id,
+      configId: this.config.modeConfigId ?? 'mode',
+      value: modeId,
+    });
+    this.currentModeId = modeId;
+  }
+
+  override async setThinkingLevel(level: string): Promise<void> {
+    await this.client.setConfigOption({
+      sessionId: this.id,
+      configId: this.config.thinkingConfigId ?? 'thought_level',
+      value: level,
+    });
+    this.currentThinkingLevel = level;
+  }
+
+  async close(): Promise<void> {
+    try {
+      if (this.config.supportsClose && this.client.isRunning) {
+        await this.client.closeSession({ sessionId: this.id });
+      }
+    } finally {
+      this.clearListeners();
+      this.config.onClose?.();
+    }
+  }
+
+  /** @internal */
+  dispatchUpdate(update: unknown): void {
+    this.emit({
+      type: 'session/update',
+      sessionId: this.id,
+      payload: update,
+    });
+  }
+}

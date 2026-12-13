@@ -1,6 +1,7 @@
-import { EngineCLI, type EngineCapabilities } from '@morse/core';
+import type { EngineCapabilities } from '@morse/core';
+import { AcpEngine } from '../acp/acp-engine.js';
 
-export class EngineAntigravity extends EngineCLI {
+export class EngineAntigravity extends AcpEngine {
   readonly id = 'agy';
   readonly name = 'Antigravity';
   readonly transport = 'acp';
@@ -10,9 +11,9 @@ export class EngineAntigravity extends EngineCLI {
   override readonly knownDirectories = ['.local/bin'];
   override readonly capabilities: EngineCapabilities = {
     streaming: true,
-    modes: false,
-    models: false,
-    resume: false,
+    modes: true,
+    models: true,
+    resume: true,
     messageEdit: false,
     messageFork: true,
     multiPhase: true,

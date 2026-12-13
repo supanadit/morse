@@ -1,9 +1,10 @@
-import {
-  Engine,
-  type EngineCapabilities,
-  type EngineEvent,
-  type EngineSessionOptions,
-} from './engine.js';
+import { Engine, type EngineCapabilities, type EngineEvent } from './engine.js';
+import type {
+  EngineSession,
+  EngineSessionListOptions,
+  EngineSessionOptions,
+  EngineSessionSummary,
+} from './session.js';
 
 /**
  * Base class for CLI-backed engines.
@@ -29,15 +30,17 @@ export abstract class EngineCLI extends Engine {
     throw new Error(`${this.name} engine runtime is not implemented yet.`);
   }
 
-  async createSession(_options: EngineSessionOptions): Promise<string> {
+  async createSession(_options: EngineSessionOptions): Promise<EngineSession> {
     throw new Error(`${this.name} engine runtime is not implemented yet.`);
   }
 
-  async sendPrompt(_sessionId: string, _prompt: string): Promise<void> {
+  async loadSession(_sessionId: string, _cwd: string): Promise<EngineSession> {
     throw new Error(`${this.name} engine runtime is not implemented yet.`);
   }
 
-  async abort(_sessionId: string): Promise<void> {
+  async listSessions(
+    _options?: EngineSessionListOptions,
+  ): Promise<EngineSessionSummary[]> {
     throw new Error(`${this.name} engine runtime is not implemented yet.`);
   }
 

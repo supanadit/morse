@@ -1,0 +1,299 @@
+import {
+  appendFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import type { MorseSessionRecord } from './record.js';
+
+export interface SessionStore {
+  list(): Promise<MorseSessionRecord[]>;
+  read(id: string): Promise<MorseSessionRecord | undefined>;
+  write(record: MorseSessionRecord, token?: string): Promise<void>;
+  remove(id: string): Promise<void>;
+  tokens(): Promise<ReadonlyMap<string, string>>;
+  reload?(): Promise<void>;
+}
+
+const RECORDS_DIR = 'records';
+const INDEX_FILE = 'index.jsonl';
+const COMPACT_LINES = 2_048;
+
+interface IndexLine {
+  token?: string;
+  record: MorseSessionRecord;
+}
+
+/**
+ * File-backed {@link SessionStore} compatible with Morse v1 (`master`) `~/.morse/sessions`:
+ * - `records/<2-char-shard>/<id>.json` (atomic temp-file + rename)
+ * - `index.jsonl` (append-only `{ token?, record }` lines, compacted on load when overgrown)
+ */
+export class FileSessionStore implements SessionStore {
+  private records: Map<string, MorseSessionRecord>;
+  private tokenByMorseId: Map<string, string>;
+  private indexLines = 0;
+  private readonly recordsDir: string;
+  private readonly indexFile: string;
+
+  constructor(rootDir: string) {
+    this.recordsDir = join(rootDir, RECORDS_DIR);
+    this.indexFile = join(rootDir, INDEX_FILE);
+    const loaded = this.load();
+    this.records = loaded.records;
+    this.tokenByMorseId = loaded.tokens;
+    this.indexLines = loaded.indexLines;
+  }
+
+  async list(): Promise<MorseSessionRecord[]> {
+    return [...this.records.values()];
+  }
+
+  async read(id: string): Promise<MorseSessionRecord | undefined> {
+    return this.records.get(id);
+  }
+
+  async write(record: MorseSessionRecord, token?: string): Promise<void> {
+    const id = record.id;
+    if (typeof id !== 'string' || id.length === 0) {
+      throw new Error('A session record needs an id to be stored.');
+    }
+
+    this.writeRecordFile(record);
+    const nextToken = token ?? this.tokenByMorseId.get(id);
+    if (nextToken !== undefined) {
+      this.tokenByMorseId.set(id, nextToken);
+    }
+    this.appendIndex({
+      ...(nextToken === undefined ? {} : { token: nextToken }),
+      record,
+    });
+    this.records.set(id, record);
+  }
+
+  async remove(id: string): Promise<void> {
+    if (!this.records.has(id)) {
+      return;
+    }
+    this.records.delete(id);
+    this.tokenByMorseId.delete(id);
+    try {
+      rmSync(this.recordPath(id), { force: true });
+    } catch {
+      // Ignore unlink errors; in-memory state already dropped the row.
+    }
+    this.rewriteIndex(this.records, this.tokenByMorseId);
+  }
+
+  async tokens(): Promise<ReadonlyMap<string, string>> {
+    return this.tokenByMorseId;
+  }
+
+  async reload(): Promise<void> {
+    const loaded = this.load();
+    this.records = loaded.records;
+    this.tokenByMorseId = loaded.tokens;
+    this.indexLines = loaded.indexLines;
+  }
+
+  private recordPath(id: string): string {
+    return join(this.recordsDir, id.slice(0, 2), `${id}.json`);
+  }
+
+  private load(): {
+    records: Map<string, MorseSessionRecord>;
+    tokens: Map<string, string>;
+    indexLines: number;
+  } {
+    const records = new Map<string, MorseSessionRecord>();
+    let shards: string[] = [];
+    try {
+      shards = readdirSync(this.recordsDir);
+    } catch {
+      // First run with no records directory yet.
+    }
+
+    for (const shard of shards) {
+      let files: string[] = [];
+      try {
+        files = readdirSync(join(this.recordsDir, shard));
+      } catch {
+        continue;
+      }
+      for (const file of files) {
+        if (!file.endsWith('.json')) {
+          continue;
+        }
+        const record = this.readRecordFile(shard, file);
+        if (record !== undefined) {
+          records.set(record.id, record);
+        }
+      }
+    }
+
+    const tokens = new Map<string, string>();
+    let indexLines = 0;
+    for (const line of this.readIndex()) {
+      indexLines += 1;
+      const record = line.record;
+      if (typeof record.id !== 'string' || record.id.length === 0) {
+        continue;
+      }
+      if (line.token !== undefined) {
+        tokens.set(record.id, line.token);
+      }
+    }
+
+    if (indexLines > COMPACT_LINES && indexLines > records.size * 2) {
+      this.rewriteIndex(records, tokens);
+      indexLines = records.size;
+    }
+
+    return { records, tokens, indexLines };
+  }
+
+  private readIndex(): IndexLine[] {
+    let raw: string;
+    try {
+      raw = readFileSync(this.indexFile, 'utf8');
+    } catch {
+      return [];
+    }
+
+    const lines: IndexLine[] = [];
+    for (const line of raw.split('\n')) {
+      if (line.length === 0) {
+        continue;
+      }
+      try {
+        const parsed: unknown = JSON.parse(line);
+        if (parsed !== null && typeof parsed === 'object') {
+          const candidate = parsed as IndexLine;
+          if (typeof candidate.record === 'object' && candidate.record !== null) {
+            lines.push(candidate);
+          }
+        }
+      } catch {
+        // Ignore torn trailing line from an interrupted append.
+      }
+    }
+    return lines;
+  }
+
+  private readRecordFile(
+    shard: string,
+    file: string,
+  ): MorseSessionRecord | undefined {
+    let raw: string;
+    try {
+      raw = readFileSync(join(this.recordsDir, shard, file), 'utf8');
+    } catch {
+      return undefined;
+    }
+
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed !== null && typeof parsed === 'object') {
+        const record = parsed as MorseSessionRecord;
+        if (typeof record.id === 'string' && record.id.length > 0) {
+          return record;
+        }
+      }
+    } catch {
+      // Skip corrupt individual record without failing the store.
+    }
+    return undefined;
+  }
+
+  private writeRecordFile(record: MorseSessionRecord): void {
+    const target = this.recordPath(record.id);
+    const temp = `${target}.${process.pid}.tmp`;
+    try {
+      mkdirSync(join(this.recordsDir, record.id.slice(0, 2)), {
+        recursive: true,
+      });
+      writeFileSync(temp, JSON.stringify(record));
+      renameSync(temp, target);
+    } catch {
+      try {
+        rmSync(temp, { force: true });
+      } catch {
+        // Ignore cleanup errors.
+      }
+    }
+  }
+
+  private appendIndex(line: IndexLine): void {
+    this.indexLines += 1;
+    try {
+      mkdirSync(this.recordsDir, { recursive: true });
+      appendFileSync(this.indexFile, `${JSON.stringify(line)}\n`, 'utf8');
+    } catch {
+      // Non-fatal; record file is authoritative.
+    }
+  }
+
+  private rewriteIndex(
+    records: ReadonlyMap<string, MorseSessionRecord>,
+    tokens: ReadonlyMap<string, string>,
+  ): void {
+    const temp = `${this.indexFile}.${process.pid}.tmp`;
+    try {
+      const lines = [...records.values()]
+        .map((record) => {
+          const token = tokens.get(record.id);
+          return JSON.stringify({
+            ...(token === undefined ? {} : { token }),
+            record,
+          });
+        })
+        .join('\n');
+      mkdirSync(this.recordsDir, { recursive: true });
+      writeFileSync(temp, lines.length === 0 ? '' : `${lines}\n`);
+      renameSync(temp, this.indexFile);
+      this.indexLines = records.size;
+    } catch {
+      try {
+        rmSync(temp, { force: true });
+      } catch {
+        // Ignore cleanup errors.
+      }
+    }
+  }
+}
+
+/**
+ * Lightweight in-memory {@link SessionStore} for unit tests.
+ */
+export class InMemorySessionStore implements SessionStore {
+  private readonly records = new Map<string, MorseSessionRecord>();
+  private readonly tokenMap = new Map<string, string>();
+
+  async list(): Promise<MorseSessionRecord[]> {
+    return [...this.records.values()];
+  }
+
+  async read(id: string): Promise<MorseSessionRecord | undefined> {
+    return this.records.get(id);
+  }
+
+  async write(record: MorseSessionRecord, token?: string): Promise<void> {
+    this.records.set(record.id, { ...record, engineRef: { ...record.engineRef } });
+    if (token !== undefined) {
+      this.tokenMap.set(record.id, token);
+    }
+  }
+
+  async remove(id: string): Promise<void> {
+    this.records.delete(id);
+    this.tokenMap.delete(id);
+  }
+
+  async tokens(): Promise<ReadonlyMap<string, string>> {
+    return this.tokenMap;
+  }
+}

@@ -3,6 +3,10 @@ import { EngineAntigravity } from './engines/antigravity.js';
 import { EngineOpenCode } from './engines/opencode.js';
 import { EnginePi } from './engines/pi.js';
 
+export { AcpClient, type AcpClientOptions } from './acp/acp-client.js';
+export { AcpEngine, type AcpEngineOptions } from './acp/acp-engine.js';
+export { AcpSession } from './acp/acp-session.js';
+export type * from './acp/acp-types.js';
 export {
   CliEngineDiscovery,
   CliEngineDiscoveryBatch,

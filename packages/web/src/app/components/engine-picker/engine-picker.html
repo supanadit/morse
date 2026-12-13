@@ -1,0 +1,38 @@
+<section class="engine-picker">
+  <h2 class="heading">Start a new session</h2>
+  <p class="subtitle">Choose an engine to begin.</p>
+
+  @if (loading()) {
+    <div class="status">Discovering installed engines...</div>
+  } @else {
+    <div class="engine-grid">
+      @for (engine of engines(); track engine.id) {
+        <button
+          type="button"
+          class="engine-card"
+          [class.selected]="engine.id === selectedEngineId()"
+          [disabled]="!engine.available"
+          (click)="selectEngine.emit(engine.id)"
+        >
+          <div class="engine-top">
+            <span class="engine-name">{{ engine.name }}</span>
+            <span class="availability" [class.available]="engine.available">
+              {{ engine.available ? 'Ready' : 'Unavailable' }}
+            </span>
+          </div>
+          <div class="capabilities">
+            @if (engine.capabilities.messageFork) {
+              <span class="cap-tag">Fork</span>
+            }
+            @if (engine.capabilities.messageEdit) {
+              <span class="cap-tag">Edit</span>
+            }
+            @if (engine.capabilities.multiPhase) {
+              <span class="cap-tag">Multi-Phase</span>
+            }
+          </div>
+        </button>
+      }
+    </div>
+  }
+</section>

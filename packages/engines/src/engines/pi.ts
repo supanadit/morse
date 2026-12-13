@@ -1,6 +1,14 @@
-import { EngineCLI, type EngineCapabilities } from '@morse/core';
+import {
+  extractLegacyPiUuid,
+  type EngineCapabilities,
+  type EngineReadHistoryOptions,
+  type EngineSession,
+  type EngineSessionHistory,
+} from '@morse/core';
+import { AcpEngine } from '../acp/acp-engine.js';
+import { readPiSessionHistory } from './pi-history.js';
 
-export class EnginePi extends EngineCLI {
+export class EnginePi extends AcpEngine {
   readonly id = 'pi';
   readonly name = 'Pi';
   readonly transport = 'acp';
@@ -10,10 +18,27 @@ export class EnginePi extends EngineCLI {
   override readonly capabilities: EngineCapabilities = {
     streaming: true,
     modes: false,
-    models: false,
-    resume: false,
+    models: true,
+    resume: true,
     messageEdit: false,
     messageFork: true,
     multiPhase: false,
   };
+
+  override loadSession(sessionId: string, cwd: string): Promise<EngineSession> {
+    const normalized = extractLegacyPiUuid(sessionId) ?? sessionId;
+    return super.loadSession(normalized, cwd);
+  }
+
+  override deleteSession(sessionId: string): Promise<void> {
+    const normalized = extractLegacyPiUuid(sessionId) ?? sessionId;
+    return super.deleteSession(normalized);
+  }
+
+  override async readHistory(
+    sessionId: string,
+    options?: EngineReadHistoryOptions,
+  ): Promise<EngineSessionHistory | undefined> {
+    return readPiSessionHistory(sessionId, options);
+  }
 }

@@ -1,6 +1,11 @@
-import { EngineCLI, type EngineCapabilities } from '@morse/core';
+import type {
+  EngineCapabilities,
+  EngineSessionHistory,
+} from '@morse/core';
+import { AcpEngine } from '../acp/acp-engine.js';
+import { readOpenCodeSessionHistory } from './opencode-history.js';
 
-export class EngineOpenCode extends EngineCLI {
+export class EngineOpenCode extends AcpEngine {
   readonly id = 'opencode';
   readonly name = 'OpenCode';
   readonly transport = 'acp';
@@ -10,11 +15,17 @@ export class EngineOpenCode extends EngineCLI {
   override readonly knownDirectories = ['.opencode/bin'];
   override readonly capabilities: EngineCapabilities = {
     streaming: true,
-    modes: false,
-    models: false,
-    resume: false,
+    modes: true,
+    models: true,
+    resume: true,
     messageEdit: true,
     messageFork: true,
     multiPhase: true,
   };
+
+  override async readHistory(
+    sessionId: string,
+  ): Promise<EngineSessionHistory | undefined> {
+    return readOpenCodeSessionHistory(sessionId);
+  }
 }

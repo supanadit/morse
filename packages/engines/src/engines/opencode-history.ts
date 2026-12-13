@@ -1,0 +1,307 @@
+import type { EngineSessionHistory } from '@morse/core';
+import type { SessionMessage, TraceStepStatus } from '@morse/protocol';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+let cachedDb: DatabaseSync | undefined;
+
+function getOpenCodeDb(): DatabaseSync | undefined {
+  if (cachedDb) {
+    return cachedDb;
+  }
+  const dbPath = join(homedir(), '.local', 'share', 'opencode', 'opencode.db');
+  if (!existsSync(dbPath)) {
+    return undefined;
+  }
+  cachedDb = new DatabaseSync(dbPath, { readOnly: true });
+  return cachedDb;
+}
+
+export function readOpenCodeSessionHistory(
+  sessionId: string,
+): EngineSessionHistory | undefined {
+  const db = getOpenCodeDb();
+  if (!db) {
+    return undefined;
+  }
+
+  const rows = db
+    .prepare(
+      `SELECT id, type, time_created, data
+       FROM session_message
+       WHERE session_id = ? AND type IN ('user', 'assistant', 'model-switched')
+       ORDER BY seq ASC`,
+    )
+    .all(sessionId) as Array<{
+    id: string;
+    type: string;
+    time_created: number;
+    data: string;
+  }>;
+
+  if (rows.length === 0) {
+    return undefined;
+  }
+
+  const partRows = db
+    .prepare(
+      `SELECT message_id, type, call_id, data
+       FROM session_part
+       WHERE session_id = ?
+       ORDER BY time_created ASC, ordinal ASC`,
+    )
+    .all(sessionId) as Array<{
+    message_id: string;
+    type: string;
+    call_id: string | null;
+    data: string;
+  }>;
+
+  const partsByMsg = new Map<string, typeof partRows>();
+  for (const part of partRows) {
+    const bucket = partsByMsg.get(part.message_id);
+    if (bucket) bucket.push(part);
+    else partsByMsg.set(part.message_id, [part]);
+  }
+
+  const messages: SessionMessage[] = [];
+  let currentAssistant: SessionMessage | undefined;
+  let currentModelId: string | undefined;
+  let currentModeId: string | undefined;
+  let currentThinkingLevel: string | undefined;
+
+  for (const row of rows) {
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(row.data) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+
+    const createdAt = new Date(row.time_created || Date.now()).toISOString();
+
+    if (row.type === 'model-switched') {
+      const model = data['model'] as Record<string, unknown> | undefined;
+      if (model) {
+        const provider = asString(model['providerID']);
+        const id = asString(model['id']);
+        if (id) currentModelId = provider ? `${provider}/${id}` : id;
+      }
+      continue;
+    }
+
+    if (row.type === 'user') {
+      const text = asString(data['text']) ?? extractText(data['content']);
+      if (text) {
+        currentAssistant = undefined;
+        messages.push({ id: row.id, role: 'user', text, createdAt });
+      }
+      continue;
+    }
+
+    if (row.type === 'assistant') {
+      const agent = asString(data['agent']);
+      if (agent) currentModeId = agent;
+      const model = data['model'] as Record<string, unknown> | undefined;
+      if (model) {
+        const provider = asString(model['providerID']);
+        const id = asString(model['id']);
+        const variant = asString(model['variant']);
+        if (id) currentModelId = provider ? `${provider}/${id}` : id;
+        if (variant) currentThinkingLevel = variant;
+      }
+
+      if (!currentAssistant) {
+        currentAssistant = { id: row.id, role: 'assistant', text: '', createdAt };
+        messages.push(currentAssistant);
+      }
+
+      const content = data['content'];
+      if (Array.isArray(content)) {
+        for (const block of content) {
+          if (!block || typeof block !== 'object') continue;
+          const b = block as Record<string, unknown>;
+          const bType = b['type'];
+          if (bType === 'text' && typeof b['text'] === 'string') {
+            appendText(currentAssistant, b['text']);
+          } else if (
+            (bType === 'reasoning' || bType === 'thinking') &&
+            typeof b['text'] === 'string' &&
+            b['text'].trim()
+          ) {
+            const thought = b['text'];
+            currentAssistant.thinking =
+              (currentAssistant.thinking ? `${currentAssistant.thinking}\n` : '') +
+              thought;
+            if (!currentAssistant.steps) currentAssistant.steps = [];
+            currentAssistant.steps.push({
+              id: `${row.id}-thought-${currentAssistant.steps.length}`,
+              kind: 'thought',
+              title: 'Thinking',
+              preview: summarize(thought),
+              content: thought,
+              status: 'completed',
+            });
+          } else if (bType === 'tool' || bType === 'tool-call') {
+            const toolName =
+              asString(b['tool']) ?? asString(b['name']) ?? 'Tool';
+            const state = b['state'] as Record<string, unknown> | undefined;
+            const status = mapStatus(asString(state?.['status'] ?? b['status']));
+            const preview = summarizeInput(state?.['input'] ?? b['input']);
+            const output = asString(state?.['output'] ?? state?.['error']);
+            if (!currentAssistant.steps) currentAssistant.steps = [];
+            currentAssistant.steps.push({
+              id:
+                asString(b['callID']) ??
+                asString(b['id']) ??
+                `${row.id}-tool-${currentAssistant.steps.length}`,
+              kind: 'tool',
+              title: formatToolTitle(toolName),
+              ...(preview ? { preview } : {}),
+              ...(output ? { content: output } : {}),
+              status,
+            });
+          }
+        }
+      }
+
+      for (const part of partsByMsg.get(row.id) ?? []) {
+        let pData: Record<string, unknown>;
+        try {
+          pData = JSON.parse(part.data) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        if (part.type === 'text' && typeof pData['text'] === 'string') {
+          appendText(currentAssistant, pData['text']);
+        } else if (
+          (part.type === 'reasoning' || part.type === 'thinking') &&
+          typeof pData['text'] === 'string'
+        ) {
+          if (!currentAssistant.steps) currentAssistant.steps = [];
+          currentAssistant.steps.push({
+            id: `${row.id}-part-thought-${currentAssistant.steps.length}`,
+            kind: 'thought',
+            title: 'Thinking',
+            preview: summarize(pData['text']),
+            content: pData['text'],
+            status: 'completed',
+          });
+        } else if (part.type === 'tool') {
+          const toolName = asString(pData['tool']) ?? 'Tool';
+          const state = pData['state'] as Record<string, unknown> | undefined;
+          const status = mapStatus(asString(state?.['status']));
+          const preview = summarizeInput(state?.['input']);
+          const output = asString(state?.['output'] ?? state?.['error']);
+          if (!currentAssistant.steps) currentAssistant.steps = [];
+          currentAssistant.steps.push({
+            id:
+              part.call_id ?? `${row.id}-part-tool-${currentAssistant.steps.length}`,
+            kind: 'tool',
+            title: formatToolTitle(toolName),
+            ...(preview ? { preview } : {}),
+            ...(output ? { content: output } : {}),
+            status,
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    messages,
+    currentModelId,
+    currentModeId,
+    currentThinkingLevel,
+  };
+}
+
+function appendText(message: SessionMessage, chunk: string): void {
+  if (!chunk) return;
+  if (
+    message.text.length > 0 &&
+    !message.text.endsWith('\n') &&
+    !chunk.startsWith('\n')
+  ) {
+    message.text += '\n\n';
+  }
+  message.text += chunk;
+}
+
+function extractText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  const parts: string[] = [];
+  for (const item of content) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      (item as Record<string, unknown>)['type'] === 'text' &&
+      typeof (item as Record<string, unknown>)['text'] === 'string'
+    ) {
+      parts.push((item as Record<string, unknown>)['text'] as string);
+    }
+  }
+  return parts.join('\n').trim();
+}
+
+function summarizeInput(input: unknown): string | undefined {
+  if (typeof input === 'string' && input.trim()) return summarize(input);
+  if (!input || typeof input !== 'object') return undefined;
+  const obj = input as Record<string, unknown>;
+  const preferred =
+    asString(obj['command']) ??
+    asString(obj['CommandLine']) ??
+    asString(obj['path']) ??
+    asString(obj['file_path']) ??
+    asString(obj['filePath']) ??
+    asString(obj['query']) ??
+    asString(obj['pattern']) ??
+    asString(obj['url']);
+  if (preferred) return summarize(preferred);
+  try {
+    const json = JSON.stringify(obj);
+    return json && json !== '{}' ? summarize(json) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function formatToolTitle(name: string): string {
+  const map: Record<string, string> = {
+    bash: 'Run',
+    execute: 'Run',
+    shell: 'Run',
+    run_command: 'Run',
+    read: 'Read',
+    edit: 'Edit',
+    write: 'Write',
+    grep: 'Search',
+    glob: 'Find',
+  };
+  return map[name.toLowerCase()] ?? name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+function mapStatus(raw: string | undefined): TraceStepStatus {
+  if (!raw) return 'completed';
+  const lower = raw.toLowerCase();
+  if (lower === 'error' || lower === 'failed' || lower === 'cancelled') {
+    return 'failed';
+  }
+  if (lower === 'running' || lower === 'pending' || lower === 'in_progress') {
+    return 'running';
+  }
+  return 'completed';
+}
+
+function summarize(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().slice(0, 140);
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0
+    ? value.trim()
+    : undefined;
+}

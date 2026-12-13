@@ -1,0 +1,1147 @@
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+  type MessageEvent,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
+import {
+  FileSessionStore,
+  UNTITLED_SESSION,
+  deriveSessionId,
+  morseSessionsDir,
+  reconcileSessions,
+  type EngineEvent,
+  type EngineSession,
+  type MorseSessionRecord,
+  type SessionStore,
+} from '@morse/core';
+import type {
+  CreateSessionRequest,
+  ReconcileEngineSummary,
+  ReconcileSessionsResponse,
+  RenameSessionRequest,
+  SendPromptRequest,
+  SessionActivity,
+  SessionDetail,
+  SessionMessage,
+  SessionMessagesPage,
+  SessionSummary,
+  SessionTraceStep,
+  SessionTurnSummary,
+  SetSessionModeRequest,
+  SetSessionModelRequest,
+  SetSessionThinkingRequest,
+  TraceStepStatus,
+} from '@morse/protocol';
+import { randomUUID } from 'node:crypto';
+import { Subject, type Observable } from 'rxjs';
+import { EnginesService } from '../engines/engines.service.js';
+
+export const SESSION_STORE = Symbol('SESSION_STORE');
+
+export interface ListSessionsFilter {
+  q?: string;
+  cwd?: string;
+  engine?: string;
+  includeSubagents?: boolean;
+}
+
+interface ManagedSession {
+  record: MorseSessionRecord;
+  engineSession?: EngineSession;
+  messages: SessionMessage[];
+  events$: Subject<MessageEvent>;
+  unsubscribe: () => void;
+  streaming: boolean;
+  currentModelId?: string;
+  currentModeId?: string;
+  currentThinkingLevel?: string;
+  activeAssistantMessageId?: string;
+  activeUserMessageId?: string;
+}
+
+@Injectable()
+export class SessionsService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(SessionsService.name);
+  private readonly store: SessionStore;
+  private readonly sessions = new Map<string, ManagedSession>();
+  private readonly resuming = new Map<string, Promise<ManagedSession>>();
+  private readonly attachingLive = new Map<string, Promise<EngineSession>>();
+  private reconcileInFlight?: Promise<ReconcileSessionsResponse>;
+
+  constructor(
+    private readonly enginesService: EnginesService,
+    @Optional() @Inject(SESSION_STORE) store?: SessionStore,
+  ) {
+    this.store = store ?? new FileSessionStore(morseSessionsDir());
+  }
+
+  onModuleInit(): void {
+    void this.reconcileAllSessions().catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Initial session reconciliation failed: ${message}`);
+    });
+  }
+
+  async listSessions(
+    filter: ListSessionsFilter = {},
+  ): Promise<SessionSummary[]> {
+    const records = await this.store.list();
+    const summariesById = new Map<string, SessionSummary>();
+
+    for (const record of records) {
+      summariesById.set(record.id, this.toSummary(record));
+    }
+
+    for (const [id, managed] of this.sessions.entries()) {
+      summariesById.set(id, this.toSummary(managed.record, managed));
+    }
+
+    const query = filter.q?.trim().toLowerCase();
+    const cwdFilter = filter.cwd?.trim();
+    const engineFilter = filter.engine?.trim();
+
+    return [...summariesById.values()]
+      .filter((item) => {
+        if (!filter.includeSubagents && item.subagent === true) {
+          return false;
+        }
+        if (cwdFilter && item.cwd !== cwdFilter) {
+          return false;
+        }
+        if (engineFilter && item.engineId !== engineFilter) {
+          return false;
+        }
+        if (query) {
+          const inTitle = item.title.toLowerCase().includes(query);
+          const inCwd = item.cwd.toLowerCase().includes(query);
+          if (!inTitle && !inCwd) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  async getSession(
+    id: string,
+    options?: { limit?: number; before?: number },
+  ): Promise<SessionDetail> {
+    const managed = await this.ensureHotSession(id);
+    return this.toDetail(managed, options);
+  }
+
+  async getSessionMessages(
+    id: string,
+    options: { limit?: number; before?: number } = {},
+  ): Promise<SessionMessagesPage> {
+    const managed = await this.ensureHotSession(id);
+    return this.sliceMessages(managed.messages, options);
+  }
+
+  async createSession(dto: CreateSessionRequest): Promise<SessionDetail> {
+    if (!dto.engineId?.trim()) {
+      throw new BadRequestException('engineId is required');
+    }
+
+    const cwd = dto.cwd?.trim() || process.cwd();
+    const engine = await this.enginesService.getOrStartEngine(dto.engineId);
+    const engineSession = await engine.createSession({ cwd });
+
+    const nowMs = Date.now();
+    const engineRef = {
+      engine: engine.id,
+      sessionId: engineSession.id,
+    };
+    const id = deriveSessionId(engineRef);
+    const customTitle = dto.title?.trim();
+    const record: MorseSessionRecord = {
+      version: 2,
+      id,
+      title: customTitle || UNTITLED_SESSION,
+      ...(customTitle ? { titlePinned: true as const } : {}),
+      cwd,
+      engineRef,
+      createdAt: nowMs,
+      updatedAt: nowMs,
+      messageCount: 0,
+    };
+
+    await this.store.write(record);
+    const managed = this.attachHotSession(record, engineSession);
+    return this.toDetail(managed);
+  }
+
+  async renameSession(
+    id: string,
+    dto: RenameSessionRequest,
+  ): Promise<SessionSummary> {
+    const title = dto.title?.trim();
+    if (!title) {
+      throw new BadRequestException('title is required');
+    }
+
+    const existing =
+      this.sessions.get(id)?.record ?? (await this.store.read(id));
+    if (!existing) {
+      throw new NotFoundException(`Session not found: ${id}`);
+    }
+
+    const updated: MorseSessionRecord = {
+      ...existing,
+      title,
+      titlePinned: true,
+    };
+
+    await this.store.write(updated);
+    const managed = this.sessions.get(id);
+    if (managed) {
+      managed.record = updated;
+    }
+
+    return this.toSummary(updated, managed);
+  }
+
+  async reconcileAllSessions(): Promise<ReconcileSessionsResponse> {
+    if (this.reconcileInFlight) {
+      return this.reconcileInFlight;
+    }
+
+    const task = this.runReconcileAll().finally(() => {
+      this.reconcileInFlight = undefined;
+    });
+    this.reconcileInFlight = task;
+    return task;
+  }
+
+  async setModel(
+    id: string,
+    dto: SetSessionModelRequest,
+  ): Promise<SessionDetail> {
+    const modelId = dto.modelId?.trim();
+    if (!modelId) {
+      throw new BadRequestException('modelId is required');
+    }
+
+    const managed = await this.ensureHotSession(id);
+    managed.currentModelId = modelId;
+    if (managed.engineSession?.setModel) {
+      await managed.engineSession.setModel(modelId);
+    }
+    return this.toDetail(managed);
+  }
+
+  async setMode(
+    id: string,
+    dto: SetSessionModeRequest,
+  ): Promise<SessionDetail> {
+    const modeId = dto.modeId?.trim();
+    if (!modeId) {
+      throw new BadRequestException('modeId is required');
+    }
+
+    const managed = await this.ensureHotSession(id);
+    managed.currentModeId = modeId;
+    if (managed.engineSession?.setMode) {
+      await managed.engineSession.setMode(modeId);
+    }
+    return this.toDetail(managed);
+  }
+
+  async setThinkingLevel(
+    id: string,
+    dto: SetSessionThinkingRequest,
+  ): Promise<SessionDetail> {
+    const level = dto.level?.trim();
+    if (!level) {
+      throw new BadRequestException('level is required');
+    }
+
+    const managed = await this.ensureHotSession(id);
+    managed.currentThinkingLevel = level;
+    if (managed.engineSession?.setThinkingLevel) {
+      await managed.engineSession.setThinkingLevel(level);
+    }
+    return this.toDetail(managed);
+  }
+
+  async sendPrompt(
+    id: string,
+    dto: SendPromptRequest,
+  ): Promise<SessionMessage> {
+    const text = dto.text?.trim();
+    if (!text) {
+      throw new BadRequestException('text is required');
+    }
+
+    const managed = await this.ensureHotSession(id);
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const userMessage: SessionMessage = {
+      id: randomUUID(),
+      role: 'user',
+      text,
+      createdAt: nowIso,
+    };
+
+    managed.messages.push(userMessage);
+    managed.record.updatedAt = nowMs;
+    managed.record.messageCount = managed.messages.length;
+    if (
+      !managed.record.titlePinned &&
+      (managed.record.title === UNTITLED_SESSION ||
+        managed.record.title === 'New Session')
+    ) {
+      managed.record.title = text.slice(0, 64);
+    }
+    managed.activeAssistantMessageId = undefined;
+    managed.activeUserMessageId = undefined;
+    managed.streaming = true;
+
+    await this.store.write(managed.record);
+
+    managed.events$.next({
+      type: 'session/message',
+      data: userMessage,
+    });
+    this.emitActivity(managed, {
+      sessionId: id,
+      status: 'thinking',
+      detail: 'Thinking...',
+    });
+
+    const engineSession = await this.ensureLiveEngineSession(managed);
+
+    const desiredModel = dto.model ?? managed.currentModelId;
+    if (
+      desiredModel &&
+      desiredModel !== 'default' &&
+      desiredModel !== engineSession.currentModelId &&
+      engineSession.setModel
+    ) {
+      await engineSession.setModel(desiredModel);
+    }
+
+    const desiredMode = dto.mode ?? managed.currentModeId;
+    if (
+      desiredMode &&
+      desiredMode !== engineSession.currentModeId &&
+      engineSession.setMode
+    ) {
+      await engineSession.setMode(desiredMode);
+    }
+
+    const desiredThinking = dto.thinkingLevel ?? managed.currentThinkingLevel;
+    if (
+      desiredThinking &&
+      desiredThinking !== engineSession.currentThinkingLevel &&
+      engineSession.setThinkingLevel
+    ) {
+      await engineSession.setThinkingLevel(desiredThinking);
+    }
+
+    void engineSession
+      .prompt(text)
+      .then(async () => {
+        managed.activeAssistantMessageId = undefined;
+        managed.streaming = false;
+        managed.record.updatedAt = Date.now();
+        managed.record.messageCount = managed.messages.length;
+        await this.store.write(managed.record);
+        this.emitActivity(managed, { sessionId: id, status: 'idle' });
+        managed.events$.next({
+          type: 'turn/done',
+          data: { sessionId: id },
+        });
+      })
+      .catch((error: unknown) => {
+        managed.activeAssistantMessageId = undefined;
+        managed.streaming = false;
+        this.emitActivity(managed, { sessionId: id, status: 'idle' });
+        const message =
+          error instanceof Error ? error.message : 'Prompt failed';
+        managed.events$.next({
+          type: 'turn/error',
+          data: { sessionId: id, message },
+        });
+      });
+
+    return userMessage;
+  }
+
+  async abortSession(id: string): Promise<void> {
+    const managed = this.requireHotSession(id);
+    managed.streaming = false;
+    this.emitActivity(managed, { sessionId: id, status: 'idle' });
+    await managed.engineSession?.abort();
+  }
+
+  async deleteSession(id: string): Promise<void> {
+    const managed = this.sessions.get(id);
+    const stored = managed?.record ?? (await this.store.read(id));
+    if (!stored) {
+      throw new NotFoundException(`Session not found: ${id}`);
+    }
+
+    if (managed) {
+      await this.closeHotSession(id);
+    }
+
+    try {
+      const engine = await this.enginesService.getOrStartEngine(
+        stored.engineRef.engine,
+      );
+      if (engine.deleteSession) {
+        await engine.deleteSession(stored.engineRef.sessionId);
+      }
+    } catch {
+      // Best-effort engine delete; always remove from Morse index.
+    }
+
+    await this.store.remove(id);
+  }
+
+  streamEvents(id: string): Observable<MessageEvent> {
+    const managed = this.requireHotSession(id);
+    return managed.events$.asObservable();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await Promise.all(
+      [...this.sessions.keys()].map((id) => this.closeHotSession(id)),
+    );
+  }
+
+  private async runReconcileAll(): Promise<ReconcileSessionsResponse> {
+    const discovered = await this.enginesService.listEngines();
+    const availableEngines = discovered.filter((e) => e.available);
+    const runningIds = new Set(this.sessions.keys());
+    const results: ReconcileEngineSummary[] = [];
+
+    for (const info of availableEngines) {
+      try {
+        const engine = await this.enginesService.getOrStartEngine(info.id);
+        const res = await reconcileSessions({
+          engineId: info.id,
+          scan: () => engine.listSessions(),
+          store: this.store,
+          running: runningIds,
+          pruneMissing: false,
+        });
+        results.push({
+          engineId: info.id,
+          reported: res.reported,
+          upserted: res.upserts.length,
+          removed: res.removals.length,
+        });
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger.warn(`Reconcile failed for engine ${info.id}: ${message}`);
+        results.push({
+          engineId: info.id,
+          reported: 0,
+          upserted: 0,
+          removed: 0,
+          error: message,
+        });
+      }
+    }
+
+    const totalSessions = (await this.store.list()).length;
+    return {
+      totalSessions,
+      engines: results,
+      reconciledAt: new Date().toISOString(),
+    };
+  }
+
+  private async ensureHotSession(id: string): Promise<ManagedSession> {
+    const hot = this.sessions.get(id);
+    if (hot) {
+      return hot;
+    }
+
+    const pending = this.resuming.get(id);
+    if (pending) {
+      return pending;
+    }
+
+    const record = await this.store.read(id);
+    if (!record) {
+      throw new NotFoundException(`Session not found: ${id}`);
+    }
+
+    const loadTask = this.resumeColdSession(record).finally(() => {
+      this.resuming.delete(id);
+    });
+    this.resuming.set(id, loadTask);
+    return loadTask;
+  }
+
+  private async resumeColdSession(
+    record: MorseSessionRecord,
+  ): Promise<ManagedSession> {
+    // Fast path: ask the engine adapter for persisted history without starting
+    // an ACP process or replaying over stdio.
+    const local = await this.enginesService.readSessionHistory?.(
+      record.engineRef.engine,
+      record.engineRef.sessionId,
+      { file: record.engineRef.file, cwd: record.cwd },
+    );
+    if (local) {
+      const managed = this.attachHotSession(record, undefined);
+      managed.messages.push(...local.messages);
+      managed.currentModelId = local.currentModelId;
+      managed.currentModeId = local.currentModeId;
+      managed.currentThinkingLevel = local.currentThinkingLevel;
+      return managed;
+    }
+
+    const engine = await this.enginesService.getOrStartEngine(
+      record.engineRef.engine,
+    );
+    const engineSession = await engine.loadSession(
+      record.engineRef.sessionId,
+      record.cwd || process.cwd(),
+    );
+
+    const managed = this.attachHotSession(record, engineSession);
+    for (const replayEvent of engineSession.replayEvents) {
+      this.applyReplayEvent(managed, replayEvent);
+    }
+    managed.activeAssistantMessageId = undefined;
+    managed.activeUserMessageId = undefined;
+
+    if (
+      managed.messages.length > 0 &&
+      managed.messages.length !== managed.record.messageCount
+    ) {
+      managed.record.messageCount = managed.messages.length;
+      await this.store.write(managed.record);
+    }
+
+    return managed;
+  }
+
+  private async ensureLiveEngineSession(
+    managed: ManagedSession,
+  ): Promise<EngineSession> {
+    if (managed.engineSession) {
+      return managed.engineSession;
+    }
+
+    const id = managed.record.id;
+    const inflight = this.attachingLive.get(id);
+    if (inflight) {
+      return inflight;
+    }
+
+    const task = (async () => {
+      const engine = await this.enginesService.getOrStartEngine(
+        managed.record.engineRef.engine,
+      );
+      const engineSession = await engine.loadSession(
+        managed.record.engineRef.sessionId,
+        managed.record.cwd || process.cwd(),
+      );
+      managed.engineSession = engineSession;
+      managed.unsubscribe = engineSession.onEvent((event) => {
+        this.handleEngineEvent(managed, event);
+      });
+      return engineSession;
+    })().finally(() => {
+      this.attachingLive.delete(id);
+    });
+
+    this.attachingLive.set(id, task);
+    return task;
+  }
+
+  private attachHotSession(
+    record: MorseSessionRecord,
+    engineSession: EngineSession | undefined,
+  ): ManagedSession {
+    const events$ = new Subject<MessageEvent>();
+    const managed: ManagedSession = {
+      record: { ...record, engineRef: { ...record.engineRef } },
+      engineSession,
+      messages: [],
+      events$,
+      unsubscribe: () => {},
+      streaming: false,
+      currentModelId: engineSession?.currentModelId,
+      currentModeId: engineSession?.currentModeId,
+      currentThinkingLevel: engineSession?.currentThinkingLevel,
+    };
+
+    if (engineSession) {
+      managed.unsubscribe = engineSession.onEvent((event) => {
+        this.handleEngineEvent(managed, event);
+      });
+    }
+
+    this.sessions.set(record.id, managed);
+    return managed;
+  }
+
+  private async closeHotSession(id: string): Promise<void> {
+    const managed = this.sessions.get(id);
+    if (!managed) {
+      return;
+    }
+    this.sessions.delete(id);
+    managed.unsubscribe();
+    managed.events$.complete();
+    try {
+      await managed.engineSession?.close();
+    } catch {
+      // Ignore close errors during teardown.
+    }
+  }
+
+  private toSummary(
+    record: MorseSessionRecord,
+    managed?: ManagedSession,
+  ): SessionSummary {
+    return {
+      id: record.id,
+      engineId: record.engineRef.engine,
+      cwd: record.cwd,
+      title: record.title,
+      ...(record.titlePinned ? { titlePinned: true } : {}),
+      messageCount: managed
+        ? Math.max(record.messageCount, managed.messages.length)
+        : record.messageCount,
+      ...(record.parentId ? { parentId: record.parentId } : {}),
+      ...(record.subagent !== undefined ? { subagent: record.subagent } : {}),
+      ...(managed ? { active: true, streaming: managed.streaming } : {}),
+      createdAt: new Date(record.createdAt).toISOString(),
+      updatedAt: new Date(record.updatedAt).toISOString(),
+    };
+  }
+
+  private sliceMessages(
+    all: readonly SessionMessage[],
+    options?: { limit?: number; before?: number },
+  ): SessionMessagesPage {
+    const total = all.length;
+    const end =
+      options?.before !== undefined && Number.isFinite(options.before)
+        ? Math.max(0, Math.min(total, Math.floor(options.before)))
+        : total;
+    const limit =
+      options?.limit !== undefined &&
+      Number.isFinite(options.limit) &&
+      options.limit > 0
+        ? Math.floor(options.limit)
+        : undefined;
+    const start = limit !== undefined ? Math.max(0, end - limit) : 0;
+
+    return {
+      messages: all.slice(start, end),
+      totalMessages: total,
+      hasMoreMessages: start > 0,
+      firstMessageIndex: start,
+    };
+  }
+
+  private toDetail(
+    managed: ManagedSession,
+    options?: { limit?: number; before?: number },
+  ): SessionDetail {
+    const page = this.sliceMessages(managed.messages, options);
+    const turns: SessionTurnSummary[] = [];
+    for (let idx = 0; idx < managed.messages.length; idx += 1) {
+      const msg = managed.messages[idx]!;
+      if (msg.role === 'user') {
+        turns.push({
+          id: msg.id,
+          text: msg.text.slice(0, 160),
+          messageIndex: idx,
+        });
+      }
+    }
+
+    return {
+      ...this.toSummary(managed.record, managed),
+      messages: page.messages,
+      totalMessages: page.totalMessages,
+      hasMoreMessages: page.hasMoreMessages,
+      firstMessageIndex: page.firstMessageIndex,
+      turns,
+      models: managed.engineSession ? [...managed.engineSession.models] : [],
+      currentModelId:
+        managed.engineSession?.currentModelId ?? managed.currentModelId,
+      modes: managed.engineSession ? [...managed.engineSession.modes] : [],
+      currentModeId:
+        managed.engineSession?.currentModeId ?? managed.currentModeId,
+      thinkingLevels: managed.engineSession
+        ? [...managed.engineSession.thinkingLevels]
+        : [],
+      currentThinkingLevel:
+        managed.engineSession?.currentThinkingLevel ??
+        managed.currentThinkingLevel,
+    };
+  }
+
+  private requireHotSession(id: string): ManagedSession {
+    const managed = this.sessions.get(id);
+    if (!managed) {
+      throw new NotFoundException(`Session not found: ${id}`);
+    }
+    return managed;
+  }
+
+  private emitActivity(
+    managed: ManagedSession,
+    activity: SessionActivity,
+  ): void {
+    managed.events$.next({
+      type: 'session/activity',
+      data: activity,
+    });
+  }
+
+  private getOrCreateAssistantMessage(
+    managed: ManagedSession,
+    now: string,
+  ): SessionMessage {
+    const existing = managed.activeAssistantMessageId
+      ? managed.messages.find((m) => m.id === managed.activeAssistantMessageId)
+      : undefined;
+    if (existing) {
+      return existing;
+    }
+
+    managed.activeUserMessageId = undefined;
+    const created: SessionMessage = {
+      id: randomUUID(),
+      role: 'assistant',
+      text: '',
+      createdAt: now,
+    };
+    managed.activeAssistantMessageId = created.id;
+    managed.messages.push(created);
+    return created;
+  }
+
+  private getOrCreateUserMessage(
+    managed: ManagedSession,
+    now: string,
+  ): SessionMessage {
+    const existing = managed.activeUserMessageId
+      ? managed.messages.find((m) => m.id === managed.activeUserMessageId)
+      : undefined;
+    if (existing) {
+      return existing;
+    }
+
+    managed.activeAssistantMessageId = undefined;
+    const created: SessionMessage = {
+      id: randomUUID(),
+      role: 'user',
+      text: '',
+      createdAt: now,
+    };
+    managed.activeUserMessageId = created.id;
+    managed.messages.push(created);
+    return created;
+  }
+
+  private applyReplayEvent(managed: ManagedSession, event: EngineEvent): void {
+    const updateKind = extractUpdateKind(event.payload);
+    const now = new Date(managed.record.updatedAt).toISOString();
+
+    if (updateKind === 'user_message_chunk') {
+      const textChunk = extractUpdateText(event.payload);
+      if (textChunk !== undefined) {
+        const userMsg = this.getOrCreateUserMessage(managed, now);
+        userMsg.text += textChunk;
+      }
+    } else if (updateKind === 'agent_message_chunk') {
+      const textChunk = extractUpdateText(event.payload);
+      if (textChunk !== undefined) {
+        const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
+        appendAssistantText(assistantMsg, textChunk);
+      }
+    } else if (updateKind === 'agent_thought_chunk') {
+      const thoughtChunk = extractUpdateText(event.payload);
+      if (thoughtChunk !== undefined) {
+        const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
+        assistantMsg.thinking = (assistantMsg.thinking ?? '') + thoughtChunk;
+        appendThoughtStep(assistantMsg, thoughtChunk);
+      }
+    } else if (
+      updateKind === 'tool_call' ||
+      updateKind === 'tool_call_update'
+    ) {
+      const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
+      upsertToolStep(assistantMsg, event.payload, updateKind === 'tool_call');
+    }
+  }
+
+  private handleEngineEvent(managed: ManagedSession, event: EngineEvent): void {
+    const updateKind = extractUpdateKind(event.payload);
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+
+    if (updateKind === 'agent_message_chunk') {
+      const textChunk = extractUpdateText(event.payload);
+      if (textChunk !== undefined) {
+        const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
+        appendAssistantText(assistantMsg, textChunk);
+        managed.record.updatedAt = nowMs;
+        this.emitActivity(managed, {
+          sessionId: managed.record.id,
+          status: 'typing',
+          detail: 'Typing...',
+        });
+        managed.events$.next({
+          type: 'session/message',
+          data: cloneMessage(assistantMsg),
+        });
+      }
+    } else if (updateKind === 'agent_thought_chunk') {
+      const thoughtChunk = extractUpdateText(event.payload);
+      if (thoughtChunk !== undefined) {
+        const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
+        assistantMsg.thinking = (assistantMsg.thinking ?? '') + thoughtChunk;
+        appendThoughtStep(assistantMsg, thoughtChunk);
+        managed.record.updatedAt = nowMs;
+        this.emitActivity(managed, {
+          sessionId: managed.record.id,
+          status: 'thinking',
+          detail: 'Thinking...',
+        });
+        managed.events$.next({
+          type: 'session/message',
+          data: cloneMessage(assistantMsg),
+        });
+      }
+    } else if (
+      updateKind === 'tool_call' ||
+      updateKind === 'tool_call_update'
+    ) {
+      const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
+      const step = upsertToolStep(
+        assistantMsg,
+        event.payload,
+        updateKind === 'tool_call',
+      );
+      managed.record.updatedAt = nowMs;
+      this.emitActivity(managed, {
+        sessionId: managed.record.id,
+        status: 'tool',
+        detail: step.title ? `Running ${step.title}...` : 'Running tool...',
+      });
+      managed.events$.next({
+        type: 'session/message',
+        data: cloneMessage(assistantMsg),
+      });
+    }
+
+    managed.events$.next({
+      type: event.type,
+      data: event,
+    });
+  }
+}
+
+function extractUpdateKind(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== 'object') {
+    return undefined;
+  }
+  const record = payload as Record<string, unknown>;
+  const kind = record['sessionUpdate'] ?? record['type'];
+  return typeof kind === 'string' ? kind : undefined;
+}
+
+function extractUpdateText(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== 'object') {
+    return undefined;
+  }
+
+  const record = payload as Record<string, unknown>;
+  if (typeof record['text'] === 'string') {
+    return record['text'];
+  }
+
+  const content = record['content'];
+  if (
+    content &&
+    typeof content === 'object' &&
+    typeof (content as Record<string, unknown>)['text'] === 'string'
+  ) {
+    return (content as Record<string, unknown>)['text'] as string;
+  }
+
+  return undefined;
+}
+
+function appendAssistantText(message: SessionMessage, chunk: string): void {
+  if (
+    message.text.length > 0 &&
+    !message.text.endsWith('\n') &&
+    !chunk.startsWith('\n') &&
+    message.steps &&
+    message.steps.length > 0 &&
+    message.text.endsWith(':')
+  ) {
+    message.text += '\n\n';
+  }
+  message.text += chunk;
+}
+
+function cloneMessage(message: SessionMessage): SessionMessage {
+  return {
+    ...message,
+    ...(message.steps ? { steps: message.steps.map((s) => ({ ...s })) } : {}),
+  };
+}
+
+function appendThoughtStep(message: SessionMessage, chunk: string): void {
+  if (!message.steps) {
+    message.steps = [];
+  }
+  const last = message.steps.at(-1);
+  if (last && last.kind === 'thought') {
+    last.content = (last.content ?? '') + chunk;
+    last.preview = summarizeLine(last.content);
+    return;
+  }
+  message.steps.push({
+    id: randomUUID(),
+    kind: 'thought',
+    title: 'Thinking',
+    content: chunk,
+    preview: summarizeLine(chunk),
+    status: 'completed',
+  });
+}
+
+function upsertToolStep(
+  message: SessionMessage,
+  payload: unknown,
+  isInitial: boolean,
+): SessionTraceStep {
+  if (!message.steps) {
+    message.steps = [];
+  }
+
+  const record =
+    payload && typeof payload === 'object'
+      ? (payload as Record<string, unknown>)
+      : {};
+  const toolId =
+    asNonEmptyString(record['toolCallId']) ??
+    asNonEmptyString(record['id']) ??
+    randomUUID();
+  const existing = message.steps.find(
+    (s) => s.kind === 'tool' && s.id === toolId,
+  );
+
+  const { title, preview } = extractToolTitleAndPreview(record);
+  const status = parseToolStatus(record['status'], isInitial);
+  const outputText = extractToolOutputText(record);
+
+  if (existing) {
+    if (title && (existing.title === 'Tool' || title.length < existing.title.length)) {
+      existing.title = title;
+    }
+    if (preview && !existing.preview) {
+      existing.preview = preview;
+    }
+    if (status) {
+      existing.status = status;
+    }
+    if (outputText) {
+      existing.content = outputText;
+    }
+    return existing;
+  }
+
+  const step: SessionTraceStep = {
+    id: toolId,
+    kind: 'tool',
+    title: title ?? 'Tool',
+    ...(preview ? { preview } : {}),
+    ...(outputText ? { content: outputText } : {}),
+    status: status ?? 'running',
+  };
+  message.steps.push(step);
+  return step;
+}
+
+function extractToolTitleAndPreview(record: Record<string, unknown>): {
+  title?: string;
+  preview?: string;
+} {
+  const rawTitle = asNonEmptyString(record['title']);
+  const rawName = asNonEmptyString(record['name']);
+  const rawKind = asNonEmptyString(record['kind']);
+  const inputSummary = extractToolInputSummary(record['rawInput']);
+
+  const shortKind = rawName ?? mapToolKindLabel(rawKind);
+
+  // If the ACP title is itself a long command/path (e.g. "cd /work && flutter test ..."),
+  // keep the badge short ("Run" / kind) and put the full command in preview without duplicating.
+  if (rawTitle && (rawTitle.length > 28 || rawTitle.includes(' '))) {
+    const firstWord = rawTitle.split(/\s+/)[0] ?? '';
+    const isShortActionPrefix =
+      firstWord.length <= 14 &&
+      /^[a-zA-Z_-]+$/.test(firstWord) &&
+      ['read', 'edit', 'write', 'run', 'bash', 'grep', 'glob', 'find', 'search', 'delete'].includes(
+        firstWord.toLowerCase(),
+      );
+    if (isShortActionPrefix) {
+      const rest = rawTitle.slice(firstWord.length).trim();
+      return {
+        title: capitalize(firstWord),
+        preview: summarizeLine(rest || inputSummary || ''),
+      };
+    }
+    return {
+      title: shortKind ?? 'Run',
+      preview: summarizeLine(rawTitle),
+    };
+  }
+
+  const title = rawTitle ?? shortKind;
+  const preview =
+    inputSummary && inputSummary !== title ? inputSummary : undefined;
+  return {
+    ...(title ? { title: capitalize(title) } : {}),
+    ...(preview ? { preview } : {}),
+  };
+}
+
+function mapToolKindLabel(kind: string | undefined): string | undefined {
+  if (!kind) return undefined;
+  const map: Record<string, string> = {
+    execute: 'Run',
+    shell: 'Run',
+    bash: 'Run',
+    read: 'Read',
+    edit: 'Edit',
+    write: 'Write',
+    search: 'Search',
+    fetch: 'Fetch',
+  };
+  return map[kind.toLowerCase()] ?? capitalize(kind);
+}
+
+function capitalize(value: string): string {
+  return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
+}
+
+function parseToolStatus(
+  raw: unknown,
+  isInitial: boolean,
+): TraceStepStatus | undefined {
+  if (typeof raw !== 'string') {
+    return isInitial ? 'running' : undefined;
+  }
+  const lower = raw.toLowerCase();
+  if (lower === 'completed' || lower === 'done' || lower === 'success') {
+    return 'completed';
+  }
+  if (
+    lower === 'failed' ||
+    lower === 'error' ||
+    lower === 'cancelled' ||
+    lower === 'canceled'
+  ) {
+    return 'failed';
+  }
+  return 'running';
+}
+
+function extractToolInputSummary(rawInput: unknown): string | undefined {
+  if (typeof rawInput === 'string' && rawInput.trim()) {
+    return summarizeLine(rawInput);
+  }
+  if (!rawInput || typeof rawInput !== 'object') {
+    return undefined;
+  }
+  const obj = rawInput as Record<string, unknown>;
+  const preferred =
+    asNonEmptyString(obj['command']) ??
+    asNonEmptyString(obj['CommandLine']) ??
+    asNonEmptyString(obj['path']) ??
+    asNonEmptyString(obj['file_path']) ??
+    asNonEmptyString(obj['query']) ??
+    asNonEmptyString(obj['url']);
+  if (preferred) {
+    return summarizeLine(preferred);
+  }
+  try {
+    const json = JSON.stringify(obj);
+    return json && json !== '{}' ? summarizeLine(json) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function extractToolOutputText(
+  record: Record<string, unknown>,
+): string | undefined {
+  const rawOutput = record['rawOutput'];
+  if (typeof rawOutput === 'string' && rawOutput.trim()) {
+    return rawOutput.trim();
+  }
+  if (rawOutput && typeof rawOutput === 'object') {
+    try {
+      const json = JSON.stringify(rawOutput, null, 2);
+      if (json && json !== '{}') return json;
+    } catch {
+      // ignore
+    }
+  }
+  const content = record['content'];
+  if (Array.isArray(content)) {
+    const texts: string[] = [];
+    for (const item of content) {
+      if (item && typeof item === 'object') {
+        const inner = (item as Record<string, unknown>)['content'];
+        if (
+          inner &&
+          typeof inner === 'object' &&
+          typeof (inner as Record<string, unknown>)['text'] === 'string'
+        ) {
+          texts.push((inner as Record<string, unknown>)['text'] as string);
+        } else if (typeof (item as Record<string, unknown>)['text'] === 'string') {
+          texts.push((item as Record<string, unknown>)['text'] as string);
+        }
+      }
+    }
+    if (texts.length > 0) {
+      return texts.join('\n').trim();
+    }
+  }
+  return undefined;
+}
+
+function summarizeLine(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().slice(0, 140);
+}
+
+function asNonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0
+    ? value.trim()
+    : undefined;
+}
+
+function extractToolLabel(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== 'object') {
+    return undefined;
+  }
+  const record = payload as Record<string, unknown>;
+  const label = record['title'] ?? record['name'] ?? record['kind'];
+  return typeof label === 'string' && label.trim() ? label.trim() : undefined;
+}

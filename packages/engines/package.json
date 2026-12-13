@@ -15,7 +15,8 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@morse/core": "*"
+    "@morse/core": "*",
+    "@morse/protocol": "*"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

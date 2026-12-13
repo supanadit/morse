@@ -1,0 +1,160 @@
+<aside class="sidebar">
+  <div class="sidebar-top">
+    <button
+      type="button"
+      class="new-chat-btn new-session-btn"
+      (click)="newSession.emit(undefined)"
+    >
+      <span class="plus-icon">+</span>
+      <span>New chat</span>
+    </button>
+
+    <input
+      #searchInput
+      type="search"
+      class="search-input"
+      placeholder="Search sessions..."
+      [value]="searchQuery()"
+      (input)="onSearchInput($event)"
+    />
+
+    <div class="sessions-bar">
+      <span class="sessions-label">
+        Sessions
+        <span class="count-pill">{{ filteredSessions().length }}</span>
+      </span>
+      <div class="sessions-bar-right">
+        <span class="scope-label">All projects</span>
+        <button
+          type="button"
+          class="reconcile-btn"
+          [class.spinning]="reconciling()"
+          [disabled]="reconciling()"
+          title="Reconcile sessions from engines"
+          (click)="reconcile.emit()"
+        >
+          ↻
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="session-list" role="list">
+    @if (runningSessions().length > 0 && !searchQuery().trim()) {
+      <section class="running-section">
+        <div class="section-heading">
+          <span>Active</span>
+          <span class="project-count">{{ runningSessions().length }}</span>
+        </div>
+        @for (session of runningSessions(); track session.id) {
+          <div
+            role="listitem"
+            class="session-item"
+            [class.active]="session.id === activeSessionId()"
+            (click)="selectSession.emit(session.id)"
+          >
+            <span class="status-dot streaming"></span>
+            <span class="session-title" [title]="session.title">{{ session.title }}</span>
+            <span class="time-label">{{ formatRelativeTime(session.updatedAt) }}</span>
+          </div>
+        }
+      </section>
+    }
+
+    @for (group of projectGroups(); track group.cwd) {
+      <section class="project-group">
+        <div
+          class="project-header"
+          [title]="group.cwd"
+          (click)="toggleProject(group.cwd)"
+        >
+          <span class="project-chevron">{{ group.collapsed ? '▸' : '▾' }}</span>
+          <span class="project-name">{{ group.name }}</span>
+          <span class="project-count">{{ group.totalCount }}</span>
+          <button
+            type="button"
+            class="project-new-btn"
+            title="New chat in {{ group.name }}"
+            (click)="onNewInProject($event, group.cwd)"
+          >
+            +
+          </button>
+        </div>
+
+        @if (!group.collapsed) {
+          <div class="project-sessions">
+            @for (session of group.visibleSessions; track session.id) {
+              <div
+                role="listitem"
+                class="session-item"
+                [class.active]="session.id === activeSessionId()"
+                (click)="selectSession.emit(session.id)"
+              >
+                <div class="session-main">
+                  @if (editingId() === session.id) {
+                    <input
+                      type="text"
+                      class="rename-input"
+                      [value]="editingTitle()"
+                      (click)="$event.stopPropagation()"
+                      (input)="onEditInput($event)"
+                      (keydown.enter)="commitRename(session.id)"
+                      (keydown.escape)="cancelRename()"
+                      (blur)="commitRename(session.id)"
+                    />
+                  } @else {
+                    <div class="session-row-top">
+                      @if (session.streaming) {
+                        <span class="status-dot streaming" aria-label="Running"></span>
+                      }
+                      <span class="session-title" [title]="session.title">{{ session.title }}</span>
+                      <span class="time-label">{{ formatRelativeTime(session.updatedAt) }}</span>
+                    </div>
+                  }
+                </div>
+
+                <div class="session-actions">
+                  <span class="engine-badge">{{ session.engineId }}</span>
+                  <button
+                    type="button"
+                    class="action-btn"
+                    title="Rename session"
+                    (click)="startRename($event, session)"
+                  >
+                    ✎
+                  </button>
+                  <button
+                    type="button"
+                    class="action-btn delete-btn"
+                    title="Delete session"
+                    (click)="onDelete($event, session.id)"
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            }
+
+            @if (group.hasMore) {
+              <button
+                type="button"
+                class="load-more-btn"
+                (click)="loadMore(group.cwd)"
+              >
+                Load more · {{ group.visibleSessions.length }} of {{ group.totalCount }}
+              </button>
+            }
+          </div>
+        }
+      </section>
+    } @empty {
+      <div class="empty-sessions">
+        @if (searchQuery().trim()) {
+          No matching sessions
+        } @else {
+          No sessions yet
+        }
+      </div>
+    }
+  </div>
+</aside>
