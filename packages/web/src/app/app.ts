@@ -6,6 +6,7 @@ import {
   OnDestroy,
   OnInit,
   computed,
+  effect,
   inject,
   signal,
   viewChild,
@@ -77,11 +78,45 @@ export class App implements OnInit, OnDestroy {
   private unsubscribeGlobalEvents?: () => void;
   private readonly pendingPromptStarts = new Set<string>();
   private scrollRafId: number | null = null;
+  private userScrolledAway = false;
   private modelLoadSeq = 0;
 
   private readonly transcriptRef =
     viewChild<ElementRef<HTMLElement>>('transcriptEl');
+  private readonly floatingDockRef =
+    viewChild<ElementRef<HTMLElement>>('floatingDockEl');
   private readonly sidebarRef = viewChild(SessionSidebar);
+  protected readonly transcriptBottomPad = signal(216);
+
+  constructor() {
+    effect((onCleanup) => {
+      const dockEl = this.floatingDockRef()?.nativeElement;
+      if (!dockEl) return;
+      const syncPad = () => {
+        const dockHeight = Math.ceil(dockEl.getBoundingClientRect().height);
+        const nextPad = Math.max(216, dockHeight + 24);
+        const prevPad = this.transcriptBottomPad();
+        if (nextPad !== prevPad) {
+          const transcript = this.transcriptRef()?.nativeElement;
+          const nearBottom =
+            transcript !== undefined &&
+            transcript.scrollHeight -
+              transcript.scrollTop -
+              transcript.clientHeight <
+              120;
+          this.transcriptBottomPad.set(nextPad);
+          if (nearBottom && nextPad > prevPad) {
+            this.scrollTranscriptToBottom();
+          }
+        }
+      };
+      syncPad();
+      if (typeof ResizeObserver === 'undefined') return;
+      const observer = new ResizeObserver(() => syncPad());
+      observer.observe(dockEl);
+      onCleanup(() => observer.disconnect());
+    });
+  }
 
   protected readonly sidebarOpen = signal(true);
   protected readonly sidebarWidth = signal(readStoredSidebarWidth());
@@ -540,7 +575,7 @@ export class App implements OnInit, OnDestroy {
       }
       this.subscribeToSession(id);
       this.loadingSession.set(false);
-      this.scrollTranscriptToBottom();
+      this.scrollTranscriptToBottom(true);
     } catch (error) {
       if (this.activeTabId() !== id) {
         return;
@@ -768,7 +803,7 @@ export class App implements OnInit, OnDestroy {
           status: 'thinking',
           detail: 'Starting session...',
         });
-        this.scrollTranscriptToBottom();
+        this.scrollTranscriptToBottom(true);
 
         current = await this.api.createSession({
           engineId,
@@ -846,7 +881,7 @@ export class App implements OnInit, OnDestroy {
           status: 'thinking',
           detail: 'Sending prompt...',
         });
-        this.scrollTranscriptToBottom();
+        this.scrollTranscriptToBottom(true);
       }
 
       this.pendingPromptStarts.add(current.id);
@@ -1241,6 +1276,10 @@ export class App implements OnInit, OnDestroy {
       ) {
         void this.loadOlderMessages();
       }
+
+      const distanceFromBottom =
+        container.scrollHeight - container.scrollTop - container.clientHeight;
+      this.userScrolledAway = distanceFromBottom > 80;
 
       const turnEls = container.querySelectorAll<HTMLElement>(
         '[data-user-turn-id]',
@@ -1824,12 +1863,16 @@ export class App implements OnInit, OnDestroy {
         (event) => {
           if (event.type === 'session/message') {
             this.upsertMessage(event.message);
-            this.scrollTranscriptToBottom();
+            if (!this.userScrolledAway) {
+              this.scrollTranscriptToBottom();
+            }
           } else if (event.type === 'session/activity') {
             this.activity.set(
               event.activity.status === 'idle' ? null : event.activity,
             );
-            this.scrollTranscriptToBottom();
+            if (!this.userScrolledAway) {
+              this.scrollTranscriptToBottom();
+            }
           } else if (event.type === 'session/usage') {
             this.activeSession.update((current) =>
               current && current.id === id
@@ -1865,8 +1908,12 @@ export class App implements OnInit, OnDestroy {
     });
   }
 
-  private scrollTranscriptToBottom(): void {
+  private scrollTranscriptToBottom(force = false): void {
+    if (force) {
+      this.userScrolledAway = false;
+    }
     const snap = () => {
+      if (!force && this.userScrolledAway) return;
       const el = this.transcriptRef()?.nativeElement;
       if (el) {
         el.scrollTop = el.scrollHeight;

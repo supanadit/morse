@@ -124,6 +124,7 @@
             <div
               #transcriptEl
               class="transcript"
+              [style.paddingBottom.px]="transcriptBottomPad()"
               (scroll)="onTranscriptScroll()"
               (click)="onTranscriptClick($event)"
             >
@@ -341,7 +342,7 @@
           </div>
         }
 
-        <div class="floating-dock">
+        <div #floatingDockEl class="floating-dock">
           @if (errorMessage(); as error) {
             <div class="error-banner" role="alert">
               <span class="error-icon" aria-hidden="true">!</span>
