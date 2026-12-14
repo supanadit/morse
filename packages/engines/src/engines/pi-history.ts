@@ -4,7 +4,11 @@ import {
   type EngineReadHistoryOptions,
   type EngineSessionHistory,
 } from '@morse/core';
-import type { SessionMessage, SessionTraceStep } from '@morse/protocol';
+import type {
+  PromptAttachment,
+  SessionMessage,
+  SessionTraceStep,
+} from '@morse/protocol';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -69,9 +73,16 @@ export function readPiSessionHistory(
 
     if (role === 'user') {
       const text = extractText(msg['content']);
-      if (text) {
+      const attachments = extractImageAttachments(msg['content']);
+      if (text || attachments.length > 0) {
         currentAssistant = undefined;
-        messages.push({ id, role: 'user', text, createdAt });
+        messages.push({
+          id,
+          role: 'user',
+          text,
+          ...(attachments.length > 0 ? { attachments } : {}),
+          createdAt,
+        });
       }
       continue;
     }
@@ -354,6 +365,29 @@ function resolvePiJsonlPath(
     }
   }
   return undefined;
+}
+
+function extractImageAttachments(content: unknown): PromptAttachment[] {
+  if (!Array.isArray(content)) return [];
+  const attachments: PromptAttachment[] = [];
+  for (let i = 0; i < content.length; i += 1) {
+    const item = content[i];
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (obj['type'] !== 'image') continue;
+    const data = asString(obj['data']);
+    const mimeType = asString(obj['mimeType']) ?? 'image/png';
+    if (!data) continue;
+    const ext = mimeType.split('/')[1]?.split('+')[0] || 'png';
+    attachments.push({
+      id: `hist-img-${i}`,
+      name: `image.${ext}`,
+      mimeType,
+      size: Math.floor((data.length * 3) / 4),
+      dataUrl: `data:${mimeType};base64,${data}`,
+    });
+  }
+  return attachments;
 }
 
 function extractText(content: unknown): string {

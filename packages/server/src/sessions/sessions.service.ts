@@ -16,10 +16,12 @@ import {
   appendAssistantTextSegment,
   deriveSessionId,
   extractLegacyPiUuid,
+  morseDataDir,
   morseSessionsDir,
   reconcileSessions,
   trailingThoughtStep,
   type EngineEvent,
+  type EnginePromptMedia,
   type EngineSession,
   type MorseSessionRecord,
   type SessionStore,
@@ -45,10 +47,18 @@ import type {
   TraceStepStatus,
 } from '@morse/protocol';
 import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { Subject, type Observable } from 'rxjs';
 import { EnginesService } from '../engines/engines.service.js';
 
 export const SESSION_STORE = Symbol('SESSION_STORE');
+
+interface SavedUserAttachmentEntry {
+  userIndex: number;
+  text: string;
+  attachments: PromptAttachment[];
+}
 
 export interface ListSessionsFilter {
   q?: string;
@@ -85,6 +95,11 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   private readonly resuming = new Map<string, Promise<ManagedSession>>();
   private readonly attachingLive = new Map<string, Promise<EngineSession>>();
   private readonly globalEvents$ = new Subject<MessageEvent>();
+  private readonly attachmentsDir?: string;
+  private readonly memoryAttachments = new Map<
+    string,
+    SavedUserAttachmentEntry[]
+  >();
   private reconcileInFlight?: Promise<ReconcileSessionsResponse>;
 
   constructor(
@@ -92,6 +107,9 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     @Optional() @Inject(SESSION_STORE) store?: SessionStore,
   ) {
     this.store = store ?? new FileSessionStore(morseSessionsDir());
+    if (!store) {
+      this.attachmentsDir = join(morseDataDir(), 'attachments');
+    }
   }
 
   onModuleInit(): void {
@@ -303,19 +321,35 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     }
 
     const displayText = formatDisplayPrompt(rawText, attachments);
+    const engineMedia = extractEnginePromptMedia(attachments);
     const enginePromptText = formatEnginePrompt(rawText, attachments);
 
     const managed = await this.ensureHotSession(id);
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
+    const storedAttachments = attachments.filter(
+      (a) => a.mimeType.startsWith('image/') && Boolean(a.dataUrl),
+    );
     const userMessage: SessionMessage = {
       id: randomUUID(),
       role: 'user',
       text: displayText,
+      ...(storedAttachments.length > 0
+        ? { attachments: storedAttachments }
+        : {}),
       createdAt: nowIso,
     };
 
     managed.messages.push(userMessage);
+    if (storedAttachments.length > 0) {
+      const userIndex =
+        managed.messages.filter((m) => m.role === 'user').length - 1;
+      await this.appendSavedUserAttachments(id, {
+        userIndex,
+        text: userMessage.text,
+        attachments: storedAttachments,
+      });
+    }
     managed.record.updatedAt = nowMs;
     managed.record.messageCount = managed.messages.length;
     if (
@@ -351,6 +385,16 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     let engineSession: EngineSession;
     try {
       engineSession = await this.ensureLiveEngineSession(managed);
+      const promptMediaCaps = engineSession.engine.capabilities.promptMedia;
+      if (promptMediaCaps && engineMedia.length > 0) {
+        for (const item of engineMedia) {
+          if (promptMediaCaps[item.kind] === false) {
+            throw new BadRequestException(
+              `${engineSession.engine.name} ACP agent does not support ${item.kind} input.`,
+            );
+          }
+        }
+      }
       if (wasCold && managed.streaming) {
         this.emitActivity(managed, {
           sessionId: id,
@@ -397,7 +441,10 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     }
 
     void engineSession
-      .prompt(enginePromptText)
+      .prompt(
+        enginePromptText,
+        engineMedia.length > 0 ? { media: engineMedia } : undefined,
+      )
       .then(async () => {
         if (managed.turnSeq !== myTurn) {
           return;
@@ -517,6 +564,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     }
 
     await this.store.remove(id);
+    await this.removeSavedUserAttachments(id);
     this.globalEvents$.next({
       type: 'session/deleted',
       data: { id },
@@ -546,6 +594,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         // Best-effort engine delete; always remove from Morse index.
       }
       await this.store.remove(record.id);
+      await this.removeSavedUserAttachments(record.id);
       deletedIds.push(record.id);
       this.globalEvents$.next({
         type: 'session/deleted',
@@ -703,6 +752,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     if (local) {
       const managed = this.attachHotSession(record, undefined);
       managed.messages.push(...local.messages);
+      await this.hydrateSavedUserAttachments(managed);
       managed.currentModelId = local.currentModelId;
       managed.currentModeId = local.currentModeId;
       managed.currentThinkingLevel = local.currentThinkingLevel;
@@ -722,6 +772,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     for (const replayEvent of engineSession.replayEvents) {
       this.applyReplayEvent(managed, replayEvent);
     }
+    await this.hydrateSavedUserAttachments(managed);
     managed.activeAssistantMessageId = undefined;
     managed.activeUserMessageId = undefined;
 
@@ -1054,9 +1105,15 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
 
     if (updateKind === 'user_message_chunk') {
       const textChunk = extractUpdateText(event.payload);
-      if (textChunk !== undefined) {
+      const imageAtt = extractUpdateImage(event.payload);
+      if (textChunk !== undefined || imageAtt !== undefined) {
         const userMsg = this.getOrCreateUserMessage(managed, now);
-        userMsg.text += textChunk;
+        if (textChunk !== undefined) {
+          userMsg.text += textChunk;
+        }
+        if (imageAtt !== undefined) {
+          userMsg.attachments = [...(userMsg.attachments ?? []), imageAtt];
+        }
       }
     } else if (updateKind === 'agent_message_chunk') {
       const textChunk = extractUpdateText(event.payload);
@@ -1169,6 +1226,83 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       data: event,
     });
   }
+
+  private async loadSavedUserAttachments(
+    sessionId: string,
+  ): Promise<SavedUserAttachmentEntry[]> {
+    if (!this.attachmentsDir) {
+      return this.memoryAttachments.get(sessionId) ?? [];
+    }
+    try {
+      const raw = await readFile(
+        join(this.attachmentsDir, `${sessionId}.json`),
+        'utf8',
+      );
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed)
+        ? (parsed as SavedUserAttachmentEntry[])
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private async appendSavedUserAttachments(
+    sessionId: string,
+    entry: SavedUserAttachmentEntry,
+  ): Promise<void> {
+    const existing = await this.loadSavedUserAttachments(sessionId);
+    const next = [
+      ...existing.filter((item) => item.userIndex !== entry.userIndex),
+      entry,
+    ];
+    if (!this.attachmentsDir) {
+      this.memoryAttachments.set(sessionId, next);
+      return;
+    }
+    try {
+      await mkdir(this.attachmentsDir, { recursive: true });
+      await writeFile(
+        join(this.attachmentsDir, `${sessionId}.json`),
+        JSON.stringify(next),
+        'utf8',
+      );
+    } catch {
+      // Best-effort local attachment persistence
+    }
+  }
+
+  private async removeSavedUserAttachments(sessionId: string): Promise<void> {
+    if (!this.attachmentsDir) {
+      this.memoryAttachments.delete(sessionId);
+      return;
+    }
+    try {
+      await rm(join(this.attachmentsDir, `${sessionId}.json`), { force: true });
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+
+  private async hydrateSavedUserAttachments(
+    managed: ManagedSession,
+  ): Promise<void> {
+    const saved = await this.loadSavedUserAttachments(managed.record.id);
+    if (saved.length === 0) return;
+    const byIndex = new Map<number, SavedUserAttachmentEntry>();
+    for (const item of saved) {
+      byIndex.set(item.userIndex, item);
+    }
+    let userIdx = 0;
+    for (const msg of managed.messages) {
+      if (msg.role !== 'user') continue;
+      const entry = byIndex.get(userIdx);
+      if (entry && (!msg.attachments || msg.attachments.length === 0)) {
+        msg.attachments = entry.attachments;
+      }
+      userIdx += 1;
+    }
+  }
 }
 
 function extractUpdateKind(payload: unknown): string | undefined {
@@ -1178,6 +1312,33 @@ function extractUpdateKind(payload: unknown): string | undefined {
   const record = payload as Record<string, unknown>;
   const kind = record['sessionUpdate'] ?? record['type'];
   return typeof kind === 'string' ? kind : undefined;
+}
+
+function extractUpdateImage(payload: unknown): PromptAttachment | undefined {
+  if (!payload || typeof payload !== 'object') {
+    return undefined;
+  }
+  const record = payload as Record<string, unknown>;
+  const content = record['content'];
+  if (!content || typeof content !== 'object') {
+    return undefined;
+  }
+  const c = content as Record<string, unknown>;
+  if (c['type'] !== 'image' || typeof c['data'] !== 'string' || !c['data']) {
+    return undefined;
+  }
+  const mimeType =
+    typeof c['mimeType'] === 'string' && c['mimeType'].trim()
+      ? c['mimeType'].trim()
+      : 'image/png';
+  const ext = mimeType.split('/')[1]?.split('+')[0] || 'png';
+  return {
+    id: `replay-img-${randomUUID()}`,
+    name: `image.${ext}`,
+    mimeType,
+    size: Math.floor((c['data'].length * 3) / 4),
+    dataUrl: `data:${mimeType};base64,${c['data']}`,
+  };
 }
 
 function extractUpdateText(payload: unknown): string | undefined {
@@ -1635,9 +1796,39 @@ function formatDisplayPrompt(
   rawText: string,
   attachments: readonly PromptAttachment[],
 ): string {
-  if (attachments.length === 0) return rawText;
-  const badges = attachments.map((a) => `\`📎 ${a.name}\``).join(' ');
+  const nonPreviewable = attachments.filter(
+    (a) => !(a.mimeType.startsWith('image/') && a.dataUrl),
+  );
+  if (nonPreviewable.length === 0) return rawText;
+  const badges = nonPreviewable.map((a) => `\`📎 ${a.name}\``).join(' ');
   return rawText ? `${badges}\n\n${rawText}` : badges;
+}
+
+function extractEnginePromptMedia(
+  attachments: readonly PromptAttachment[],
+): EnginePromptMedia[] {
+  const media: EnginePromptMedia[] = [];
+  for (const att of attachments) {
+    if (!att.dataUrl) continue;
+    const kind = att.mimeType.startsWith('image/')
+      ? 'image'
+      : att.mimeType.startsWith('audio/')
+        ? 'audio'
+        : att.mimeType.startsWith('video/')
+          ? 'video'
+          : undefined;
+    if (!kind) continue;
+    const match = /^data:([^;,]+);base64,(.+)$/s.exec(att.dataUrl);
+    if (match) {
+      media.push({
+        kind,
+        mimeType: match[1] || att.mimeType,
+        data: match[2]!,
+        name: att.name,
+      });
+    }
+  }
+  return media;
 }
 
 function formatEnginePrompt(
@@ -1647,6 +1838,14 @@ function formatEnginePrompt(
   if (attachments.length === 0) return rawText;
   const sections: string[] = [];
   for (const att of attachments) {
+    if (
+      (att.mimeType.startsWith('image/') ||
+        att.mimeType.startsWith('audio/') ||
+        att.mimeType.startsWith('video/')) &&
+      att.dataUrl
+    ) {
+      continue;
+    }
     if (att.textContent) {
       sections.push(
         `<attached_file name="${att.name}" mime="${att.mimeType}">\n${att.textContent}\n</attached_file>`,

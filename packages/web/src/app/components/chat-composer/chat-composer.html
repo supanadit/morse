@@ -141,11 +141,23 @@
           @for (att of attachments(); track att.id) {
             <li class="chip">
               @if (isImage(att)) {
-                <img [src]="att.dataUrl" [alt]="att.name" class="chip-thumb" />
+                <button
+                  type="button"
+                  class="chip-preview-btn"
+                  title="Preview image"
+                  (click)="openImagePreview(att)"
+                >
+                  <img [src]="att.dataUrl" [alt]="att.name" class="chip-thumb" />
+                </button>
               } @else {
-                <span class="chip-icon" aria-hidden="true">📎</span>
+                <span class="chip-icon" aria-hidden="true">{{ attachmentIcon(att) }}</span>
               }
-              <span class="chip-name" [title]="att.name">{{ att.name }}</span>
+              <span
+                class="chip-name"
+                [class.clickable]="isImage(att)"
+                [title]="isImage(att) ? 'Click to preview ' + att.name : att.name"
+                (click)="openImagePreview(att)"
+              >{{ att.name }}</span>
               <span class="chip-size">{{ formatSize(att.size) }}</span>
               <button
                 type="button"
@@ -158,6 +170,17 @@
             </li>
           }
         </ul>
+      }
+
+      @if (attachmentWarnings().length > 0) {
+        <div class="attachment-warnings" role="alert">
+          @for (warn of attachmentWarnings(); track warn) {
+            <div class="attachment-warning-item">
+              <span class="warn-glyph" aria-hidden="true">⚠</span>
+              <span>{{ warn }}</span>
+            </div>
+          }
+        </div>
       }
 
       <div
@@ -224,8 +247,6 @@
                 <span>Working {{ workingElapsedLabel() }}</span>
                 <span class="working-dots" aria-hidden="true"><i></i><i></i><i></i></span>
               </span>
-            } @else if (speedSummary(); as speed) {
-              <span class="composer-speed" title="Output tokens & generation speed">{{ speed }}</span>
             }
             <app-context-usage
               [usage]="usage()"

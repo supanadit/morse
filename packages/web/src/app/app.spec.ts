@@ -471,4 +471,89 @@ describe('App', () => {
     expect(el.querySelector('.toolbar-throughput')).toBeNull();
     expect(el.querySelector('.composer-working')).toBeNull();
   });
+
+  it('opens and closes image lightbox when clicking a transcript image thumbnail', async () => {
+    const api = TestBed.inject(MorseApiService);
+    api.getSession = async () => ({
+      ...mockDetail,
+      messages: [
+        {
+          id: 'u-img',
+          role: 'user',
+          text: 'Lihat gambar ini',
+          attachments: [
+            {
+              id: 'img-1',
+              name: 'screenshot.png',
+              mimeType: 'image/png',
+              size: 12,
+              dataUrl: 'data:image/png;base64,iVBORw==',
+            },
+          ],
+          createdAt: '2026-12-10T00:00:00.000Z',
+        },
+      ],
+    });
+
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('.session-item') as HTMLElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const thumbBtn = el.querySelector('.msg-img-btn') as HTMLButtonElement;
+    expect(thumbBtn).not.toBeNull();
+    thumbBtn.click();
+    fixture.detectChanges();
+
+    expect(el.querySelector('.image-lightbox')).not.toBeNull();
+    expect(el.querySelector('.lightbox-title')?.textContent).toBe(
+      'screenshot.png',
+    );
+
+    (el.querySelector('.lightbox-close') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('.image-lightbox')).toBeNull();
+  });
+
+  it('shows Deleting... feedback on sidebar session while deleteSession is in flight', async () => {
+    const api = TestBed.inject(MorseApiService);
+    let resolveDelete!: () => void;
+    api.deleteSession = () =>
+      new Promise<void>((resolve) => {
+        resolveDelete = resolve;
+      });
+
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const deleteBtn = el.querySelector(
+      '.project-sessions .delete-btn',
+    ) as HTMLButtonElement;
+    deleteBtn.click();
+    fixture.detectChanges();
+
+    expect(
+      el.querySelector('.project-sessions .session-item.deleting'),
+    ).not.toBeNull();
+    expect(el.querySelector('.project-sessions .time-pill')?.textContent).toBe(
+      'Deleting...',
+    );
+
+    resolveDelete();
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(el.querySelector('.project-sessions .session-item')).toBeNull();
+  });
 });

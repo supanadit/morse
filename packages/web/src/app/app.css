@@ -61,6 +61,102 @@
   }
 }
 
+.message-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.msg-img-btn {
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface-chrome);
+  cursor: zoom-in;
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+
+.msg-img-btn:hover {
+  border-color: var(--accent);
+  transform: scale(1.01);
+}
+
+.msg-img-thumb {
+  display: block;
+  max-width: 240px;
+  max-height: 180px;
+  object-fit: cover;
+}
+
+.image-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgb(0 0 0 / 78%);
+  backdrop-filter: blur(6px);
+}
+
+.lightbox-card {
+  max-width: min(92vw, 1200px);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-chrome);
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgb(0 0 0 / 60%);
+}
+
+.lightbox-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.lightbox-title {
+  font-family: var(--morse-font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lightbox-close {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lightbox-close:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.lightbox-img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(90vh - 44px);
+  object-fit: contain;
+  background: #0d0f12;
+}
+
 .topbar {
   height: var(--morse-toolbar-height);
   flex-shrink: 0;
@@ -75,6 +171,7 @@
 
 .topbar-left,
 .topbar-right {
+  height: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -85,8 +182,11 @@
 }
 
 .brand-title {
+  display: inline-flex;
+  align-items: center;
   font-size: 13px;
   font-weight: 600;
+  line-height: 1;
   letter-spacing: 0.01em;
   color: var(--text-primary);
 }
@@ -96,6 +196,7 @@
   height: 7px;
   border-radius: 50%;
   background: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .health-dot.ready {
@@ -105,6 +206,7 @@
 .chrome-btn {
   width: 26px;
   height: 26px;
+  padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -113,6 +215,7 @@
   background: transparent;
   color: var(--text-secondary);
   font-size: 14px;
+  line-height: 1;
   cursor: pointer;
 }
 

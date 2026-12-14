@@ -15,6 +15,7 @@ import {
 import { FormsModule } from '@angular/forms';
 import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
 import type {
+  EngineCapabilitiesDto,
   EngineInfo,
   PromptAttachment,
   SessionUsage,
@@ -44,7 +45,8 @@ export interface ComposerSubmitEvent {
 const MIN_EDITOR_HEIGHT = 48;
 const MAX_AUTO_HEIGHT = 220;
 const MAX_TEXT_FILE_BYTES = 256 * 1024;
-const MAX_IMAGE_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_IMAGE_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_MEDIA_FILE_BYTES = 25 * 1024 * 1024;
 
 @Component({
   selector: 'app-chat-composer',
@@ -86,6 +88,9 @@ export class ChatComposer {
   readonly selectedThinking = input<string | undefined>(undefined);
 
   readonly engineLabel = input<string | undefined>(undefined);
+  readonly engineCapabilities = input<EngineCapabilitiesDto | undefined>(
+    undefined,
+  );
   readonly workspaceLabel = input<string | undefined>(undefined);
   readonly sessionId = input<string | undefined>(undefined);
   readonly sessionTitle = input<string | undefined>(undefined);
@@ -124,6 +129,7 @@ export class ChatComposer {
   readonly thinkingChange = output<string>();
   readonly submitPrompt = output<ComposerSubmitEvent>();
   readonly abortTurn = output<void>();
+  readonly previewImage = output<{ src: string; name: string }>();
 
   protected readonly draft = signal('');
   protected readonly attachments = signal<PromptAttachment[]>([]);
@@ -148,12 +154,43 @@ export class ChatComposer {
     return this.manualHeight() ?? this.autoHeight();
   });
 
+  protected readonly attachmentWarnings = computed<string[]>(() => {
+    const atts = this.attachments();
+    if (atts.length === 0) return [];
+    const model = this.selectedModelOption();
+    const modelCaps = model?.capabilities;
+    const promptMedia = this.engineCapabilities()?.promptMedia;
+    const engineName = this.engineLabel() || 'Current';
+    const warnings = new Set<string>();
+
+    for (const att of atts) {
+      const kind = mediaKindOf(att);
+      if (!kind) continue;
+      const modelKnown = Array.isArray(modelCaps) && modelCaps.length > 0;
+      const modelSupports = !modelKnown || modelCaps.includes(kind);
+      if (!modelSupports) {
+        warnings.add(
+          `Selected model (${model?.label ?? 'current'}) does not support ${kind} input.`,
+        );
+      }
+      if (promptMedia && promptMedia[kind] === false) {
+        warnings.add(
+          modelSupports && modelKnown
+            ? `${engineName} ACP agent does not support ${kind} input (even though the selected model supports it).`
+            : `${engineName} ACP agent does not support ${kind} input.`,
+        );
+      }
+    }
+    return [...warnings];
+  });
+
   protected readonly canSend = computed(
     () =>
       !this.disabled() &&
       !this.loadingEngines() &&
       !this.loadingModels() &&
       !this.streaming() &&
+      this.attachmentWarnings().length === 0 &&
       (this.draft().trim().length > 0 || this.attachments().length > 0),
   );
 
@@ -450,6 +487,17 @@ export class ChatComposer {
     return att.mimeType.startsWith('image/') && Boolean(att.dataUrl);
   }
 
+  protected openImagePreview(att: PromptAttachment): void {
+    if (!att.dataUrl || !att.mimeType.startsWith('image/')) return;
+    this.previewImage.emit({ src: att.dataUrl, name: att.name });
+  }
+
+  protected attachmentIcon(att: PromptAttachment): string {
+    if (att.mimeType.startsWith('audio/')) return '🎵';
+    if (att.mimeType.startsWith('video/')) return '🎬';
+    return '📎';
+  }
+
   protected formatSize(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -481,6 +529,11 @@ export class ChatComposer {
       };
       if (mimeType.startsWith('image/') && file.size <= MAX_IMAGE_FILE_BYTES) {
         att.dataUrl = await readAsDataUrl(file);
+      } else if (
+        (mimeType.startsWith('audio/') || mimeType.startsWith('video/')) &&
+        file.size <= MAX_MEDIA_FILE_BYTES
+      ) {
+        att.dataUrl = await readAsDataUrl(file);
       } else if (isLikelyTextFile(file) && file.size <= MAX_TEXT_FILE_BYTES) {
         att.textContent = await readAsText(file);
       }
@@ -490,6 +543,15 @@ export class ChatComposer {
       this.attachments.update((prev) => [...prev, ...added]);
     }
   }
+}
+
+function mediaKindOf(
+  att: PromptAttachment,
+): 'image' | 'audio' | 'video' | undefined {
+  if (att.mimeType.startsWith('image/')) return 'image';
+  if (att.mimeType.startsWith('audio/')) return 'audio';
+  if (att.mimeType.startsWith('video/')) return 'video';
+  return undefined;
 }
 
 function isLikelyTextFile(file: File): boolean {

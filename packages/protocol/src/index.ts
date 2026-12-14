@@ -11,6 +11,12 @@ export interface HostTransport {
   onEvent(handler: (event: HostEvent) => void): () => void;
 }
 
+export interface PromptMediaCapabilities {
+  image?: boolean;
+  audio?: boolean;
+  video?: boolean;
+}
+
 export interface EngineCapabilitiesDto {
   streaming: boolean;
   modes: boolean;
@@ -19,6 +25,7 @@ export interface EngineCapabilitiesDto {
   messageEdit: boolean;
   messageFork: boolean;
   multiPhase: boolean;
+  promptMedia?: PromptMediaCapabilities;
 }
 
 export interface EngineInfo {
@@ -71,6 +78,7 @@ export interface SessionMessage {
   role: 'user' | 'assistant' | 'system';
   text: string;
   thinking?: string;
+  attachments?: PromptAttachment[];
   steps?: SessionTraceStep[];
   segments?: SessionMessageSegment[];
   model?: string;

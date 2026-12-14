@@ -76,6 +76,8 @@
           [activeSessionId]="activeSession()?.id ?? null"
           [openTabIds]="openTabIds()"
           [reconciling]="reconciling()"
+          [deletingSessionIds]="deletingSessionIds()"
+          [deletingProjectCwds]="deletingProjectCwds()"
           (newSession)="onNewSession($event)"
           (selectSession)="onSelectSession($event)"
           (closeSession)="onCloseTab($event)"
@@ -185,6 +187,26 @@
                           [fallbackThinking]="message.thinking"
                           [streaming]="streaming() && isLast"
                         />
+                      }
+                      @if (message.role === 'user' && message.attachments?.length) {
+                        <div class="message-attachments">
+                          @for (att of message.attachments; track att.id) {
+                            @if (att.dataUrl && att.mimeType.startsWith('image/')) {
+                              <button
+                                type="button"
+                                class="msg-img-btn"
+                                [title]="'Preview ' + att.name"
+                                (click)="openImagePreview({ src: att.dataUrl, name: att.name })"
+                              >
+                                <img
+                                  [src]="att.dataUrl"
+                                  [alt]="att.name"
+                                  class="msg-img-thumb"
+                                />
+                              </button>
+                            }
+                          }
+                        </div>
                       }
                       <div
                         class="message-text md-content"
@@ -343,6 +365,7 @@
               [thinkingLevels]="thinkingLevels()"
               [selectedThinking]="selectedThinking()"
               [engineLabel]="activeEngineLabel()"
+              [engineCapabilities]="activeEngineCapabilities()"
               [workspaceLabel]="activeWorkspaceLabel()"
               [sessionId]="activeDisplaySessionId()"
               [sessionTitle]="activeSession()?.title"
@@ -358,6 +381,7 @@
               (thinkingChange)="onThinkingChange($event)"
               (submitPrompt)="onSubmitPrompt($event)"
               (abortTurn)="onAbortTurn()"
+              (previewImage)="openImagePreview($event)"
             />
           }
         </div>
@@ -381,4 +405,29 @@
       <span class="status-item">{{ sessions().length }} sessions</span>
     </div>
   </footer>
+
+  @if (previewingImage(); as img) {
+    <div
+      class="image-lightbox"
+      role="dialog"
+      aria-modal="true"
+      [attr.aria-label]="'Preview ' + img.name"
+      (click)="closeImagePreview()"
+    >
+      <div class="lightbox-card" (click)="$event.stopPropagation()">
+        <div class="lightbox-header">
+          <span class="lightbox-title">{{ img.name }}</span>
+          <button
+            type="button"
+            class="lightbox-close"
+            aria-label="Close preview"
+            (click)="closeImagePreview()"
+          >
+            ×
+          </button>
+        </div>
+        <img [src]="img.src" [alt]="img.name" class="lightbox-img" />
+      </div>
+    </div>
+  }
 </div>

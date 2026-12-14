@@ -24,6 +24,7 @@ export class EnginePi extends AcpEngine {
     messageEdit: false,
     messageFork: true,
     multiPhase: false,
+    promptMedia: { image: true, audio: false, video: false },
   };
 
   override async createSession(

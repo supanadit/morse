@@ -60,6 +60,8 @@ export class SessionSidebar {
   readonly activeSessionId = input<string | null>(null);
   readonly openTabIds = input<string[]>([]);
   readonly reconciling = input<boolean>(false);
+  readonly deletingSessionIds = input<ReadonlySet<string>>(new Set());
+  readonly deletingProjectCwds = input<ReadonlySet<string>>(new Set());
 
   readonly newSession = output<string | undefined>();
   readonly selectSession = output<string>();
@@ -396,6 +398,18 @@ export class SessionSidebar {
   protected onDelete(event: Event, id: string): void {
     event.stopPropagation();
     this.deleteSession.emit(id);
+  }
+
+  protected isDeletingSession(id: string): boolean {
+    return this.deletingSessionIds().has(id);
+  }
+
+  protected isDeletingProject(cwd: string): boolean {
+    const normalized = cwd === '(No workspace)' ? '' : cwd;
+    return (
+      this.deletingProjectCwds().has(cwd) ||
+      this.deletingProjectCwds().has(normalized)
+    );
   }
 
   protected formatRelativeTime(iso: string): string {

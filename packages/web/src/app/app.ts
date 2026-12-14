@@ -197,6 +197,11 @@ export class App implements OnInit, OnDestroy {
   protected readonly selectedModel = signal('default');
   protected readonly initializing = signal(true);
   protected readonly initStatus = signal('Starting Morse...');
+  protected readonly deletingSessionIds = signal<ReadonlySet<string>>(new Set());
+  protected readonly deletingProjectCwds = signal<ReadonlySet<string>>(new Set());
+  protected readonly previewingImage = signal<{ src: string; name: string } | null>(
+    null,
+  );
   private readonly runStartedAtBySession = signal<Record<string, number>>({});
   private readonly runBaselineCharsBySession = signal<Record<string, number>>(
     {},
@@ -232,6 +237,12 @@ export class App implements OnInit, OnDestroy {
     const id = this.activeSession()?.engineId ?? this.selectedEngineId();
     if (!id) return undefined;
     return this.engines().find((e) => e.id === id)?.name ?? id;
+  });
+
+  protected readonly activeEngineCapabilities = computed(() => {
+    const id = this.activeSession()?.engineId ?? this.selectedEngineId();
+    if (!id) return undefined;
+    return this.engines().find((e) => e.id === id)?.capabilities;
   });
 
   protected readonly activeWorkspaceLabel = computed(() => {
@@ -276,6 +287,11 @@ export class App implements OnInit, OnDestroy {
 
   @HostListener('window:keydown', ['$event'])
   protected onGlobalKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && this.previewingImage()) {
+      event.preventDefault();
+      this.closeImagePreview();
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
       this.focusSearch();
@@ -561,6 +577,14 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected async onDeleteSession(id: string): Promise<void> {
+    if (this.deletingSessionIds().has(id)) {
+      return;
+    }
+    this.deletingSessionIds.update((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
     try {
       await this.api.deleteSession(id);
       this.sessions.update((list) => list.filter((item) => item.id !== id));
@@ -576,12 +600,26 @@ export class App implements OnInit, OnDestroy {
       }
     } catch (error) {
       this.errorMessage.set(
-        error instanceof Error ? error.message : 'Failed to delete session',
+        extractApiErrorMessage(error, 'Failed to delete session'),
       );
+    } finally {
+      this.deletingSessionIds.update((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   }
 
   protected async onDeleteProject(cwd: string): Promise<void> {
+    if (this.deletingProjectCwds().has(cwd)) {
+      return;
+    }
+    this.deletingProjectCwds.update((prev) => {
+      const next = new Set(prev);
+      next.add(cwd);
+      return next;
+    });
     try {
       const { deletedIds } = await this.api.deleteProject(cwd);
       const removed = new Set(deletedIds);
@@ -601,8 +639,14 @@ export class App implements OnInit, OnDestroy {
       }
     } catch (error) {
       this.errorMessage.set(
-        error instanceof Error ? error.message : 'Failed to delete project',
+        extractApiErrorMessage(error, 'Failed to delete project'),
       );
+    } finally {
+      this.deletingProjectCwds.update((prev) => {
+        const next = new Set(prev);
+        next.delete(cwd);
+        return next;
+      });
     }
   }
 
@@ -611,10 +655,14 @@ export class App implements OnInit, OnDestroy {
     const chosenModel = this.selectedModel();
     const nowIso = new Date().toISOString();
     const optimisticText = formatOptimisticPromptText(payload);
+    const imageAttachments = payload.attachments.filter(
+      (a) => a.mimeType.startsWith('image/') && Boolean(a.dataUrl),
+    );
     const optimisticUserMessage: SessionMessage = {
       id: `${OPTIMISTIC_USER_PREFIX}${Date.now()}`,
       role: 'user',
       text: optimisticText,
+      ...(imageAttachments.length > 0 ? { attachments: imageAttachments } : {}),
       createdAt: nowIso,
     };
 
@@ -877,6 +925,14 @@ export class App implements OnInit, OnDestroy {
           }
         : session,
     );
+  }
+
+  protected openImagePreview(image: { src: string; name: string }): void {
+    this.previewingImage.set(image);
+  }
+
+  protected closeImagePreview(): void {
+    this.previewingImage.set(null);
   }
 
   protected renderMessageHtml(text: string): string {
@@ -1706,7 +1762,9 @@ function extractApiErrorMessage(error: unknown, fallback: string): string {
 
 function formatOptimisticPromptText(payload: ComposerSubmitEvent): string {
   const text = payload.text.trim();
-  const names = payload.attachments.map((a) => `\`${a.name}\``);
+  const names = payload.attachments
+    .filter((a) => !(a.mimeType.startsWith('image/') && Boolean(a.dataUrl)))
+    .map((a) => `\`${a.name}\``);
   if (names.length === 0) return text;
   const label = `Attached: ${names.join(', ')}`;
   return text ? `${text}\n\n${label}` : label;

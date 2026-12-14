@@ -250,6 +250,12 @@
   background: var(--surface-hover);
 }
 
+.project-header.deleting,
+.session-item.deleting {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
 .session-item.active {
   background: var(--surface-active);
 }

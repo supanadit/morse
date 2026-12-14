@@ -152,10 +152,10 @@ export interface AcpSessionListResult {
   nextCursor?: string;
 }
 
-export interface AcpPromptContent {
-  type: 'text';
-  text: string;
-}
+export type AcpPromptContent =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mimeType: string; data: string }
+  | { type: 'audio'; mimeType: string; data: string };
 
 export interface AcpSessionPromptParams {
   sessionId: string;

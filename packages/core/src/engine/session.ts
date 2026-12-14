@@ -31,6 +31,23 @@ export interface EngineModelOption {
   capabilities?: string[];
 }
 
+export interface EnginePromptImage {
+  mimeType: string;
+  data: string;
+}
+
+export interface EnginePromptMedia {
+  kind: 'image' | 'audio' | 'video';
+  mimeType: string;
+  data: string;
+  name?: string;
+}
+
+export interface EnginePromptOptions {
+  images?: readonly EnginePromptImage[];
+  media?: readonly EnginePromptMedia[];
+}
+
 /**
  * Represents an active conversation session bound to an {@link Engine}.
  */
@@ -50,7 +67,7 @@ export abstract class EngineSession {
     readonly engine: Engine,
   ) {}
 
-  abstract prompt(text: string): Promise<void>;
+  abstract prompt(text: string, options?: EnginePromptOptions): Promise<void>;
   abstract abort(): Promise<void>;
   abstract close(): Promise<void>;
 

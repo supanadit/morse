@@ -18,6 +18,9 @@ export { EngineRegistry, type EngineFactory } from './engine/registry.js';
 export {
   EngineSession,
   type EngineModelOption,
+  type EnginePromptImage,
+  type EnginePromptMedia,
+  type EnginePromptOptions,
   type EngineSessionForkOptions,
   type EngineSessionListOptions,
   type EngineSessionOptions,

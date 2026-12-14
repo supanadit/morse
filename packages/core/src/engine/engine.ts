@@ -1,4 +1,8 @@
-import type { SessionMessage, SessionUsage } from '@morse/protocol';
+import type {
+  PromptMediaCapabilities,
+  SessionMessage,
+  SessionUsage,
+} from '@morse/protocol';
 import type { EngineDescriptor } from './discovery.js';
 import type {
   EngineSession,
@@ -16,6 +20,7 @@ export interface EngineCapabilities {
   messageEdit: boolean;
   messageFork: boolean;
   multiPhase: boolean;
+  promptMedia?: PromptMediaCapabilities;
 }
 
 export interface EngineEvent {

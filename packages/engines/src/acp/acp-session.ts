@@ -3,8 +3,10 @@ import {
   type Engine,
   type EngineEvent,
   type EngineModelOption,
+  type EnginePromptOptions,
 } from '@morse/core';
 import type { AcpClient } from './acp-client.js';
+import type { AcpPromptContent } from './acp-types.js';
 
 export interface AcpSessionConfig {
   supportsClose: boolean;
@@ -49,10 +51,36 @@ export class AcpSession extends EngineSession {
     this.currentThinkingLevel = config.currentThinkingLevel;
   }
 
-  async prompt(text: string): Promise<void> {
+  async prompt(text: string, options?: EnginePromptOptions): Promise<void> {
+    const prompt: AcpPromptContent[] = [];
+    for (const img of options?.images ?? []) {
+      prompt.push({
+        type: 'image',
+        mimeType: img.mimeType,
+        data: img.data,
+      });
+    }
+    for (const item of options?.media ?? []) {
+      if (item.kind === 'image') {
+        prompt.push({
+          type: 'image',
+          mimeType: item.mimeType,
+          data: item.data,
+        });
+      } else if (item.kind === 'audio') {
+        prompt.push({
+          type: 'audio',
+          mimeType: item.mimeType,
+          data: item.data,
+        });
+      }
+    }
+    if (text || prompt.length === 0) {
+      prompt.push({ type: 'text', text });
+    }
     const result = (await this.client.prompt({
       sessionId: this.id,
-      prompt: [{ type: 'text', text }],
+      prompt,
     })) as Record<string, unknown> | undefined;
     if (result && typeof result === 'object' && result['usage']) {
       this.dispatchUpdate({

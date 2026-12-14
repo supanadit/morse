@@ -18,6 +18,7 @@ export class EngineAntigravity extends AcpEngine {
     messageEdit: false,
     messageFork: true,
     multiPhase: true,
+    promptMedia: { image: true, audio: true, video: false },
   };
 
   protected override buildEnv(): NodeJS.ProcessEnv | undefined {

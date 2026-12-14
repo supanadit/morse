@@ -26,6 +26,7 @@ export class EngineOpenCode extends AcpEngine {
     messageEdit: true,
     messageFork: true,
     multiPhase: true,
+    promptMedia: { image: true, audio: false, video: false },
   };
 
   override async createSession(
