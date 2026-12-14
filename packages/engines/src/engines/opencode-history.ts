@@ -286,6 +286,7 @@ export function readOpenCodeSessionHistoryFromDb(
         }
       }
 
+      let lastStepContextTokens: number | undefined;
       for (const part of partsByMsg.get(row.id) ?? []) {
         let pData: Record<string, unknown>;
         try {
@@ -335,7 +336,27 @@ export function readOpenCodeSessionHistoryFromDb(
               : {}),
             status,
           });
+        } else if (part.type === 'step-finish') {
+          const stepTokens = pData['tokens'] as
+            | Record<string, unknown>
+            | undefined;
+          if (stepTokens && typeof stepTokens === 'object') {
+            const sInp = asNumber(stepTokens['input']) ?? 0;
+            const sCache = stepTokens['cache'] as
+              | Record<string, unknown>
+              | undefined;
+            const sCr = asNumber(sCache?.['read']) ?? 0;
+            const sCw = asNumber(sCache?.['write']) ?? 0;
+            const sCtx = sInp + sCr + sCw;
+            if (sCtx > 0) {
+              lastStepContextTokens = sCtx;
+            }
+          }
         }
+      }
+      if (lastStepContextTokens !== undefined) {
+        lastContextTokens = lastStepContextTokens;
+        hasUsage = true;
       }
     }
   }

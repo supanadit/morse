@@ -80,6 +80,7 @@ export class AcpClient {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.child = child;
+    child.stderr.resume();
 
     const rl = createInterface({ input: child.stdout });
     this.readline = rl;

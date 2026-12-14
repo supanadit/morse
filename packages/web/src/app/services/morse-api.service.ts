@@ -243,8 +243,16 @@ export class MorseApiService {
 
   subscribeGlobalSessionEvents(
     onEvent: (event: GlobalSessionEvent) => void,
+    onReconnect?: () => void,
   ): () => void {
     const source = new EventSource('/api/sessions/events');
+    let openedOnce = false;
+    source.addEventListener('open', () => {
+      if (openedOnce) {
+        onReconnect?.();
+      }
+      openedOnce = true;
+    });
 
     source.addEventListener('session/upsert', (ev) => {
       const session = JSON.parse(
@@ -280,11 +288,23 @@ export class MorseApiService {
     id: string,
     onEvent: (event: SessionStreamEvent) => void,
     onOpen?: () => void,
+    onReconnect?: () => void,
+    onPing?: () => void,
   ): () => void {
     const source = new EventSource(`/api/sessions/${id}/events`);
 
-    if (onOpen) {
-      source.addEventListener('open', () => onOpen(), { once: true });
+    let openedOnce = false;
+    source.addEventListener('open', () => {
+      if (!openedOnce) {
+        openedOnce = true;
+        onOpen?.();
+      } else {
+        onReconnect?.();
+      }
+    });
+
+    if (onPing) {
+      source.addEventListener('ping', () => onPing());
     }
 
     source.addEventListener('session/message', (ev) => {

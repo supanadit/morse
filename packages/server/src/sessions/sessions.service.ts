@@ -54,7 +54,15 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Subject, type Observable } from 'rxjs';
+import {
+  Subject,
+  finalize,
+  interval,
+  map,
+  merge,
+  takeUntil,
+  type Observable,
+} from 'rxjs';
 import { EnginesService } from '../engines/engines.service.js';
 
 export const SESSION_STORE = Symbol('SESSION_STORE');
@@ -91,6 +99,7 @@ interface ManagedSession {
   turnStartOutputTokens?: number;
   speedTokensTotal?: number;
   speedSecondsTotal?: number;
+  sawContextUsedInTurn?: boolean;
 }
 
 @Injectable()
@@ -357,6 +366,11 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     const enginePromptText = formatEnginePrompt(rawText, attachments);
 
     const managed = await this.ensureHotSession(id);
+    if (managed.streaming) {
+      throw new BadRequestException(
+        'A turn is already running in this session.',
+      );
+    }
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const storedAttachments = attachments.filter(
@@ -398,6 +412,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     managed.turnSeq = myTurn;
     managed.turnStartedAtMs = nowMs;
     managed.turnStartOutputTokens = managed.usage?.outputTokens ?? 0;
+    managed.sawContextUsedInTurn = false;
 
     await this.store.write(managed.record);
     this.emitSessionUpsert(managed);
@@ -481,11 +496,11 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       throw error;
     }
 
-    void engineSession
-      .prompt(
-        enginePromptText,
-        engineMedia.length > 0 ? { media: engineMedia } : undefined,
-      )
+    void this.runEnginePromptWithRetry(
+      engineSession,
+      enginePromptText,
+      engineMedia,
+    )
       .then(async () => {
         if (managed.turnSeq !== myTurn) {
           return;
@@ -708,11 +723,35 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       this.queueStopRequested.add(id);
       this.pauseQueue(id, 'stopped');
     }
+    managed.turnSeq = (managed.turnSeq ?? 0) + 1;
     managed.streaming = false;
     this.finalizeRunningSteps(managed, 'failed');
     this.emitActivity(managed, { sessionId: id, status: 'idle' });
     this.emitSessionUpsert(managed);
     await managed.engineSession?.abort();
+  }
+
+  private async runEnginePromptWithRetry(
+    engineSession: EngineSession,
+    text: string,
+    media: EnginePromptMedia[],
+  ): Promise<void> {
+    const opts = media.length > 0 ? { media } : undefined;
+    try {
+      await engineSession.prompt(text, opts);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (!/already has an active acp prompt/i.test(msg)) {
+        throw error;
+      }
+      try {
+        await engineSession.abort();
+      } catch {
+        // Best-effort cancel before retry
+      }
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      await engineSession.prompt(text, opts);
+    }
   }
 
   private finalizeRunningSteps(
@@ -808,16 +847,40 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   }
 
   streamGlobalEvents(): Observable<MessageEvent> {
-    return this.globalEvents$.asObservable();
+    return this.withHeartbeat(this.globalEvents$.asObservable());
   }
 
   streamEvents(id: string): Observable<MessageEvent> {
     const managed = this.requireHotSession(id);
-    return managed.events$.asObservable();
+    return this.withHeartbeat(managed.events$.asObservable());
+  }
+
+  private withHeartbeat(
+    stream$: Observable<MessageEvent>,
+  ): Observable<MessageEvent> {
+    const done$ = new Subject<void>();
+    return merge(
+      stream$.pipe(
+        finalize(() => {
+          done$.next();
+          done$.complete();
+        }),
+      ),
+      interval(15_000).pipe(
+        takeUntil(done$),
+        map(() => ({ type: 'ping', data: '' }) as MessageEvent),
+      ),
+    );
   }
 
   async onModuleDestroy(): Promise<void> {
     this.shuttingDown = true;
+    for (const managed of this.sessions.values()) {
+      if (managed.streaming) {
+        managed.streaming = false;
+        this.finalizeRunningSteps(managed, 'failed');
+      }
+    }
     this.globalEvents$.complete();
     await Promise.all(
       [...this.sessions.keys()].map((id) => this.closeHotSession(id)),
@@ -2459,7 +2522,10 @@ function applyUsageUpdate(managed: ManagedSession, payload: unknown): void {
   // ACP session/update usage_update shape: { used, size, cost?: { amount } }
   const used = asFiniteNumber(record['used']);
   const size = asFiniteNumber(record['size']);
-  if (used !== undefined) current.contextTokens = used;
+  if (used !== undefined) {
+    current.contextTokens = used;
+    managed.sawContextUsedInTurn = true;
+  }
   if (size !== undefined && size > 0) current.contextWindow = size;
 
   const costObj = record['cost'] as Record<string, unknown> | undefined;
@@ -2495,9 +2561,14 @@ function applyUsageUpdate(managed: ManagedSession, payload: unknown): void {
     if (cacheWrite !== undefined) {
       current.cacheWriteTokens = (current.cacheWriteTokens ?? 0) + cacheWrite;
     }
-    const ctx = total ?? (inp ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0);
-    if (ctx > 0) {
-      current.contextTokens = ctx;
+    if (used === undefined && !managed.sawContextUsedInTurn) {
+      const ctx =
+        inp !== undefined || cacheRead !== undefined || cacheWrite !== undefined
+          ? (inp ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0)
+          : (total ?? 0);
+      if (ctx > 0) {
+        current.contextTokens = ctx;
+      }
     }
   }
 

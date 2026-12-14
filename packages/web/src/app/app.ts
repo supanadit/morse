@@ -381,9 +381,52 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
+  private lastStreamEventAt = 0;
+  private streamWatchdogTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly onVisibilityChange = () => {
+    if (document.visibilityState !== 'visible') return;
+    const activeId = this.activeTabId();
+    if (
+      !activeId ||
+      activeId.startsWith(DRAFT_TAB_PREFIX) ||
+      activeId.startsWith(PENDING_SESSION_PREFIX)
+    ) {
+      return;
+    }
+    if (this.streaming() || Date.now() - this.lastStreamEventAt > 20_000) {
+      void this.refreshActiveSessionQuietly(activeId);
+    }
+  };
+
   async ngOnInit(): Promise<void> {
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    this.streamWatchdogTimer = setInterval(() => {
+      if (!this.streaming()) return;
+      const activeId = this.activeTabId();
+      if (
+        !activeId ||
+        activeId.startsWith(DRAFT_TAB_PREFIX) ||
+        activeId.startsWith(PENDING_SESSION_PREFIX)
+      ) {
+        return;
+      }
+      if (Date.now() - this.lastStreamEventAt > 20_000) {
+        void this.refreshActiveSessionQuietly(activeId);
+      }
+    }, 10_000);
     this.unsubscribeGlobalEvents = this.api.subscribeGlobalSessionEvents(
       (event) => this.handleGlobalSessionEvent(event),
+      () => {
+        void this.loadSessions();
+        const activeId = this.activeTabId();
+        if (
+          activeId &&
+          !activeId.startsWith(DRAFT_TAB_PREFIX) &&
+          !activeId.startsWith(PENDING_SESSION_PREFIX)
+        ) {
+          void this.onSelectSession(activeId, true);
+        }
+      },
     );
     try {
       this.initStatus.set('Loading engines and sessions...');
@@ -396,6 +439,11 @@ export class App implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    if (this.streamWatchdogTimer !== null) {
+      clearInterval(this.streamWatchdogTimer);
+      this.streamWatchdogTimer = null;
+    }
     this.unsubscribeGlobalEvents?.();
     this.unsubscribeStream?.();
     if (this.scrollRafId !== null) {
@@ -534,8 +582,8 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
-  protected async onSelectSession(id: string): Promise<void> {
-    if (this.activeSession()?.id === id && !this.loadingSession()) {
+  protected async onSelectSession(id: string, force = false): Promise<void> {
+    if (!force && this.activeSession()?.id === id && !this.loadingSession()) {
       return;
     }
     this.errorMessage.set(null);
@@ -1109,6 +1157,15 @@ export class App implements OnInit, OnDestroy {
       }
       return next;
     });
+    this.activeSession.update((cur) =>
+      cur && cur.id === state.sessionId
+        ? {
+            ...cur,
+            queue: state.queue,
+            queuePaused: state.paused,
+          }
+        : cur,
+    );
   }
 
   protected async onQueuePrompt(payload: ComposerSubmitEvent): Promise<void> {
@@ -1149,10 +1206,24 @@ export class App implements OnInit, OnDestroy {
   protected async onRemoveQueued(itemId: string): Promise<void> {
     const active = this.activeSession();
     if (!active) return;
+    const previous = this.activeQueueState();
+    if (previous) {
+      const remaining = previous.queue.filter((item) => item.id !== itemId);
+      this.applyQueueState({
+        sessionId: active.id,
+        queue: remaining,
+        ...(remaining.length > 0 && previous.paused
+          ? { paused: previous.paused }
+          : {}),
+      });
+    }
     try {
       const state = await this.api.removeQueuedPrompt(active.id, itemId);
       this.applyQueueState(state);
     } catch (error) {
+      if (previous) {
+        this.applyQueueState(previous);
+      }
       this.errorMessage.set(
         extractApiErrorMessage(error, 'Failed to remove queued item'),
       );
@@ -1858,9 +1929,11 @@ export class App implements OnInit, OnDestroy {
         }
       };
 
+      this.lastStreamEventAt = Date.now();
       this.unsubscribeStream = this.api.subscribeSessionEvents(
         id,
         (event) => {
+          this.lastStreamEventAt = Date.now();
           if (event.type === 'session/message') {
             this.upsertMessage(event.message);
             if (!this.userScrolledAway) {
@@ -1902,10 +1975,53 @@ export class App implements OnInit, OnDestroy {
           }
         },
         done,
+        () => {
+          void this.refreshActiveSessionQuietly(id);
+        },
+        () => {
+          this.lastStreamEventAt = Date.now();
+        },
       );
 
       setTimeout(done, 150);
     });
+  }
+
+  private async refreshActiveSessionQuietly(id: string): Promise<void> {
+    try {
+      const detail = await this.api.getSession(id, {
+        limit: MESSAGE_PAGE_SIZE,
+      });
+      if (this.activeTabId() !== id) {
+        return;
+      }
+      const prevCount = this.activeSession()?.messages.length ?? 0;
+      const prevLastText = this.activeSession()?.messages.at(-1)?.text;
+      this.activeSession.set(detail);
+      this.applyQueueState({
+        sessionId: detail.id,
+        queue: detail.queue ?? [],
+        ...(detail.queuePaused ? { paused: detail.queuePaused } : {}),
+      });
+      const isStreaming = Boolean(detail.streaming);
+      this.streaming.set(isStreaming);
+      this.setSessionStreaming(id, isStreaming);
+      if (isStreaming) {
+        this.startSessionRunClock(id, detail.messages);
+      } else {
+        this.activity.set(null);
+        this.stopSessionRunClock(id);
+      }
+      if (
+        !this.userScrolledAway &&
+        (detail.messages.length !== prevCount ||
+          detail.messages.at(-1)?.text !== prevLastText)
+      ) {
+        this.scrollTranscriptToBottom();
+      }
+    } catch {
+      // Best-effort quiet refresh
+    }
   }
 
   private scrollTranscriptToBottom(force = false): void {
