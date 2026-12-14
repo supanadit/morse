@@ -37,7 +37,29 @@
 .tab-item.active {
   background: var(--surface-main);
   color: var(--text-primary);
-  box-shadow: inset 0 2px 0 var(--accent);
+  box-shadow: inset 0 2px 0 #ff3b30;
+  animation: tab-rgb-loop 4s linear infinite;
+}
+
+@keyframes tab-rgb-loop {
+  0%, 100% {
+    box-shadow: inset 0 2px 0 #ff3b30;
+  }
+  17% {
+    box-shadow: inset 0 2px 0 #ff9500;
+  }
+  33% {
+    box-shadow: inset 0 2px 0 #34c759;
+  }
+  50% {
+    box-shadow: inset 0 2px 0 #00c7be;
+  }
+  67% {
+    box-shadow: inset 0 2px 0 #5b9dff;
+  }
+  83% {
+    box-shadow: inset 0 2px 0 #af52de;
+  }
 }
 
 .tab-item.dragging {

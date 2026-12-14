@@ -140,6 +140,7 @@
       class="composer-card"
       [class.drag-over]="draggingOver()"
       [class.resizing]="resizing()"
+      [class.working]="streaming()"
       (dragover)="onDragOver($event)"
       (dragleave)="onDragLeave($event)"
       (drop)="onDrop($event)"

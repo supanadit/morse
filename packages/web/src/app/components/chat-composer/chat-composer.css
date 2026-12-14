@@ -75,6 +75,32 @@
   box-shadow: 0 0 0 1px var(--accent), 0 -6px 26px rgb(0 0 0 / 32%);
 }
 
+.composer-card.working {
+  border-color: #ff3b30;
+  animation: composer-rgb-loop 4s linear infinite;
+}
+
+@keyframes composer-rgb-loop {
+  0%, 100% {
+    border-color: #ff3b30;
+  }
+  17% {
+    border-color: #ff9500;
+  }
+  33% {
+    border-color: #34c759;
+  }
+  50% {
+    border-color: #00c7be;
+  }
+  67% {
+    border-color: #5b9dff;
+  }
+  83% {
+    border-color: #af52de;
+  }
+}
+
 :host(.maximized) .composer-card {
   position: fixed;
   inset: 24px;
