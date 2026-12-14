@@ -442,7 +442,10 @@ export interface ModelLimitInfo {
 }
 
 let cachedOpenCodeConfigMtime = -1;
-let cachedOpenCodeLimits = new Map<string, ModelLimitInfo>();
+let cachedOpenCodeConfigLimits = new Map<string, ModelLimitInfo>();
+let cachedCatalogLoaded = false;
+let cachedCatalogLimits = new Map<string, ModelLimitInfo>();
+let cachedMergedLimits = new Map<string, ModelLimitInfo>();
 
 export function resolveOpenCodeModelLimits(
   modelId: string | undefined,
@@ -458,71 +461,185 @@ export function resolveOpenCodeModelLimits(
   return undefined;
 }
 
-function loadOpenCodeModelLimitsMap(): Map<string, ModelLimitInfo> {
-  const xdgConfig = process.env['XDG_CONFIG_HOME']?.trim();
-  const configPath = join(
-    xdgConfig || join(homedir(), '.config'),
-    'opencode',
-    'opencode.json',
-  );
-  if (!existsSync(configPath)) {
-    return cachedOpenCodeLimits;
+function normalizeCapabilities(rawInput: unknown): string[] | undefined {
+  if (!Array.isArray(rawInput)) return undefined;
+  const out = new Set<string>();
+  for (const item of rawInput) {
+    if (typeof item !== 'string') continue;
+    const lower = item.toLowerCase();
+    if (lower === 'text') out.add('text');
+    else if (lower === 'image' || lower.startsWith('image/')) out.add('image');
+    else if (lower === 'audio' || lower.startsWith('audio/')) out.add('audio');
+    else if (lower === 'video' || lower.startsWith('video/')) out.add('video');
+    else if (lower === 'pdf' || lower === 'application/pdf') out.add('pdf');
   }
-  try {
-    const mtime = statSync(configPath).mtimeMs;
-    if (mtime === cachedOpenCodeConfigMtime) {
-      return cachedOpenCodeLimits;
-    }
-    const raw = JSON.parse(readFileSync(configPath, 'utf8')) as Record<
-      string,
-      unknown
-    >;
-    const next = new Map<string, ModelLimitInfo>();
-    const providers = raw['provider'];
-    if (providers && typeof providers === 'object') {
-      for (const [providerId, cfg] of Object.entries(
-        providers as Record<string, unknown>,
-      )) {
-        if (!cfg || typeof cfg !== 'object') continue;
-        const models = (cfg as Record<string, unknown>)['models'];
-        if (!models || typeof models !== 'object') continue;
-        for (const [id, modelCfg] of Object.entries(
-          models as Record<string, unknown>,
-        )) {
-          if (!modelCfg || typeof modelCfg !== 'object') continue;
-          const limit = (modelCfg as Record<string, unknown>)['limit'] as
-            | Record<string, unknown>
-            | undefined;
-          const modalities = (modelCfg as Record<string, unknown>)[
-            'modalities'
-          ] as Record<string, unknown> | undefined;
-          const rawInput = modalities?.['input'];
-          const capabilities = Array.isArray(rawInput)
-            ? rawInput.filter((x): x is string => typeof x === 'string')
-            : undefined;
-          const name = asString((modelCfg as Record<string, unknown>)['name']);
-          const contextWindow = asNumber(limit?.['context']);
-          const outputLimit = asNumber(limit?.['output']);
-          if (contextWindow || outputLimit || capabilities?.length || name) {
-            const info: ModelLimitInfo = {
-              provider: providerId,
-              name,
-              contextWindow,
-              outputLimit,
-              capabilities,
-            };
-            next.set(`${providerId}/${id}`, info);
-            if (!next.has(id)) next.set(id, info);
-          }
-        }
+  return out.size > 0 ? [...out] : undefined;
+}
+
+function collectProviderModels(
+  providers: unknown,
+  target: Map<string, ModelLimitInfo>,
+): void {
+  if (!providers || typeof providers !== 'object') return;
+  for (const [providerId, cfg] of Object.entries(
+    providers as Record<string, unknown>,
+  )) {
+    if (!cfg || typeof cfg !== 'object') continue;
+    const models = (cfg as Record<string, unknown>)['models'];
+    if (!models || typeof models !== 'object') continue;
+    for (const [id, modelCfg] of Object.entries(
+      models as Record<string, unknown>,
+    )) {
+      if (!modelCfg || typeof modelCfg !== 'object') continue;
+      const m = modelCfg as Record<string, unknown>;
+      const limit = m['limit'] as Record<string, unknown> | undefined;
+      const modalities = m['modalities'] as Record<string, unknown> | undefined;
+      const capabilities = normalizeCapabilities(modalities?.['input']);
+      const name = asString(m['name']);
+      const contextWindow = asNumber(limit?.['context']);
+      const outputLimit = asNumber(limit?.['output']);
+      if (contextWindow || outputLimit || capabilities?.length || name) {
+        const info: ModelLimitInfo = {
+          provider: providerId,
+          name,
+          contextWindow,
+          outputLimit,
+          capabilities,
+        };
+        target.set(`${providerId}/${id}`, info);
+        if (!target.has(id)) target.set(id, info);
       }
     }
-    cachedOpenCodeConfigMtime = mtime;
-    cachedOpenCodeLimits = next;
-    return next;
-  } catch {
-    return cachedOpenCodeLimits;
   }
+}
+
+function loadOpenCodeCatalogLimits(): Map<string, ModelLimitInfo> {
+  if (cachedCatalogLoaded) {
+    return cachedCatalogLimits;
+  }
+  cachedCatalogLoaded = true;
+  const db = getOpenCodeDb();
+  if (!db) {
+    return cachedCatalogLimits;
+  }
+  try {
+    const row = db
+      .prepare(`SELECT value FROM kv WHERE key = 'models-dev:v2:catalog'`)
+      .get() as { value?: string } | undefined;
+    if (!row?.value) {
+      return cachedCatalogLimits;
+    }
+    const parsed = JSON.parse(row.value) as Record<string, unknown>;
+    const body =
+      typeof parsed['body'] === 'string'
+        ? (JSON.parse(parsed['body']) as unknown)
+        : parsed['body'];
+    const next = new Map<string, ModelLimitInfo>();
+    collectProviderModels(body, next);
+    cachedCatalogLimits = next;
+  } catch {
+    // Ignore catalog read/parse errors
+  }
+  return cachedCatalogLimits;
+}
+
+function loadOpenCodeModelLimitsMap(): Map<string, ModelLimitInfo> {
+  const hadCatalog = cachedCatalogLoaded;
+  const catalog = loadOpenCodeCatalogLimits();
+  let changed = !hadCatalog && catalog.size > 0;
+
+  const xdgConfig = process.env['XDG_CONFIG_HOME']?.trim();
+  const baseDir = join(xdgConfig || join(homedir(), '.config'), 'opencode');
+  const jsoncPath = join(baseDir, 'opencode.jsonc');
+  const jsonPath = join(baseDir, 'opencode.json');
+  const configPath = existsSync(jsoncPath)
+    ? jsoncPath
+    : existsSync(jsonPath)
+      ? jsonPath
+      : undefined;
+  if (configPath) {
+    try {
+      const mtime = statSync(configPath).mtimeMs;
+      if (mtime !== cachedOpenCodeConfigMtime) {
+        const raw = parseJsonc(readFileSync(configPath, 'utf8')) as Record<
+          string,
+          unknown
+        >;
+        const next = new Map<string, ModelLimitInfo>();
+        collectProviderModels(raw['provider'], next);
+        cachedOpenCodeConfigMtime = mtime;
+        cachedOpenCodeConfigLimits = next;
+        changed = true;
+      }
+    } catch {
+      // Keep previous config limits on transient read/parse errors
+    }
+  }
+
+  if (changed || cachedMergedLimits.size === 0) {
+    const merged = new Map<string, ModelLimitInfo>(catalog);
+    for (const [key, value] of cachedOpenCodeConfigLimits.entries()) {
+      merged.set(key, value);
+    }
+    cachedMergedLimits = merged;
+  }
+  return cachedMergedLimits;
+}
+
+function parseJsonc(input: string): unknown {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  const len = input.length;
+
+  for (let i = 0; i < len; i++) {
+    const ch = input[i]!;
+    const next = i + 1 < len ? input[i + 1] : '';
+
+    if (inString) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < len && input[i] !== '\n') i++;
+      if (i < len) out += '\n';
+      continue;
+    }
+
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < len && !(input[i] === '*' && input[i + 1] === '/')) i++;
+      i += 1;
+      continue;
+    }
+
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < len && /\s/.test(input[j]!)) j++;
+      if (input[j] === '}' || input[j] === ']') {
+        continue;
+      }
+    }
+
+    out += ch;
+  }
+
+  return JSON.parse(out);
 }
 
 function extractText(content: unknown): string {
