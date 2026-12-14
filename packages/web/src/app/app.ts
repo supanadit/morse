@@ -12,11 +12,15 @@ import {
 } from '@angular/core';
 import type {
   EngineInfo,
+  QueuePauseReason,
+  QueuedPromptItem,
   SessionActivity,
   SessionDetail,
   SessionMessage,
   SessionMessageSegment,
+  SessionQueueState,
   SessionSummary,
+  SlashCommandOption,
 } from '@morse/protocol';
 import {
   ChatComposer,
@@ -92,6 +96,7 @@ export class App implements OnInit, OnDestroy {
   protected readonly engineModels = signal<ModelOption[]>([]);
   protected readonly engineModes = signal<ModelOption[]>([]);
   protected readonly engineThinkingLevels = signal<ModelOption[]>([]);
+  protected readonly engineCommands = signal<SlashCommandOption[]>([]);
 
   protected readonly sessions = signal<SessionSummary[]>([]);
   protected readonly openTabIds = signal<string[]>([]);
@@ -104,6 +109,31 @@ export class App implements OnInit, OnDestroy {
   protected readonly reconciling = signal(false);
   protected readonly streaming = signal(false);
   protected readonly activity = signal<SessionActivity | null>(null);
+  protected readonly queuesBySession = signal<
+    ReadonlyMap<string, SessionQueueState>
+  >(new Map());
+  protected readonly activeQueueState = computed<SessionQueueState | null>(
+    () => {
+      const active = this.activeSession();
+      if (!active) return null;
+      const stored = this.queuesBySession().get(active.id);
+      if (stored) return stored;
+      if (active.queue?.length || active.queuePaused) {
+        return {
+          sessionId: active.id,
+          queue: active.queue ?? [],
+          ...(active.queuePaused ? { paused: active.queuePaused } : {}),
+        };
+      }
+      return null;
+    },
+  );
+  protected readonly activeQueue = computed<QueuedPromptItem[]>(
+    () => this.activeQueueState()?.queue ?? [],
+  );
+  protected readonly activeQueuePaused = computed<QueuePauseReason | null>(
+    () => this.activeQueueState()?.paused ?? null,
+  );
   protected readonly errorMessage = signal<string | null>(null);
   protected readonly activeTurnId = signal<string | null>(null);
   protected readonly copiedMessageId = signal<string | null>(null);
@@ -194,6 +224,17 @@ export class App implements OnInit, OnDestroy {
     }
     return [{ id: 'default', label: 'Default model' }];
   });
+  protected readonly composerCommands = computed<SlashCommandOption[]>(() => {
+    const active = this.activeSession();
+    if (active?.commands?.length) {
+      return active.commands;
+    }
+    const targetEngine = active?.engineId ?? this.selectedEngineId();
+    if (this.engineCatalogForId() === targetEngine) {
+      return this.engineCommands();
+    }
+    return [];
+  });
   protected readonly selectedModel = signal('default');
   protected readonly initializing = signal(true);
   protected readonly initStatus = signal('Starting Morse...');
@@ -202,6 +243,13 @@ export class App implements OnInit, OnDestroy {
   protected readonly previewingImage = signal<{ src: string; name: string } | null>(
     null,
   );
+  protected readonly compactConfirm = signal<{
+    instructions?: string;
+    engineName: string;
+    supported: boolean;
+  } | null>(null);
+  protected readonly keysModalOpen = signal(false);
+  protected readonly expandedCompactionId = signal<string | null>(null);
   private readonly runStartedAtBySession = signal<Record<string, number>>({});
   private readonly runBaselineCharsBySession = signal<Record<string, number>>(
     {},
@@ -396,6 +444,8 @@ export class App implements OnInit, OnDestroy {
 
   protected onSelectEngine(engineId: string): void {
     this.selectedEngineId.set(engineId);
+    this.selectedMode.set(undefined);
+    this.selectedThinking.set(undefined);
     this.errorMessage.set(null);
     const activeTab = this.activeTabId();
     if (activeTab?.startsWith(DRAFT_TAB_PREFIX)) {
@@ -470,6 +520,11 @@ export class App implements OnInit, OnDestroy {
         return;
       }
       this.activeSession.set(detail);
+      this.applyQueueState({
+        sessionId: detail.id,
+        queue: detail.queue ?? [],
+        ...(detail.queuePaused ? { paused: detail.queuePaused } : {}),
+      });
       this.streaming.set(Boolean(detail.streaming));
       this.setSessionStreaming(id, Boolean(detail.streaming));
       if (detail.streaming) {
@@ -802,8 +857,10 @@ export class App implements OnInit, OnDestroy {
             ? { attachments: payload.attachments }
             : {}),
           model: this.selectedModel(),
-          ...(this.selectedMode() ? { mode: this.selectedMode() } : {}),
-          ...(this.selectedThinking()
+          ...(this.modes().length > 0 && this.selectedMode()
+            ? { mode: this.selectedMode() }
+            : {}),
+          ...(this.thinkingLevels().length > 0 && this.selectedThinking()
             ? { thinkingLevel: this.selectedThinking() }
             : {}),
         });
@@ -933,6 +990,215 @@ export class App implements OnInit, OnDestroy {
 
   protected closeImagePreview(): void {
     this.previewingImage.set(null);
+  }
+
+  protected onCompactRequest(instructions?: string): void {
+    const active = this.activeSession();
+    if (!active) {
+      this.errorMessage.set(
+        'Start a conversation first — a draft has no context to compact.',
+      );
+      return;
+    }
+    const supported =
+      active.engineId === 'opencode' ||
+      this.composerCommands().some((cmd) => cmd.name === 'compact');
+    this.compactConfirm.set({
+      instructions,
+      engineName: this.activeEngineLabel() || active.engineId,
+      supported,
+    });
+  }
+
+  protected cancelCompactConfirm(): void {
+    this.compactConfirm.set(null);
+  }
+
+  protected async confirmCompact(): Promise<void> {
+    const pending = this.compactConfirm();
+    this.compactConfirm.set(null);
+    if (!pending) return;
+    if (!pending.supported) {
+      this.errorMessage.set(
+        `${pending.engineName} does not expose compaction over ACP yet.`,
+      );
+      return;
+    }
+    const active = this.activeSession();
+    if (!active) return;
+    if (this.streaming()) {
+      try {
+        const state = await this.api.enqueuePrompt(active.id, {
+          text: 'Compact context',
+          compaction: pending.instructions
+            ? { instructions: pending.instructions }
+            : {},
+        });
+        this.applyQueueState(state);
+      } catch (error) {
+        this.errorMessage.set(
+          extractApiErrorMessage(error, 'Failed to queue compaction'),
+        );
+      }
+      return;
+    }
+    this.errorMessage.set(null);
+    this.streaming.set(true);
+    this.setSessionStreaming(active.id, true);
+    this.startSessionRunClock(active.id, active.messages);
+    this.activity.set({
+      sessionId: active.id,
+      status: 'thinking',
+      detail: 'Compacting context',
+    });
+    try {
+      await this.api.compactSession(active.id, pending.instructions);
+    } catch (error) {
+      this.streaming.set(false);
+      this.activity.set(null);
+      this.setSessionStreaming(active.id, false);
+      this.stopSessionRunClock(active.id);
+      this.errorMessage.set(
+        extractApiErrorMessage(error, 'Failed to compact session'),
+      );
+    }
+  }
+
+  private applyQueueState(state: SessionQueueState): void {
+    this.queuesBySession.update((current) => {
+      const next = new Map(current);
+      if (state.queue.length === 0 && !state.paused) {
+        next.delete(state.sessionId);
+      } else {
+        next.set(state.sessionId, state);
+      }
+      return next;
+    });
+  }
+
+  protected async onQueuePrompt(payload: ComposerSubmitEvent): Promise<void> {
+    const active = this.activeSession();
+    if (
+      !active ||
+      active.id.startsWith(DRAFT_TAB_PREFIX) ||
+      active.id.startsWith(PENDING_SESSION_PREFIX)
+    ) {
+      return;
+    }
+    this.errorMessage.set(null);
+    const chosenModel = this.selectedModel();
+    const chosenMode = this.selectedMode();
+    const chosenThinking = this.selectedThinking();
+    try {
+      const state = await this.api.enqueuePrompt(active.id, {
+        text: payload.text,
+        ...(payload.attachments.length > 0
+          ? { attachments: payload.attachments }
+          : {}),
+        ...(chosenModel && chosenModel !== 'default'
+          ? { model: chosenModel }
+          : {}),
+        ...(this.modes().length > 0 && chosenMode ? { mode: chosenMode } : {}),
+        ...(this.thinkingLevels().length > 0 && chosenThinking
+          ? { thinkingLevel: chosenThinking }
+          : {}),
+      });
+      this.applyQueueState(state);
+    } catch (error) {
+      this.errorMessage.set(
+        extractApiErrorMessage(error, 'Failed to queue prompt'),
+      );
+    }
+  }
+
+  protected async onRemoveQueued(itemId: string): Promise<void> {
+    const active = this.activeSession();
+    if (!active) return;
+    try {
+      const state = await this.api.removeQueuedPrompt(active.id, itemId);
+      this.applyQueueState(state);
+    } catch (error) {
+      this.errorMessage.set(
+        extractApiErrorMessage(error, 'Failed to remove queued item'),
+      );
+    }
+  }
+
+  protected async onReorderQueue(event: {
+    itemId: string;
+    targetId: string;
+  }): Promise<void> {
+    const active = this.activeSession();
+    if (!active) return;
+    try {
+      const state = await this.api.reorderQueue(active.id, event);
+      this.applyQueueState(state);
+    } catch (error) {
+      this.errorMessage.set(
+        extractApiErrorMessage(error, 'Failed to reorder queue'),
+      );
+    }
+  }
+
+  protected async onSendQueuedNow(itemId: string): Promise<void> {
+    const active = this.activeSession();
+    if (!active) return;
+    this.errorMessage.set(null);
+    try {
+      const state = await this.api.sendQueuedNow(active.id, itemId);
+      this.applyQueueState(state);
+    } catch (error) {
+      this.errorMessage.set(
+        extractApiErrorMessage(error, 'Failed to send queued item'),
+      );
+    }
+  }
+
+  protected async onContinueQueue(): Promise<void> {
+    const active = this.activeSession();
+    if (!active) return;
+    this.errorMessage.set(null);
+    try {
+      const state = await this.api.continueQueue(active.id);
+      this.applyQueueState(state);
+    } catch (error) {
+      this.errorMessage.set(
+        extractApiErrorMessage(error, 'Failed to continue queue'),
+      );
+    }
+  }
+
+  protected async onContinueInterruptedAnswer(): Promise<void> {
+    const active = this.activeSession();
+    if (!active) return;
+    this.errorMessage.set(null);
+    try {
+      const state = await this.api.continueInterruptedAnswer(active.id);
+      this.applyQueueState(state);
+    } catch (error) {
+      this.errorMessage.set(
+        extractApiErrorMessage(error, 'Failed to continue answer'),
+      );
+    }
+  }
+
+  protected openKeysModal(): void {
+    this.keysModalOpen.set(true);
+  }
+
+  protected closeKeysModal(): void {
+    this.keysModalOpen.set(false);
+  }
+
+  protected toggleCompaction(id: string): void {
+    this.expandedCompactionId.update((cur) => (cur === id ? null : id));
+  }
+
+  protected formatCompactTokens(tokens: number): string {
+    if (tokens >= 1000) {
+      return `${(tokens / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+    }
+    return String(Math.round(tokens));
   }
 
   protected renderMessageHtml(text: string): string {
@@ -1364,6 +1630,8 @@ export class App implements OnInit, OnDestroy {
       this.engineModels.set([]);
       this.engineModes.set([]);
       this.engineThinkingLevels.set([]);
+      this.engineCommands.set([]);
+      this.engineCommands.set([]);
     }
     try {
       const response = await this.api.getEngineModels(engineId);
@@ -1412,6 +1680,7 @@ export class App implements OnInit, OnDestroy {
         label: t.name,
       }));
       this.engineThinkingLevels.set(thinkingOpts);
+      this.engineCommands.set(response.commands ?? []);
       if (!this.activeSession()?.currentThinkingLevel) {
         if (response.currentThinkingLevel) {
           this.selectedThinking.set(response.currentThinkingLevel);
@@ -1429,6 +1698,7 @@ export class App implements OnInit, OnDestroy {
       this.engineModels.set([]);
       this.engineModes.set([]);
       this.engineThinkingLevels.set([]);
+      this.engineCommands.set([]);
       this.errorMessage.set(
         extractApiErrorMessage(error, 'Failed to load engine models'),
       );
@@ -1472,11 +1742,15 @@ export class App implements OnInit, OnDestroy {
             streaming: isStreaming,
           });
         }
-        if (!isStreaming && this.streaming()) {
+        if (isStreaming && !this.streaming()) {
+          this.streaming.set(true);
+        } else if (!isStreaming && this.streaming()) {
           this.streaming.set(false);
           this.activity.set(null);
         }
       }
+    } else if (event.type === 'session/queue') {
+      this.applyQueueState(event.state);
     } else if (event.type === 'session/deleted') {
       this.sessions.update((list) => list.filter((s) => s.id !== event.id));
       if (this.openTabIds().includes(event.id)) {
@@ -1560,6 +1834,14 @@ export class App implements OnInit, OnDestroy {
             this.activeSession.update((current) =>
               current && current.id === id
                 ? { ...current, usage: event.usage }
+                : current,
+            );
+          } else if (event.type === 'session/queue') {
+            this.applyQueueState(event.state);
+          } else if (event.type === 'commands') {
+            this.activeSession.update((current) =>
+              current && current.id === id
+                ? { ...current, commands: event.commands }
                 : current,
             );
           } else if (event.type === 'turn/done') {

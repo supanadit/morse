@@ -8,6 +8,7 @@ import {
   type EngineSessionOptions,
   type EngineSessionSummary,
 } from '@morse/core';
+import type { SlashCommandOption } from '@morse/protocol';
 import { AcpClient } from './acp-client.js';
 import { AcpSession } from './acp-session.js';
 import type {
@@ -28,6 +29,7 @@ export abstract class AcpEngine extends EngineCLI {
   private client?: AcpClient;
   private unsubscribeUpdates?: () => void;
   private readonly sessions = new Map<string, AcpSession>();
+  private readonly sessionCommands = new Map<string, SlashCommandOption[]>();
   private readonly loadingReplays = new Map<string, EngineEvent[]>();
   private readonly listeners = new Set<(event: EngineEvent) => void>();
   protected readonly authMethodId?: string;
@@ -192,6 +194,9 @@ export abstract class AcpEngine extends EngineCLI {
       initResult,
       thinkingLevels,
     );
+    const commands =
+      this.sessionCommands.get(sessionId) ??
+      extractCommandsFromEvents(replayEvents);
     const session = new AcpSession(sessionId, cwd, this, client, {
       supportsClose,
       models,
@@ -202,8 +207,12 @@ export abstract class AcpEngine extends EngineCLI {
       thinkingLevels,
       currentThinkingLevel,
       thinkingConfigId,
+      commands,
       replayEvents,
-      onClose: () => this.sessions.delete(sessionId),
+      onClose: () => {
+        this.sessions.delete(sessionId);
+        this.sessionCommands.delete(sessionId);
+      },
     });
     this.sessions.set(sessionId, session);
     return session;
@@ -212,6 +221,11 @@ export abstract class AcpEngine extends EngineCLI {
   private handleSessionUpdate(params: AcpSessionUpdateParams | undefined): void {
     if (!params?.sessionId) {
       return;
+    }
+
+    const parsedCommands = extractAvailableCommands(params.update);
+    if (parsedCommands) {
+      this.sessionCommands.set(params.sessionId, parsedCommands);
     }
 
     const event: EngineEvent = {
@@ -227,12 +241,70 @@ export abstract class AcpEngine extends EngineCLI {
     }
 
     const session = this.sessions.get(params.sessionId);
+    if (session && parsedCommands) {
+      session.setCommands(parsedCommands);
+    }
     session?.dispatchUpdate(params.update);
 
     for (const listener of [...this.listeners]) {
       listener(event);
     }
   }
+}
+
+export function extractAvailableCommands(
+  update: unknown,
+): SlashCommandOption[] | undefined {
+  if (!update || typeof update !== 'object') {
+    return undefined;
+  }
+  const record = update as Record<string, unknown>;
+  if (record['sessionUpdate'] !== 'available_commands_update') {
+    return undefined;
+  }
+  const rawList = record['availableCommands'];
+  if (!Array.isArray(rawList)) {
+    return undefined;
+  }
+  const result: SlashCommandOption[] = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const entry = item as Record<string, unknown>;
+    const name = typeof entry['name'] === 'string' ? entry['name'].trim() : '';
+    if (!name) continue;
+    const description =
+      typeof entry['description'] === 'string' && entry['description'].trim()
+        ? entry['description'].trim()
+        : undefined;
+    const input =
+      entry['input'] && typeof entry['input'] === 'object'
+        ? (entry['input'] as Record<string, unknown>)
+        : undefined;
+    const inputHint =
+      typeof input?.['hint'] === 'string' && input['hint'].trim()
+        ? input['hint'].trim()
+        : undefined;
+    result.push({
+      name,
+      ...(description ? { description } : {}),
+      ...(inputHint ? { inputHint } : {}),
+    });
+  }
+  return result;
+}
+
+function extractCommandsFromEvents(
+  events?: EngineEvent[],
+): SlashCommandOption[] | undefined {
+  if (!events?.length) return undefined;
+  let latest: SlashCommandOption[] | undefined;
+  for (const event of events) {
+    const parsed = extractAvailableCommands(event.payload);
+    if (parsed) {
+      latest = parsed;
+    }
+  }
+  return latest;
 }
 
 function extractModels(

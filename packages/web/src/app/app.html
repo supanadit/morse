@@ -149,6 +149,40 @@
                 }
 
                 @for (message of session.messages; track message.id; let isLast = $last) {
+                  @if (message.role === 'compaction') {
+                    <div class="compaction">
+                      <button
+                        type="button"
+                        class="compaction-sep"
+                        [title]="
+                          message.text
+                            ? expandedCompactionId() === message.id
+                              ? 'Hide compaction summary'
+                              : 'Show compaction summary'
+                            : 'Context compacted at this point'
+                        "
+                        (click)="toggleCompaction(message.id)"
+                      >
+                        <span class="sep-line" aria-hidden="true"></span>
+                        <span class="sep-label">⚡ Compacted</span>
+                        @if (message.tokensBefore) {
+                          <span class="sep-tokens"
+                            >~{{ formatCompactTokens(message.tokensBefore) }} tokens folded</span
+                          >
+                        }
+                        <span class="sep-line" aria-hidden="true"></span>
+                        @if (formatMessageTime(message.createdAt); as clock) {
+                          <span class="sep-stamp">{{ clock }}</span>
+                        }
+                      </button>
+                      @if (expandedCompactionId() === message.id && message.text) {
+                        <div
+                          class="compaction-summary md-content"
+                          [innerHTML]="renderMessageHtml(message.text)"
+                        ></div>
+                      }
+                    </div>
+                  } @else {
                   <article
                     class="message"
                     [class.user]="message.role === 'user'"
@@ -261,6 +295,7 @@
                       </div>
                     }
                   </article>
+                  }
                 } @empty {
                   @if (!streaming()) {
                     <div class="empty-transcript">
@@ -364,6 +399,7 @@
               [selectedModel]="selectedModel()"
               [thinkingLevels]="thinkingLevels()"
               [selectedThinking]="selectedThinking()"
+              [commands]="composerCommands()"
               [engineLabel]="activeEngineLabel()"
               [engineCapabilities]="activeEngineCapabilities()"
               [workspaceLabel]="activeWorkspaceLabel()"
@@ -375,13 +411,24 @@
               [baselineChars]="activeBaselineChars()"
               [disabled]="composerDisabled()"
               [streaming]="streaming()"
+              [queue]="activeQueue()"
+              [queuePaused]="activeQueuePaused()"
               (engineChange)="onSelectEngine($event)"
               (modeChange)="onModeChange($event)"
               (modelChange)="onModelChange($event)"
               (thinkingChange)="onThinkingChange($event)"
               (submitPrompt)="onSubmitPrompt($event)"
+              (queuePrompt)="onQueuePrompt($event)"
+              (queueRemove)="onRemoveQueued($event)"
+              (queueReorder)="onReorderQueue($event)"
+              (queueSendNow)="onSendQueuedNow($event)"
+              (queueContinue)="onContinueQueue()"
+              (queueContinueAnswer)="onContinueInterruptedAnswer()"
               (abortTurn)="onAbortTurn()"
               (previewImage)="openImagePreview($event)"
+              (newSessionRequest)="onNewSession(selectedCwd())"
+              (compactRequest)="onCompactRequest($event)"
+              (keysRequest)="openKeysModal()"
             />
           }
         </div>
@@ -427,6 +474,96 @@
           </button>
         </div>
         <img [src]="img.src" [alt]="img.name" class="lightbox-img" />
+      </div>
+    </div>
+  }
+
+  @if (compactConfirm(); as req) {
+    <div
+      class="image-lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Compact context"
+      (click)="cancelCompactConfirm()"
+    >
+      <div class="lightbox-card modal-card" (click)="$event.stopPropagation()">
+        <div class="lightbox-header">
+          <span class="lightbox-title">Compact conversation context?</span>
+          <button
+            type="button"
+            class="lightbox-close"
+            aria-label="Close"
+            (click)="cancelCompactConfirm()"
+          >
+            ×
+          </button>
+        </div>
+        <div class="modal-body">
+          @if (req.supported) {
+            <p>
+              This will ask <strong>{{ req.engineName }}</strong> to summarize
+              earlier messages in this session to free up context window space.
+            </p>
+            @if (req.instructions) {
+              <p class="modal-note">Instructions: “{{ req.instructions }}”</p>
+            }
+          } @else {
+            <p>
+              <strong>{{ req.engineName }}</strong> does not expose a compaction
+              command over ACP in this session. Use its native CLI/TUI if you
+              need to compact this session manually.
+            </p>
+          }
+        </div>
+        <div class="modal-actions">
+          <button
+            type="button"
+            class="modal-btn"
+            (click)="cancelCompactConfirm()"
+          >
+            Cancel
+          </button>
+          @if (req.supported) {
+            <button
+              type="button"
+              class="modal-btn primary"
+              (click)="confirmCompact()"
+            >
+              Compact
+            </button>
+          }
+        </div>
+      </div>
+    </div>
+  }
+
+  @if (keysModalOpen()) {
+    <div
+      class="image-lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Keyboard shortcuts"
+      (click)="closeKeysModal()"
+    >
+      <div class="lightbox-card modal-card" (click)="$event.stopPropagation()">
+        <div class="lightbox-header">
+          <span class="lightbox-title">Keyboard shortcuts</span>
+          <button
+            type="button"
+            class="lightbox-close"
+            aria-label="Close"
+            (click)="closeKeysModal()"
+          >
+            ×
+          </button>
+        </div>
+        <div class="modal-body keys-grid">
+          <div class="key-row"><kbd>Enter</kbd><span>Send prompt / pick slash command</span></div>
+          <div class="key-row"><kbd>Shift+Enter</kbd><span>New line in composer</span></div>
+          <div class="key-row"><kbd>Ctrl+K</kbd><span>Search sessions or projects</span></div>
+          <div class="key-row"><kbd>/</kbd><span>Open slash command palette</span></div>
+          <div class="key-row"><kbd>Esc</kbd><span>Close palette or modal</span></div>
+        </div>
       </div>
     </div>
   }

@@ -28,7 +28,10 @@ import {
 } from '@morse/core';
 import type {
   CreateSessionRequest,
+  EnqueuePromptRequest,
   PromptAttachment,
+  QueuePauseReason,
+  QueuedPromptItem,
   ReconcileEngineSummary,
   ReconcileSessionsResponse,
   RenameSessionRequest,
@@ -37,6 +40,7 @@ import type {
   SessionDetail,
   SessionMessage,
   SessionMessagesPage,
+  SessionQueueState,
   SessionSummary,
   SessionTraceStep,
   SessionTurnSummary,
@@ -47,12 +51,14 @@ import type {
   TraceStepStatus,
 } from '@morse/protocol';
 import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Subject, type Observable } from 'rxjs';
 import { EnginesService } from '../engines/engines.service.js';
 
 export const SESSION_STORE = Symbol('SESSION_STORE');
+export const QUEUES_FILE = Symbol('QUEUES_FILE');
 
 interface SavedUserAttachmentEntry {
   userIndex: number;
@@ -100,15 +106,31 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     string,
     SavedUserAttachmentEntry[]
   >();
+  private readonly queueStates = new Map<
+    string,
+    { queue: QueuedPromptItem[]; paused?: QueuePauseReason }
+  >();
+  private readonly queueStopRequested = new Set<string>();
+  private readonly queueDispatching = new Set<string>();
+  private readonly compactingSessions = new Set<string>();
+  private readonly queuesFilePath?: string;
+  private persistQueueChain: Promise<void> = Promise.resolve();
+  private shuttingDown = false;
   private reconcileInFlight?: Promise<ReconcileSessionsResponse>;
 
   constructor(
     private readonly enginesService: EnginesService,
     @Optional() @Inject(SESSION_STORE) store?: SessionStore,
+    @Optional() @Inject(QUEUES_FILE) queuesFile?: string,
   ) {
     this.store = store ?? new FileSessionStore(morseSessionsDir());
-    if (!store) {
+    if (queuesFile) {
+      this.queuesFilePath = queuesFile;
+      this.loadQueuesSync();
+    } else if (!store) {
       this.attachmentsDir = join(morseDataDir(), 'attachments');
+      this.queuesFilePath = join(morseDataDir(), 'composer-queues.json');
+      this.loadQueuesSync();
     }
   }
 
@@ -166,6 +188,16 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   ): Promise<SessionDetail> {
     const managed = await this.ensureHotSession(id);
     await this.refreshHotSessionFromDisk(managed);
+    const qState = this.queueStates.get(id);
+    if (
+      qState &&
+      qState.queue.length > 0 &&
+      !qState.paused &&
+      !managed.streaming &&
+      !this.compactingSessions.has(id)
+    ) {
+      void this.drainQueue(id);
+    }
     return this.toDetail(managed, options);
   }
 
@@ -408,7 +440,9 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         desiredModel &&
         desiredModel !== 'default' &&
         desiredModel !== engineSession.currentModelId &&
-        engineSession.setModel
+        engineSession.setModel &&
+        (engineSession.models.length === 0 ||
+          engineSession.models.some((m) => m.id === desiredModel))
       ) {
         await engineSession.setModel(desiredModel);
       }
@@ -417,7 +451,8 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       if (
         desiredMode &&
         desiredMode !== engineSession.currentModeId &&
-        engineSession.setMode
+        engineSession.setMode &&
+        engineSession.modes.some((m) => m.id === desiredMode)
       ) {
         await engineSession.setMode(desiredMode);
       }
@@ -426,7 +461,8 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       if (
         desiredThinking &&
         desiredThinking !== engineSession.currentThinkingLevel &&
-        engineSession.setThinkingLevel
+        engineSession.setThinkingLevel &&
+        engineSession.thinkingLevels.some((t) => t.id === desiredThinking)
       ) {
         await engineSession.setThinkingLevel(desiredThinking);
       }
@@ -436,6 +472,11 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         managed.streaming = false;
         this.emitActivity(managed, { sessionId: id, status: 'idle' });
         this.emitSessionUpsert(managed);
+        if (this.queueStopRequested.delete(id)) {
+          this.pauseQueue(id, 'stopped');
+        } else {
+          this.pauseQueue(id, 'failed');
+        }
       }
       throw error;
     }
@@ -476,6 +517,28 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
           }
         }
         managed.record.updatedAt = Date.now();
+        if (rawText.trimStart().startsWith('/compact')) {
+          const local = await this.enginesService.readSessionHistory?.(
+            managed.record.engineRef.engine,
+            managed.record.engineRef.sessionId,
+            { file: managed.record.engineRef.file, cwd: managed.record.cwd },
+          );
+          if (local) {
+            const knownIds = new Set(managed.messages.map((m) => m.id));
+            for (const msg of local.messages) {
+              if (msg.role === 'compaction' && !knownIds.has(msg.id)) {
+                managed.messages.push(msg);
+                managed.events$.next({
+                  type: 'session/message',
+                  data: cloneMessage(msg),
+                });
+              }
+            }
+            if (local.usage) {
+              managed.usage = { ...managed.usage, ...local.usage };
+            }
+          }
+        }
         managed.record.messageCount = managed.messages.length;
         await this.store.write(managed.record);
         this.emitUsage(managed);
@@ -485,9 +548,13 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
           type: 'turn/done',
           data: { sessionId: id },
         });
+        this.queueStopRequested.delete(id);
+        if (!this.queueStates.get(id)?.paused) {
+          void this.drainQueue(id);
+        }
       })
       .catch((error: unknown) => {
-        if (managed.turnSeq !== myTurn) {
+        if (this.shuttingDown || managed.turnSeq !== myTurn) {
           return;
         }
         managed.activeAssistantMessageId = undefined;
@@ -501,13 +568,146 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
           type: 'turn/error',
           data: { sessionId: id, message },
         });
+        if (this.queueStopRequested.delete(id)) {
+          this.pauseQueue(id, 'stopped');
+        } else {
+          this.pauseQueue(id, 'failed');
+        }
       });
 
     return userMessage;
   }
 
+  async compactSession(
+    id: string,
+    instructions?: string,
+  ): Promise<{ started: boolean }> {
+    const managed = await this.ensureHotSession(id);
+    if (managed.record.engineRef.engine === 'pi') {
+      throw new BadRequestException('Pi does not expose compaction over ACP.');
+    }
+    if (managed.streaming) {
+      throw new BadRequestException(
+        'Cannot compact while a turn is currently running.',
+      );
+    }
+    if (!managed.engineSession) {
+      throw new NotFoundException(`Session has no active engine: ${id}`);
+    }
+
+    const myTurn = (managed.turnSeq ?? 0) + 1;
+    managed.turnSeq = myTurn;
+    managed.streaming = true;
+    this.compactingSessions.add(id);
+    managed.activeAssistantMessageId = undefined;
+    managed.activeUserMessageId = undefined;
+    managed.turnStartedAtMs = Date.now();
+    this.emitActivity(managed, {
+      sessionId: id,
+      status: 'thinking',
+      detail: 'Compacting context',
+    });
+    this.emitSessionUpsert(managed);
+
+    const trimmed = instructions?.trim();
+    const promptText = trimmed ? `/compact ${trimmed}` : '/compact';
+
+    void managed.engineSession
+      .prompt(promptText)
+      .then(async () => {
+        if (managed.turnSeq !== myTurn) return;
+        const assistantId = managed.activeAssistantMessageId;
+        managed.activeAssistantMessageId = undefined;
+        managed.streaming = false;
+
+        let emittedCompaction = false;
+        const local = await this.enginesService.readSessionHistory?.(
+          managed.record.engineRef.engine,
+          managed.record.engineRef.sessionId,
+          { file: managed.record.engineRef.file, cwd: managed.record.cwd },
+        );
+        if (local) {
+          const knownIds = new Set(managed.messages.map((m) => m.id));
+          for (const msg of local.messages) {
+            if (msg.role === 'compaction' && !knownIds.has(msg.id)) {
+              managed.messages.push(msg);
+              managed.events$.next({
+                type: 'session/message',
+                data: cloneMessage(msg),
+              });
+              emittedCompaction = true;
+            }
+          }
+          if (local.usage) {
+            managed.usage = { ...managed.usage, ...local.usage };
+          }
+        }
+
+        if (!emittedCompaction && assistantId) {
+          const idx = managed.messages.findIndex((m) => m.id === assistantId);
+          if (idx !== -1) {
+            const existing = managed.messages[idx];
+            if (existing) {
+              const compacted: SessionMessage = {
+                id: existing.id,
+                role: 'compaction',
+                text: existing.text,
+                createdAt: existing.createdAt,
+              };
+              managed.messages[idx] = compacted;
+              managed.events$.next({
+                type: 'session/message',
+                data: cloneMessage(compacted),
+              });
+            }
+          }
+        }
+
+        managed.record.updatedAt = Date.now();
+        managed.record.messageCount = managed.messages.length;
+        await this.store.write(managed.record);
+        this.emitUsage(managed);
+        this.emitActivity(managed, { sessionId: id, status: 'idle' });
+        this.emitSessionUpsert(managed);
+        managed.events$.next({
+          type: 'turn/done',
+          data: { sessionId: id },
+        });
+        this.compactingSessions.delete(id);
+        this.queueStopRequested.delete(id);
+        if (!this.queueStates.get(id)?.paused) {
+          void this.drainQueue(id);
+        }
+      })
+      .catch((error: unknown) => {
+        if (this.shuttingDown || managed.turnSeq !== myTurn) return;
+        managed.activeAssistantMessageId = undefined;
+        managed.streaming = false;
+        this.compactingSessions.delete(id);
+        this.emitActivity(managed, { sessionId: id, status: 'idle' });
+        this.emitSessionUpsert(managed);
+        const message =
+          error instanceof Error ? error.message : 'Compaction failed';
+        managed.events$.next({
+          type: 'turn/error',
+          data: { sessionId: id, message },
+        });
+        if (this.queueStopRequested.delete(id)) {
+          this.pauseQueue(id, 'stopped');
+        } else {
+          this.pauseQueue(id, 'failed');
+        }
+      });
+
+    return { started: true };
+  }
+
   async abortSession(id: string): Promise<void> {
     const managed = this.requireHotSession(id);
+    if (managed.streaming) {
+      this.queueStopRequested.add(id);
+      this.pauseQueue(id, 'stopped');
+    }
     managed.streaming = false;
     this.finalizeRunningSteps(managed, 'failed');
     this.emitActivity(managed, { sessionId: id, status: 'idle' });
@@ -565,6 +765,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
 
     await this.store.remove(id);
     await this.removeSavedUserAttachments(id);
+    this.forgetQueue(id);
     this.globalEvents$.next({
       type: 'session/deleted',
       data: { id },
@@ -595,6 +796,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       }
       await this.store.remove(record.id);
       await this.removeSavedUserAttachments(record.id);
+      this.forgetQueue(record.id);
       deletedIds.push(record.id);
       this.globalEvents$.next({
         type: 'session/deleted',
@@ -615,10 +817,12 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    this.shuttingDown = true;
     this.globalEvents$.complete();
     await Promise.all(
       [...this.sessions.keys()].map((id) => this.closeHotSession(id)),
     );
+    await this.persistQueueChain;
   }
 
   private emitSessionUpsert(managed: ManagedSession): void {
@@ -1025,6 +1229,20 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       currentThinkingLevel:
         managed.engineSession?.currentThinkingLevel ??
         managed.currentThinkingLevel,
+      commands:
+        managed.engineSession && managed.engineSession.commands.length > 0
+          ? [...managed.engineSession.commands]
+          : (this.enginesService.getCachedCommands?.(
+              managed.record.engineRef.engine,
+            ) ?? []),
+      ...(() => {
+        const q = this.queueStates.get(managed.record.id);
+        if (!q || (q.queue.length === 0 && !q.paused)) return {};
+        return {
+          queue: q.queue.map((item) => ({ ...item })),
+          ...(q.paused ? { queuePaused: q.paused } : {}),
+        };
+      })(),
     };
   }
 
@@ -1150,6 +1368,19 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       managed.events$.next({
         type: event.type,
         data: event,
+      });
+      return;
+    }
+
+    if (updateKind === 'available_commands_update') {
+      const commands = managed.engineSession?.commands ?? [];
+      this.enginesService.cacheEngineCommands?.(
+        managed.record.engineRef.engine,
+        commands,
+      );
+      managed.events$.next({
+        type: 'commands',
+        data: { commands },
       });
       return;
     }
@@ -1302,6 +1533,364 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       }
       userIdx += 1;
     }
+  }
+
+  getQueueState(sessionId: string): SessionQueueState {
+    const state = this.queueStates.get(sessionId);
+    return {
+      sessionId,
+      queue: state ? state.queue.map((item) => ({ ...item })) : [],
+      ...(state?.paused ? { paused: state.paused } : {}),
+    };
+  }
+
+  async enqueuePrompt(
+    id: string,
+    dto: EnqueuePromptRequest,
+  ): Promise<SessionQueueState> {
+    const rawText = dto.text?.trim() ?? '';
+    const attachments = dto.attachments ?? [];
+    if (!rawText && attachments.length === 0 && !dto.compaction) {
+      throw new BadRequestException('text, attachments, or compaction is required');
+    }
+
+    const state = this.getOrCreateQueueState(id);
+    const item: QueuedPromptItem = {
+      id: randomUUID(),
+      text: dto.compaction ? 'Compact context' : (dto.text ?? ''),
+      ...(attachments.length > 0 ? { attachments } : {}),
+      ...(dto.compaction ? { compaction: dto.compaction } : {}),
+      ...(dto.model ? { model: dto.model } : {}),
+      ...(dto.mode ? { mode: dto.mode } : {}),
+      ...(dto.thinkingLevel ? { thinkingLevel: dto.thinkingLevel } : {}),
+      createdAt: new Date().toISOString(),
+    };
+    state.queue.push(item);
+    this.emitQueueState(id);
+    this.persistQueues();
+
+    const managed = this.sessions.get(id);
+    if (
+      !state.paused &&
+      !this.compactingSessions.has(id) &&
+      managed &&
+      !managed.streaming
+    ) {
+      void this.drainQueue(id);
+    }
+    return this.getQueueState(id);
+  }
+
+  removeQueuedPrompt(id: string, itemId: string): SessionQueueState {
+    const state = this.queueStates.get(id);
+    if (!state) {
+      return this.getQueueState(id);
+    }
+    const next = state.queue.filter((item) => item.id !== itemId);
+    if (next.length === state.queue.length) {
+      return this.getQueueState(id);
+    }
+    state.queue = next;
+    if (next.length === 0) {
+      state.paused = undefined;
+      this.queueStates.delete(id);
+    }
+    this.emitQueueState(id);
+    this.persistQueues();
+    return this.getQueueState(id);
+  }
+
+  reorderQueue(
+    id: string,
+    itemId: string,
+    targetId: string,
+  ): SessionQueueState {
+    const state = this.queueStates.get(id);
+    if (!state || itemId === targetId) {
+      return this.getQueueState(id);
+    }
+    const from = state.queue.findIndex((item) => item.id === itemId);
+    const to = state.queue.findIndex((item) => item.id === targetId);
+    if (from === -1 || to === -1) {
+      return this.getQueueState(id);
+    }
+    const [moved] = state.queue.splice(from, 1);
+    if (!moved) {
+      return this.getQueueState(id);
+    }
+    const target = state.queue.findIndex((item) => item.id === targetId);
+    state.queue.splice(from < to ? target + 1 : target, 0, moved);
+    this.emitQueueState(id);
+    this.persistQueues();
+    return this.getQueueState(id);
+  }
+
+  async sendQueuedNow(id: string, itemId: string): Promise<SessionQueueState> {
+    if (this.compactingSessions.has(id)) {
+      return this.getQueueState(id);
+    }
+    const state = this.queueStates.get(id);
+    if (!state) {
+      return this.getQueueState(id);
+    }
+    const index = state.queue.findIndex((item) => item.id === itemId);
+    if (index === -1) {
+      return this.getQueueState(id);
+    }
+    const [item] = state.queue.splice(index, 1);
+    if (!item) {
+      return this.getQueueState(id);
+    }
+    state.paused = undefined;
+    if (state.queue.length === 0) {
+      this.queueStates.delete(id);
+    }
+    this.emitQueueState(id);
+    this.persistQueues();
+
+    const managed = await this.ensureHotSession(id);
+    if (managed.streaming) {
+      this.queueStopRequested.delete(id);
+      managed.turnSeq = (managed.turnSeq ?? 0) + 1;
+      managed.streaming = false;
+      this.finalizeRunningSteps(managed, 'failed');
+      this.emitActivity(managed, { sessionId: id, status: 'idle' });
+      this.emitSessionUpsert(managed);
+      try {
+        await managed.engineSession?.abort();
+      } catch {
+        // Best-effort abort before sending queued override
+      }
+    }
+
+    try {
+      await this.dispatchQueueItem(id, item);
+    } catch {
+      const current = this.getOrCreateQueueState(id);
+      current.queue.splice(Math.min(index, current.queue.length), 0, item);
+      current.paused = 'failed';
+      this.emitQueueState(id);
+      this.persistQueues();
+    }
+    return this.getQueueState(id);
+  }
+
+  async continueQueue(id: string): Promise<SessionQueueState> {
+    const state = this.queueStates.get(id);
+    if (state) {
+      state.paused = undefined;
+      if (state.queue.length === 0) {
+        this.queueStates.delete(id);
+      }
+      this.emitQueueState(id);
+      this.persistQueues();
+    }
+    await this.drainQueue(id);
+    return this.getQueueState(id);
+  }
+
+  async continueInterruptedAnswer(id: string): Promise<SessionQueueState> {
+    const state = this.queueStates.get(id);
+    if (state) {
+      state.paused = undefined;
+      if (state.queue.length === 0) {
+        this.queueStates.delete(id);
+      }
+      this.emitQueueState(id);
+      this.persistQueues();
+    }
+    await this.sendPrompt(id, {
+      text: 'Continue from where you stopped.',
+    });
+    return this.getQueueState(id);
+  }
+
+  resumeQueue(id: string): SessionQueueState {
+    const state = this.queueStates.get(id);
+    if (state && state.paused !== undefined) {
+      state.paused = undefined;
+      if (state.queue.length === 0) {
+        this.queueStates.delete(id);
+      }
+      this.emitQueueState(id);
+      this.persistQueues();
+    }
+    return this.getQueueState(id);
+  }
+
+  private getOrCreateQueueState(sessionId: string): {
+    queue: QueuedPromptItem[];
+    paused?: QueuePauseReason;
+  } {
+    let state = this.queueStates.get(sessionId);
+    if (!state) {
+      state = { queue: [] };
+      this.queueStates.set(sessionId, state);
+    }
+    return state;
+  }
+
+  private pauseQueue(sessionId: string, reason: QueuePauseReason): void {
+    const state = this.queueStates.get(sessionId);
+    if (!state || state.queue.length === 0 || state.paused === reason) {
+      return;
+    }
+    state.paused = reason;
+    this.emitQueueState(sessionId);
+    this.persistQueues();
+  }
+
+  private forgetQueue(sessionId: string): void {
+    const existed = this.queueStates.delete(sessionId);
+    this.queueStopRequested.delete(sessionId);
+    this.queueDispatching.delete(sessionId);
+    this.compactingSessions.delete(sessionId);
+    if (existed) {
+      this.emitQueueState(sessionId);
+      this.persistQueues();
+    }
+  }
+
+  private async drainQueue(id: string): Promise<void> {
+    if (this.queueDispatching.has(id) || this.compactingSessions.has(id)) {
+      return;
+    }
+    const state = this.queueStates.get(id);
+    if (!state || state.paused !== undefined || state.queue.length === 0) {
+      return;
+    }
+    const managed = this.sessions.get(id);
+    if (!managed || managed.streaming) {
+      return;
+    }
+    const head = state.queue.shift();
+    if (!head) {
+      return;
+    }
+    if (state.queue.length === 0 && !state.paused) {
+      this.queueStates.delete(id);
+    }
+    this.queueDispatching.add(id);
+    this.emitQueueState(id);
+    this.persistQueues();
+
+    try {
+      await this.dispatchQueueItem(id, head);
+    } catch {
+      const current = this.getOrCreateQueueState(id);
+      current.queue.unshift(head);
+      current.paused = 'failed';
+      this.emitQueueState(id);
+      this.persistQueues();
+    } finally {
+      this.queueDispatching.delete(id);
+    }
+    const nextState = this.queueStates.get(id);
+    const nextManaged = this.sessions.get(id);
+    if (
+      nextState &&
+      nextState.queue.length > 0 &&
+      !nextState.paused &&
+      nextManaged &&
+      !nextManaged.streaming
+    ) {
+      void this.drainQueue(id);
+    }
+  }
+
+  private async dispatchQueueItem(
+    id: string,
+    item: QueuedPromptItem,
+  ): Promise<void> {
+    if (item.compaction) {
+      await this.compactSession(id, item.compaction.instructions);
+      return;
+    }
+    await this.sendPrompt(id, {
+      text: item.text,
+      ...(item.attachments?.length ? { attachments: item.attachments } : {}),
+      ...(item.model ? { model: item.model } : {}),
+      ...(item.mode ? { mode: item.mode } : {}),
+      ...(item.thinkingLevel ? { thinkingLevel: item.thinkingLevel } : {}),
+    });
+  }
+
+  private emitQueueState(sessionId: string): void {
+    const payload = this.getQueueState(sessionId);
+    const managed = this.sessions.get(sessionId);
+    if (managed) {
+      managed.events$.next({
+        type: 'session/queue',
+        data: payload,
+      });
+    }
+    this.globalEvents$.next({
+      type: 'session/queue',
+      data: payload,
+    });
+  }
+
+  private loadQueuesSync(): void {
+    if (!this.queuesFilePath || !existsSync(this.queuesFilePath)) {
+      return;
+    }
+    try {
+      const raw = readFileSync(this.queuesFilePath, 'utf8');
+      const parsed = JSON.parse(raw) as {
+        version?: number;
+        sessions?: Record<
+          string,
+          { queue?: QueuedPromptItem[]; paused?: QueuePauseReason }
+        >;
+      };
+      if (!parsed?.sessions || typeof parsed.sessions !== 'object') {
+        return;
+      }
+      for (const [sessionId, entry] of Object.entries(parsed.sessions)) {
+        const queue = Array.isArray(entry?.queue) ? entry.queue : [];
+        const paused =
+          entry?.paused === 'stopped' || entry?.paused === 'failed'
+            ? entry.paused
+            : undefined;
+        if (queue.length > 0 || paused !== undefined) {
+          this.queueStates.set(sessionId, {
+            queue,
+            ...(paused ? { paused } : {}),
+          });
+        }
+      }
+    } catch {
+      // Ignore corrupt persisted queue file
+    }
+  }
+
+  private persistQueues(): void {
+    if (!this.queuesFilePath) {
+      return;
+    }
+    const targetPath = this.queuesFilePath;
+    const targetDir = join(targetPath, '..');
+    const snapshot: Record<
+      string,
+      { queue: QueuedPromptItem[]; paused?: QueuePauseReason }
+    > = {};
+    for (const [sessionId, state] of this.queueStates.entries()) {
+      if (state.queue.length > 0 || state.paused !== undefined) {
+        snapshot[sessionId] = {
+          queue: state.queue,
+          ...(state.paused ? { paused: state.paused } : {}),
+        };
+      }
+    }
+    const payload = JSON.stringify({ version: 1, sessions: snapshot });
+    this.persistQueueChain = this.persistQueueChain
+      .then(async () => {
+        await mkdir(targetDir, { recursive: true });
+        await writeFile(targetPath, payload, 'utf8');
+      })
+      .catch(() => {
+        // Best-effort persistence
+      });
   }
 }
 

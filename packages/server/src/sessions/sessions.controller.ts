@@ -14,12 +14,15 @@ import {
 } from '@nestjs/common';
 import type {
   CreateSessionRequest,
+  EnqueuePromptRequest,
   ReconcileSessionsResponse,
   RenameSessionRequest,
+  ReorderQueueRequest,
   SendPromptRequest,
   SessionDetail,
   SessionMessage,
   SessionMessagesPage,
+  SessionQueueState,
   SessionSummary,
   SetSessionModeRequest,
   SetSessionModelRequest,
@@ -100,6 +103,68 @@ export class SessionsController {
     @Body() dto: SendPromptRequest,
   ): Promise<SessionMessage> {
     return this.sessionsService.sendPrompt(id, dto);
+  }
+
+  @Post(':id/compact')
+  compactSession(
+    @Param('id') id: string,
+    @Body() dto?: { instructions?: string },
+  ): Promise<{ started: boolean }> {
+    return this.sessionsService.compactSession(id, dto?.instructions);
+  }
+
+  @Get(':id/queue')
+  getQueue(@Param('id') id: string): SessionQueueState {
+    return this.sessionsService.getQueueState(id);
+  }
+
+  @Post(':id/queue')
+  enqueuePrompt(
+    @Param('id') id: string,
+    @Body() dto: EnqueuePromptRequest,
+  ): Promise<SessionQueueState> {
+    return this.sessionsService.enqueuePrompt(id, dto);
+  }
+
+  @Post(':id/queue/reorder')
+  reorderQueue(
+    @Param('id') id: string,
+    @Body() dto: ReorderQueueRequest,
+  ): SessionQueueState {
+    return this.sessionsService.reorderQueue(id, dto.itemId, dto.targetId);
+  }
+
+  @Post(':id/queue/continue')
+  continueQueue(@Param('id') id: string): Promise<SessionQueueState> {
+    return this.sessionsService.continueQueue(id);
+  }
+
+  @Post(':id/queue/continue-answer')
+  continueInterruptedAnswer(
+    @Param('id') id: string,
+  ): Promise<SessionQueueState> {
+    return this.sessionsService.continueInterruptedAnswer(id);
+  }
+
+  @Post(':id/queue/resume')
+  resumeQueue(@Param('id') id: string): SessionQueueState {
+    return this.sessionsService.resumeQueue(id);
+  }
+
+  @Post(':id/queue/:itemId/send')
+  sendQueuedNow(
+    @Param('id') id: string,
+    @Param('itemId') itemId: string,
+  ): Promise<SessionQueueState> {
+    return this.sessionsService.sendQueuedNow(id, itemId);
+  }
+
+  @Delete(':id/queue/:itemId')
+  removeQueuedPrompt(
+    @Param('id') id: string,
+    @Param('itemId') itemId: string,
+  ): SessionQueueState {
+    return this.sessionsService.removeQueuedPrompt(id, itemId);
   }
 
   @Post(':id/model')

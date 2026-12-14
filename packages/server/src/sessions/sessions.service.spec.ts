@@ -12,6 +12,9 @@ import {
   type EngineSessionOptions,
   type EngineSessionSummary,
 } from '@morse/core';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { firstValueFrom, take, toArray } from 'rxjs';
 import { describe, expect, it } from 'vitest';
 import type { EnginesService } from '../engines/engines.service.js';
@@ -573,5 +576,233 @@ describe('SessionsService', () => {
       'data:image/png;base64,iVBORw==',
     );
     void service2;
+  });
+
+  it('auto-drains queued prompts on natural turn completion and respects reorder', async () => {
+    const prompts: string[] = [];
+    let releaseFirst!: () => void;
+    const firstTurn = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    class QueueEngine extends FakeEngine {
+      override async createSession(options: { cwd: string }) {
+        const sess = new (class extends FakeSession {
+          override async prompt(text: string): Promise<void> {
+            prompts.push(text);
+            if (prompts.length === 1) {
+              await firstTurn;
+            }
+            await super.prompt(text);
+          }
+        })('sess-q', options.cwd, this);
+        return sess;
+      }
+    }
+
+    const service = new SessionsService(
+      createFakeEnginesService(new QueueEngine()),
+      new InMemorySessionStore(),
+    );
+    const created = await service.createSession({
+      engineId: 'fake',
+      cwd: '/tmp/workspace',
+    });
+
+    await service.sendPrompt(created.id, { text: 'first' });
+    await new Promise((r) => setTimeout(r, 10));
+
+    const q1 = await service.enqueuePrompt(created.id, { text: 'second' });
+    const q2 = await service.enqueuePrompt(created.id, { text: 'third' });
+    expect(q2.queue).toHaveLength(2);
+
+    // Reorder: move 'third' before 'second'
+    const reordered = service.reorderQueue(
+      created.id,
+      q2.queue[1]!.id,
+      q1.queue[0]!.id,
+    );
+    expect(reordered.queue.map((i) => i.text)).toEqual(['third', 'second']);
+
+    // Finish first turn -> should drain 'third', then 'second'
+    releaseFirst();
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(prompts).toEqual(['first', 'third', 'second']);
+    expect(service.getQueueState(created.id).queue).toEqual([]);
+  });
+
+  it('pauses queue on user abort and supports continueInterruptedAnswer or continueQueue', async () => {
+    const prompts: string[] = [];
+    let rejectFirst!: (err: Error) => void;
+    const firstTurn = new Promise<void>((_, reject) => {
+      rejectFirst = reject;
+    });
+
+    class AbortableEngine extends FakeEngine {
+      override async createSession(options: { cwd: string }) {
+        return new (class extends FakeSession {
+          override async prompt(text: string): Promise<void> {
+            prompts.push(text);
+            if (prompts.length === 1) {
+              await firstTurn;
+            }
+            await super.prompt(text);
+          }
+          override async abort(): Promise<void> {
+            await super.abort();
+            rejectFirst(new Error('Aborted'));
+          }
+        })('sess-abort', options.cwd, this);
+      }
+    }
+
+    const service = new SessionsService(
+      createFakeEnginesService(new AbortableEngine()),
+      new InMemorySessionStore(),
+    );
+    const created = await service.createSession({
+      engineId: 'fake',
+      cwd: '/tmp/workspace',
+    });
+
+    await service.sendPrompt(created.id, { text: 'first' });
+    await new Promise((r) => setTimeout(r, 10));
+    await service.enqueuePrompt(created.id, { text: 'queued-after-stop' });
+
+    await service.abortSession(created.id);
+    await new Promise((r) => setTimeout(r, 15));
+
+    const pausedState = service.getQueueState(created.id);
+    expect(pausedState.paused).toBe('stopped');
+    expect(pausedState.queue.map((i) => i.text)).toEqual(['queued-after-stop']);
+    expect(prompts).toEqual(['first']);
+
+    // User clicks "Continue answer" -> sends Continue prompt, then drains queue
+    await service.continueInterruptedAnswer(created.id);
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(prompts).toEqual([
+      'first',
+      'Continue from where you stopped.',
+      'queued-after-stop',
+    ]);
+    expect(service.getQueueState(created.id).queue).toEqual([]);
+    expect(service.getQueueState(created.id).paused).toBeUndefined();
+  });
+
+  it('pauses queue with failed reason when a turn errors', async () => {
+    class FailingEngine extends FakeEngine {
+      override async createSession(options: { cwd: string }) {
+        return new (class extends FakeSession {
+          override async prompt(): Promise<void> {
+            await new Promise((r) => setTimeout(r, 15));
+            throw new Error('Model error');
+          }
+        })('sess-fail', options.cwd, this);
+      }
+    }
+
+    const service = new SessionsService(
+      createFakeEnginesService(new FailingEngine()),
+      new InMemorySessionStore(),
+    );
+    const created = await service.createSession({
+      engineId: 'fake',
+      cwd: '/tmp/workspace',
+    });
+
+    await service.sendPrompt(created.id, { text: 'will-fail' });
+    await service.enqueuePrompt(created.id, { text: 'waiting-item' });
+    await new Promise((r) => setTimeout(r, 35));
+
+    const state = service.getQueueState(created.id);
+    expect(state.paused).toBe('failed');
+    expect(state.queue.map((i) => i.text)).toEqual(['waiting-item']);
+  });
+
+  it('persists queued prompts and paused state across server stop and restart', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'morse-queue-test-'));
+    const queuesFile = join(dir, 'composer-queues.json');
+    const store = new InMemorySessionStore();
+    try {
+      const prompts: string[] = [];
+      let rejectFirst!: (err: Error) => void;
+      const firstTurn = new Promise<void>((_, reject) => {
+        rejectFirst = reject;
+      });
+
+      class RestartEngine extends FakeEngine {
+        override async createSession(options: { cwd: string }) {
+          return new (class extends FakeSession {
+            override async prompt(text: string): Promise<void> {
+              prompts.push(text);
+              if (prompts.length === 1) {
+                await firstTurn;
+              }
+              await super.prompt(text);
+            }
+            override async close(): Promise<void> {
+              await super.close();
+              rejectFirst(new Error('Server stopping'));
+            }
+          })('sess-restart', options.cwd, this);
+        }
+      }
+
+      const engine1 = new RestartEngine();
+      const service1 = new SessionsService(
+        createFakeEnginesService(engine1),
+        store,
+        queuesFile,
+      );
+      const created = await service1.createSession({
+        engineId: 'fake',
+        cwd: '/tmp/workspace',
+      });
+
+      await service1.sendPrompt(created.id, { text: 'in-flight' });
+      await new Promise((r) => setTimeout(r, 10));
+      await service1.enqueuePrompt(created.id, { text: 'survive-restart-1' });
+      await service1.enqueuePrompt(created.id, { text: 'survive-restart-2' });
+
+      // Simulate `morse stop`
+      await service1.onModuleDestroy();
+
+      // Simulate `morse start` with a fresh SessionsService instance
+      const engine2 = new FakeEngine();
+      const service2 = new SessionsService(
+        createFakeEnginesService(engine2),
+        store,
+        queuesFile,
+      );
+
+      // Queue survived without pause (shutdown is not a turn failure)
+      const restored = service2.getQueueState(created.id);
+      expect(restored.paused).toBeUndefined();
+      expect(restored.queue.map((i) => i.text)).toEqual([
+        'survive-restart-1',
+        'survive-restart-2',
+      ]);
+
+      // Opening the session starts draining the persisted queue
+      await service2.getSession(created.id);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(service2.getQueueState(created.id).queue).toEqual([]);
+      const finalDetail = await service2.getSession(created.id);
+      expect(
+        finalDetail.messages
+          .filter((m) => m.role === 'user')
+          .map((m) => m.text),
+      ).toContain('survive-restart-1');
+      expect(
+        finalDetail.messages
+          .filter((m) => m.role === 'user')
+          .map((m) => m.text),
+      ).toContain('survive-restart-2');
+      await service2.onModuleDestroy();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

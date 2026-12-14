@@ -1,3 +1,4 @@
+import type { SlashCommandOption } from '@morse/protocol';
 import type { Engine, EngineEvent } from './engine.js';
 
 export interface EngineSessionOptions {
@@ -56,6 +57,7 @@ export abstract class EngineSession {
   readonly models: EngineModelOption[] = [];
   readonly modes: EngineModelOption[] = [];
   readonly thinkingLevels: EngineModelOption[] = [];
+  readonly commands: SlashCommandOption[] = [];
   readonly replayEvents: EngineEvent[] = [];
   currentModelId?: string;
   currentModeId?: string;

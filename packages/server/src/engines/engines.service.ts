@@ -12,7 +12,11 @@ import type {
   EngineSessionHistory,
 } from '@morse/core';
 import { CliEngineDiscoveryBatch, createDefaultEngines } from '@morse/engines';
-import type { EngineInfo, EngineModelsResponse } from '@morse/protocol';
+import type {
+  EngineInfo,
+  EngineModelsResponse,
+  SlashCommandOption,
+} from '@morse/protocol';
 
 const ENGINE_ID_ALIASES: Record<string, string> = {
   antigravity: 'agy',
@@ -28,6 +32,7 @@ export class EnginesService implements OnModuleDestroy {
     string,
     { value: EngineModelsResponse; cachedAt: number }
   >();
+  private readonly commandCache = new Map<string, SlashCommandOption[]>();
   private readonly probingModels = new Map<
     string,
     Promise<EngineModelsResponse>
@@ -104,6 +109,11 @@ export class EnginesService implements OnModuleDestroy {
       try {
         const engine = await this.getOrStartEngine(resolvedId);
         const probeSession = await engine.createSession({ cwd: process.cwd() });
+        await waitForProbeCommands(probeSession);
+        const commands = [...probeSession.commands];
+        if (commands.length > 0) {
+          this.commandCache.set(resolvedId, commands);
+        }
         const response: EngineModelsResponse = {
           models: [...probeSession.models],
           currentModelId: probeSession.currentModelId,
@@ -111,6 +121,7 @@ export class EnginesService implements OnModuleDestroy {
           currentModeId: probeSession.currentModeId,
           thinkingLevels: [...probeSession.thinkingLevels],
           currentThinkingLevel: probeSession.currentThinkingLevel,
+          commands,
         };
 
         try {
@@ -135,6 +146,21 @@ export class EnginesService implements OnModuleDestroy {
 
     this.probingModels.set(resolvedId, task);
     return task;
+  }
+
+  getCachedCommands(engineId: string): SlashCommandOption[] | undefined {
+    const resolvedId = ENGINE_ID_ALIASES[engineId] ?? engineId;
+    const cached = this.commandCache.get(resolvedId);
+    return cached ? [...cached] : undefined;
+  }
+
+  cacheEngineCommands(
+    engineId: string,
+    commands: readonly SlashCommandOption[],
+  ): void {
+    if (commands.length === 0) return;
+    const resolvedId = ENGINE_ID_ALIASES[engineId] ?? engineId;
+    this.commandCache.set(resolvedId, [...commands]);
   }
 
   async readSessionHistory(
@@ -187,4 +213,33 @@ function mapEngineError(error: unknown): Error {
     return new UnauthorizedException(cleaned);
   }
   return new BadGatewayException(cleaned);
+}
+
+async function waitForProbeCommands(session: {
+  commands: readonly SlashCommandOption[];
+  onEvent: (fn: (event: { payload?: unknown }) => void) => () => void;
+}): Promise<void> {
+  if (session.commands.length > 0) {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (settleTimer) clearTimeout(settleTimer);
+      clearTimeout(maxTimer);
+      unsubscribe();
+      resolve();
+    };
+    const maxTimer = setTimeout(finish, 600);
+    const unsubscribe = session.onEvent((event) => {
+      const payload = event.payload as Record<string, unknown> | undefined;
+      if (payload?.['sessionUpdate'] === 'available_commands_update') {
+        if (settleTimer) clearTimeout(settleTimer);
+        settleTimer = setTimeout(finish, 150);
+      }
+    });
+  });
 }

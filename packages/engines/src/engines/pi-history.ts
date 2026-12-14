@@ -61,6 +61,21 @@ export function readPiSessionHistory(
       }
       continue;
     }
+    if (type === 'compaction') {
+      const summary = asString(entry['summary']) ?? '';
+      const tokensBefore = asNumber(entry['tokensBefore']);
+      const createdAt = asString(entry['timestamp']) ?? new Date().toISOString();
+      const id = asString(entry['id']) ?? `pi-compact-${messages.length}`;
+      currentAssistant = undefined;
+      messages.push({
+        id,
+        role: 'compaction',
+        text: summary,
+        ...(tokensBefore !== undefined ? { tokensBefore } : {}),
+        createdAt,
+      });
+      continue;
+    }
     if (type !== 'message') {
       continue;
     }

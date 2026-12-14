@@ -9,4 +9,10 @@ export class AppController {
   getHello(): string {
     return this.appService.getHello();
   }
+
+  @Get('api/health')
+  getHealth(): { ok: boolean; instance?: string } {
+    const instance = process.env.MORSE_INSTANCE?.trim();
+    return instance ? { ok: true, instance } : { ok: true };
+  }
 }

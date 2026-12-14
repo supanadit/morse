@@ -42,7 +42,7 @@ export function readOpenCodeSessionHistoryFromDb(
     .prepare(
       `SELECT id, type, time_created, data
        FROM session_message
-       WHERE session_id = ? AND type IN ('user', 'assistant', 'model-switched')
+       WHERE session_id = ? AND type IN ('user', 'assistant', 'model-switched', 'compaction')
        ORDER BY seq ASC`,
     )
     .all(sessionId) as Array<{
@@ -110,6 +110,23 @@ export function readOpenCodeSessionHistoryFromDb(
         const provider = asString(model['providerID']);
         const id = asString(model['id']);
         if (id) currentModelId = provider ? `${provider}/${id}` : id;
+      }
+      continue;
+    }
+
+    if (row.type === 'compaction') {
+      const summary = asString(data['summary']);
+      if (data['status'] === 'completed' && summary && summary.length > 0) {
+        const tokens = data['tokens'] as Record<string, unknown> | undefined;
+        const tokensBefore = asNumber(tokens?.['input']);
+        currentAssistant = undefined;
+        messages.push({
+          id: row.id,
+          role: 'compaction',
+          text: summary,
+          ...(tokensBefore !== undefined ? { tokensBefore } : {}),
+          createdAt,
+        });
       }
       continue;
     }

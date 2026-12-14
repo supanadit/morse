@@ -18,7 +18,10 @@ import type {
   EngineCapabilitiesDto,
   EngineInfo,
   PromptAttachment,
+  QueuePauseReason,
+  QueuedPromptItem,
   SessionUsage,
+  SlashCommandOption,
 } from '@morse/protocol';
 import { highlightComposerMarkdown } from '../../utils/composer-markdown';
 import { ContextUsage } from '../context-usage/context-usage';
@@ -48,6 +51,33 @@ const MAX_TEXT_FILE_BYTES = 256 * 1024;
 const MAX_IMAGE_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_MEDIA_FILE_BYTES = 25 * 1024 * 1024;
 
+interface PaletteCommand extends SlashCommandOption {
+  builtin?: boolean;
+}
+
+const BUILTIN_SLASH_COMMANDS: readonly PaletteCommand[] = [
+  { name: 'new', description: 'Start a new session', builtin: true },
+  {
+    name: 'model',
+    description: 'Select or switch model',
+    inputHint: '[name]',
+    builtin: true,
+  },
+  {
+    name: 'thinking',
+    description: 'Set thinking level',
+    inputHint: '[level]',
+    builtin: true,
+  },
+  {
+    name: 'compact',
+    description: 'Compact the current context (asks first)',
+    inputHint: '[instructions]',
+    builtin: true,
+  },
+  { name: 'keys', description: 'Keyboard shortcuts', builtin: true },
+];
+
 @Component({
   selector: 'app-chat-composer',
   standalone: true,
@@ -69,6 +99,7 @@ export class ChatComposer {
     viewChild<ElementRef<HTMLDivElement>>('mirrorEl');
   private readonly fileInputRef =
     viewChild<ElementRef<HTMLInputElement>>('fileInput');
+  private readonly modelDropdownRef = viewChild<UiDropdown>('modelDropdown');
 
   readonly engines = input<EngineInfo[]>([]);
   readonly selectedEngineId = input<string | null>(null);
@@ -86,6 +117,7 @@ export class ChatComposer {
 
   readonly thinkingLevels = input<ModelOption[]>([]);
   readonly selectedThinking = input<string | undefined>(undefined);
+  readonly commands = input<SlashCommandOption[]>([]);
 
   readonly engineLabel = input<string | undefined>(undefined);
   readonly engineCapabilities = input<EngineCapabilitiesDto | undefined>(
@@ -100,6 +132,8 @@ export class ChatComposer {
   readonly baselineChars = input<number>(0);
   readonly disabled = input<boolean>(false);
   readonly streaming = input<boolean>(false);
+  readonly queue = input<QueuedPromptItem[]>([]);
+  readonly queuePaused = input<QueuePauseReason | null>(null);
 
   private readonly tick = signal(0);
   protected readonly tokensPerSecond = signal<number | undefined>(undefined);
@@ -128,11 +162,23 @@ export class ChatComposer {
   readonly modelChange = output<string>();
   readonly thinkingChange = output<string>();
   readonly submitPrompt = output<ComposerSubmitEvent>();
+  readonly queuePrompt = output<ComposerSubmitEvent>();
+  readonly queueRemove = output<string>();
+  readonly queueReorder = output<{ itemId: string; targetId: string }>();
+  readonly queueSendNow = output<string>();
+  readonly queueContinue = output<void>();
+  readonly queueContinueAnswer = output<void>();
   readonly abortTurn = output<void>();
   readonly previewImage = output<{ src: string; name: string }>();
+  readonly newSessionRequest = output<void>();
+  readonly compactRequest = output<string | undefined>();
+  readonly keysRequest = output<void>();
 
   protected readonly draft = signal('');
   protected readonly attachments = signal<PromptAttachment[]>([]);
+  protected readonly queueOpen = signal(true);
+  protected readonly draggingQueueId = signal<string | null>(null);
+  protected readonly dragOverQueueId = signal<string | null>(null);
   protected readonly folded = signal(false);
   protected readonly maximized = signal(false);
   protected readonly composing = signal(false);
@@ -190,6 +236,16 @@ export class ChatComposer {
       !this.loadingEngines() &&
       !this.loadingModels() &&
       !this.streaming() &&
+      this.attachmentWarnings().length === 0 &&
+      (this.draft().trim().length > 0 || this.attachments().length > 0),
+  );
+
+  protected readonly canQueue = computed(
+    () =>
+      !this.disabled() &&
+      !this.loadingEngines() &&
+      !this.loadingModels() &&
+      this.streaming() &&
       this.attachmentWarnings().length === 0 &&
       (this.draft().trim().length > 0 || this.attachments().length > 0),
   );
@@ -318,10 +374,207 @@ export class ChatComposer {
     this.thinkingLevels().map((t) => ({ id: t.id, label: t.label })),
   );
 
+  protected readonly slashDismissed = signal(false);
+  protected readonly slashActiveIndex = signal(0);
+  protected readonly composerNotice = signal<string | null>(null);
+
+  protected readonly allCommands = computed<PaletteCommand[]>(() => {
+    const merged = new Map<string, PaletteCommand>();
+    for (const cmd of BUILTIN_SLASH_COMMANDS) {
+      merged.set(cmd.name, cmd);
+    }
+    for (const cmd of this.commands()) {
+      if (!merged.has(cmd.name)) {
+        merged.set(cmd.name, cmd);
+      }
+    }
+    return [...merged.values()];
+  });
+
+  protected readonly slashQuery = computed<string | null>(() => {
+    if (this.slashDismissed() || this.allCommands().length === 0) {
+      return null;
+    }
+    const match = /^\/([^\s\n]*)$/.exec(this.draft());
+    return match ? (match[1] ?? '') : null;
+  });
+
+  protected readonly filteredCommands = computed<PaletteCommand[]>(() => {
+    const query = this.slashQuery();
+    if (query === null) {
+      return [];
+    }
+    const all = this.allCommands();
+    if (!query) {
+      return all;
+    }
+    const q = query.toLowerCase();
+    const prefix: PaletteCommand[] = [];
+    const nameMatch: PaletteCommand[] = [];
+    const descMatch: PaletteCommand[] = [];
+    for (const cmd of all) {
+      const nameLower = cmd.name.toLowerCase();
+      if (nameLower.startsWith(q)) {
+        prefix.push(cmd);
+      } else if (nameLower.includes(q)) {
+        nameMatch.push(cmd);
+      } else if (cmd.description?.toLowerCase().includes(q)) {
+        descMatch.push(cmd);
+      }
+    }
+    return [...prefix, ...nameMatch, ...descMatch];
+  });
+
+  protected readonly slashMenuOpen = computed(
+    () => this.slashQuery() !== null && this.filteredCommands().length > 0,
+  );
+
   protected onDraftInput(value: string): void {
     this.draft.set(value);
+    this.slashDismissed.set(false);
+    this.slashActiveIndex.set(0);
+    this.composerNotice.set(null);
     this.recomputeAutoHeight();
     queueMicrotask(() => this.syncMirrorScroll());
+  }
+
+  protected selectSlashCommand(cmd: PaletteCommand): void {
+    if (cmd.builtin && !cmd.inputHint) {
+      this.draft.set('');
+      this.slashDismissed.set(true);
+      this.slashActiveIndex.set(0);
+      this.autoHeight.set(MIN_EDITOR_HEIGHT);
+      this.executeBuiltinCommand(cmd.name, undefined);
+      return;
+    }
+    if (cmd.builtin && cmd.name === 'model') {
+      this.draft.set('');
+      this.slashDismissed.set(true);
+      this.slashActiveIndex.set(0);
+      this.autoHeight.set(MIN_EDITOR_HEIGHT);
+      this.executeBuiltinCommand('model', undefined);
+      return;
+    }
+    this.draft.set(`/${cmd.name} `);
+    this.slashDismissed.set(true);
+    this.slashActiveIndex.set(0);
+    this.recomputeAutoHeight();
+    queueMicrotask(() => {
+      const ta = this.textareaRef()?.nativeElement;
+      if (ta) {
+        ta.focus();
+        const len = ta.value.length;
+        ta.setSelectionRange(len, len);
+      }
+      this.syncMirrorScroll();
+    });
+  }
+
+  protected dismissNotice(): void {
+    this.composerNotice.set(null);
+  }
+
+  private tryHandleBuiltinSubmit(rawText: string): boolean {
+    const match = /^\/([\w-]+)(?:[ \t]+([\s\S]+))?$/.exec(rawText);
+    if (!match) return false;
+    const name = match[1] ?? '';
+    const arg = match[2]?.trim() || undefined;
+    if (!BUILTIN_SLASH_COMMANDS.some((c) => c.name === name)) {
+      return false;
+    }
+    this.draft.set('');
+    this.slashDismissed.set(true);
+    this.autoHeight.set(MIN_EDITOR_HEIGHT);
+    this.executeBuiltinCommand(name, arg);
+    return true;
+  }
+
+  private executeBuiltinCommand(name: string, arg?: string): void {
+    switch (name) {
+      case 'new':
+        this.newSessionRequest.emit();
+        return;
+      case 'keys':
+        this.keysRequest.emit();
+        return;
+      case 'compact':
+        this.compactRequest.emit(arg);
+        return;
+      case 'model': {
+        if (!arg) {
+          this.modelDropdownRef()?.openMenu();
+          return;
+        }
+        const q = arg.toLowerCase();
+        const exact = this.models().find(
+          (m) => m.id.toLowerCase() === q || m.label.toLowerCase() === q,
+        );
+        const partial =
+          exact ??
+          this.models().find(
+            (m) =>
+              m.id.toLowerCase().includes(q) ||
+              m.label.toLowerCase().includes(q),
+          );
+        if (!partial) {
+          this.composerNotice.set(`Model "${arg}" not found for this engine.`);
+          return;
+        }
+        this.modelChange.emit(partial.id);
+        this.composerNotice.set(`Switched model to ${partial.label}.`);
+        return;
+      }
+      case 'thinking': {
+        const levels = this.thinkingLevels();
+        if (levels.length === 0) {
+          this.composerNotice.set(
+            'This model does not expose configurable thinking levels.',
+          );
+          return;
+        }
+        if (!arg) {
+          this.composerNotice.set(
+            `Available thinking levels: ${levels.map((l) => l.label).join(', ')}. Use /thinking <level>.`,
+          );
+          return;
+        }
+        const q = arg.toLowerCase();
+        const found = levels.find(
+          (l) => l.id.toLowerCase() === q || l.label.toLowerCase() === q,
+        );
+        if (!found) {
+          this.composerNotice.set(
+            `"${arg}" is not valid. Available: ${levels.map((l) => l.label).join(', ')}.`,
+          );
+          return;
+        }
+        this.thinkingChange.emit(found.id);
+        this.composerNotice.set(`Thinking level set to ${found.label}.`);
+        return;
+      }
+    }
+  }
+
+  protected highlightMatch(
+    text: string,
+  ): Array<{ text: string; match: boolean }> {
+    const q = this.slashQuery()?.toLowerCase() ?? '';
+    if (!q) {
+      return [{ text, match: false }];
+    }
+    const idx = text.toLowerCase().indexOf(q);
+    if (idx === -1) {
+      return [{ text, match: false }];
+    }
+    const parts: Array<{ text: string; match: boolean }> = [];
+    if (idx > 0) {
+      parts.push({ text: text.slice(0, idx), match: false });
+    }
+    parts.push({ text: text.slice(idx, idx + q.length), match: true });
+    if (idx + q.length < text.length) {
+      parts.push({ text: text.slice(idx + q.length), match: false });
+    }
+    return parts;
   }
 
   protected onCompositionStart(): void {
@@ -342,6 +595,37 @@ export class ChatComposer {
 
   protected onKeydown(event: KeyboardEvent): void {
     if (this.composing()) return;
+    if (this.slashMenuOpen()) {
+      const items = this.filteredCommands();
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        this.slashActiveIndex.update((i) => (i + 1) % items.length);
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        this.slashActiveIndex.update(
+          (i) => (i - 1 + items.length) % items.length,
+        );
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        this.slashDismissed.set(true);
+        return;
+      }
+      if (
+        event.key === 'Tab' ||
+        (event.key === 'Enter' && !event.shiftKey && !this.maximized())
+      ) {
+        const chosen = items[this.slashActiveIndex()] ?? items[0];
+        if (chosen) {
+          event.preventDefault();
+          this.selectSlashCommand(chosen);
+          return;
+        }
+      }
+    }
     if (event.key === 'Escape' && this.maximized()) {
       event.preventDefault();
       this.maximized.set(false);
@@ -471,16 +755,87 @@ export class ChatComposer {
   }
 
   protected send(): void {
-    if (!this.canSend()) return;
+    const isStreaming = this.streaming();
+    if (isStreaming ? !this.canQueue() : !this.canSend()) return;
     const text = this.draft().trim();
     const files = this.attachments();
+    if (files.length === 0 && this.tryHandleBuiltinSubmit(text)) {
+      return;
+    }
     this.draft.set('');
     this.attachments.set([]);
+    this.composerNotice.set(null);
     this.autoHeight.set(MIN_EDITOR_HEIGHT);
     if (this.maximized()) {
       this.maximized.set(false);
     }
-    this.submitPrompt.emit({ text, attachments: files });
+    if (isStreaming) {
+      this.queuePrompt.emit({ text, attachments: files });
+    } else {
+      this.submitPrompt.emit({ text, attachments: files });
+    }
+  }
+
+  protected toggleQueue(): void {
+    this.queueOpen.update((v) => !v);
+  }
+
+  protected queuedModelLabel(item: QueuedPromptItem): string | undefined {
+    if (!item.model) return undefined;
+    return this.models().find((m) => m.id === item.model)?.label ?? item.model;
+  }
+
+  protected editQueued(item: QueuedPromptItem): void {
+    this.queueRemove.emit(item.id);
+    this.draft.set(item.text);
+    this.attachments.set(item.attachments ? [...item.attachments] : []);
+    this.slashDismissed.set(true);
+    this.composerNotice.set(null);
+    if (item.model && item.model !== this.selectedModel()) {
+      this.modelChange.emit(item.model);
+    }
+    if (item.mode && item.mode !== this.selectedMode()) {
+      this.modeChange.emit(item.mode);
+    }
+    if (item.thinkingLevel && item.thinkingLevel !== this.selectedThinking()) {
+      this.thinkingChange.emit(item.thinkingLevel);
+    }
+    queueMicrotask(() => {
+      this.recomputeAutoHeight();
+      this.textareaRef()?.nativeElement.focus();
+    });
+  }
+
+  protected onQueueDragStart(event: DragEvent, item: QueuedPromptItem): void {
+    this.draggingQueueId.set(item.id);
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', item.id);
+    }
+  }
+
+  protected onQueueDragOver(event: DragEvent, target: QueuedPromptItem): void {
+    const sourceId = this.draggingQueueId();
+    if (!sourceId || sourceId === target.id) return;
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'move';
+    }
+    this.dragOverQueueId.set(target.id);
+  }
+
+  protected onQueueDrop(event: DragEvent, target: QueuedPromptItem): void {
+    event.preventDefault();
+    const sourceId = this.draggingQueueId();
+    this.draggingQueueId.set(null);
+    this.dragOverQueueId.set(null);
+    if (!sourceId || sourceId === target.id) return;
+    this.queueReorder.emit({ itemId: sourceId, targetId: target.id });
+  }
+
+  protected onQueueDragEnd(): void {
+    this.draggingQueueId.set(null);
+    this.dragOverQueueId.set(null);
   }
 
   protected isImage(att: PromptAttachment): boolean {

@@ -75,7 +75,7 @@ export type SessionMessageSegment =
 
 export interface SessionMessage {
   id: string;
-  role: 'user' | 'assistant' | 'system';
+  role: 'user' | 'assistant' | 'system' | 'compaction';
   text: string;
   thinking?: string;
   attachments?: PromptAttachment[];
@@ -83,6 +83,7 @@ export interface SessionMessage {
   segments?: SessionMessageSegment[];
   model?: string;
   thinkingLevel?: string;
+  tokensBefore?: number;
   createdAt: string;
 }
 
@@ -102,6 +103,12 @@ export interface ModelOption {
   capabilities?: string[];
 }
 
+export interface SlashCommandOption {
+  name: string;
+  description?: string;
+  inputHint?: string;
+}
+
 export interface EngineModelsResponse {
   models: ModelOption[];
   currentModelId?: string;
@@ -109,6 +116,7 @@ export interface EngineModelsResponse {
   currentModeId?: string;
   thinkingLevels?: ModelOption[];
   currentThinkingLevel?: string;
+  commands?: SlashCommandOption[];
 }
 
 export interface SessionTurnSummary {
@@ -163,6 +171,42 @@ export interface SessionDetail extends SessionSummary {
   currentModeId?: string;
   thinkingLevels?: ModelOption[];
   currentThinkingLevel?: string;
+  commands?: SlashCommandOption[];
+  queue?: QueuedPromptItem[];
+  queuePaused?: QueuePauseReason;
+}
+
+export type QueuePauseReason = 'stopped' | 'failed';
+
+export interface QueuedPromptItem {
+  id: string;
+  text: string;
+  attachments?: PromptAttachment[];
+  compaction?: { instructions?: string };
+  model?: string;
+  mode?: string;
+  thinkingLevel?: string;
+  createdAt: string;
+}
+
+export interface SessionQueueState {
+  sessionId: string;
+  queue: QueuedPromptItem[];
+  paused?: QueuePauseReason;
+}
+
+export interface EnqueuePromptRequest {
+  text: string;
+  attachments?: PromptAttachment[];
+  compaction?: { instructions?: string };
+  model?: string;
+  mode?: string;
+  thinkingLevel?: string;
+}
+
+export interface ReorderQueueRequest {
+  itemId: string;
+  targetId: string;
 }
 
 export interface SessionMessagesPage {

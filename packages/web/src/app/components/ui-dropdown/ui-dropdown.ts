@@ -121,6 +121,14 @@ export class UiDropdown {
     }
   }
 
+  openMenu(): void {
+    if (this.disabled() || this.open()) {
+      return;
+    }
+    this.filter.set('');
+    this.open.set(true);
+  }
+
   protected toggle(): void {
     if (this.disabled()) {
       return;

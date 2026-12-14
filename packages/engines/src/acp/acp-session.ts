@@ -5,6 +5,7 @@ import {
   type EngineModelOption,
   type EnginePromptOptions,
 } from '@morse/core';
+import type { SlashCommandOption } from '@morse/protocol';
 import type { AcpClient } from './acp-client.js';
 import type { AcpPromptContent } from './acp-types.js';
 
@@ -18,6 +19,7 @@ export interface AcpSessionConfig {
   thinkingLevels?: EngineModelOption[];
   currentThinkingLevel?: string;
   thinkingConfigId?: string;
+  commands?: SlashCommandOption[];
   replayEvents?: EngineEvent[];
   onClose?: () => void;
 }
@@ -42,6 +44,9 @@ export class AcpSession extends EngineSession {
     }
     if (config.thinkingLevels?.length) {
       this.thinkingLevels.push(...config.thinkingLevels);
+    }
+    if (config.commands?.length) {
+      this.commands.push(...config.commands);
     }
     if (config.replayEvents?.length) {
       this.replayEvents.push(...config.replayEvents);
@@ -130,6 +135,11 @@ export class AcpSession extends EngineSession {
       this.clearListeners();
       this.config.onClose?.();
     }
+  }
+
+  /** @internal */
+  setCommands(commands: readonly SlashCommandOption[]): void {
+    this.commands.splice(0, this.commands.length, ...commands);
   }
 
   /** @internal */

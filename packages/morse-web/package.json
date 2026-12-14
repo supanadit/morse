@@ -1,0 +1,38 @@
+{
+  "name": "@supanadit/morse-web",
+  "version": "2.0.0",
+  "description": "Agent-agnostic GUI for coding agents (Pi, OpenCode, Antigravity) — run `morse` to serve the web UI and API.",
+  "author": "Supan Adit Pratama",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "morse": "./dist/cli.mjs"
+  },
+  "main": "./dist/server.mjs",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "check-types": "tsc -p tsconfig.json --noEmit",
+    "prepack": "node build.mjs"
+  },
+  "dependencies": {
+    "@nestjs/common": "^12.0.1",
+    "@nestjs/core": "^12.0.1",
+    "@nestjs/platform-express": "^12.0.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@morse/core": "*",
+    "@morse/engines": "*",
+    "@morse/protocol": "*",
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^6.0.2"
+  }
+}

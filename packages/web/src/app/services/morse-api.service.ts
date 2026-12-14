@@ -4,18 +4,22 @@ import type {
   CreateSessionRequest,
   EngineInfo,
   EngineModelsResponse,
+  EnqueuePromptRequest,
   ReconcileSessionsResponse,
   RenameSessionRequest,
+  ReorderQueueRequest,
   SendPromptRequest,
   SessionActivity,
   SessionDetail,
   SessionMessage,
   SessionMessagesPage,
+  SessionQueueState,
   SessionSummary,
   SessionUsage,
   SetSessionModeRequest,
   SetSessionModelRequest,
   SetSessionThinkingRequest,
+  SlashCommandOption,
 } from '@morse/protocol';
 import { firstValueFrom } from 'rxjs';
 
@@ -23,12 +27,15 @@ export type SessionStreamEvent =
   | { type: 'session/message'; message: SessionMessage }
   | { type: 'session/activity'; activity: SessionActivity }
   | { type: 'session/usage'; usage: SessionUsage }
+  | { type: 'session/queue'; state: SessionQueueState }
+  | { type: 'commands'; commands: SlashCommandOption[] }
   | { type: 'turn/done' }
   | { type: 'turn/error'; message: string };
 
 export type GlobalSessionEvent =
   | { type: 'session/upsert'; session: SessionSummary }
   | { type: 'session/deleted'; id: string }
+  | { type: 'session/queue'; state: SessionQueueState }
   | { type: 'sessions/reconciled' };
 
 @Injectable({ providedIn: 'root' })
@@ -124,6 +131,68 @@ export class MorseApiService {
     );
   }
 
+  compactSession(
+    id: string,
+    instructions?: string,
+  ): Promise<{ started: boolean }> {
+    return firstValueFrom(
+      this.http.post<{ started: boolean }>(`/api/sessions/${id}/compact`, {
+        ...(instructions ? { instructions } : {}),
+      }),
+    );
+  }
+
+  enqueuePrompt(
+    id: string,
+    payload: EnqueuePromptRequest,
+  ): Promise<SessionQueueState> {
+    return firstValueFrom(
+      this.http.post<SessionQueueState>(`/api/sessions/${id}/queue`, payload),
+    );
+  }
+
+  removeQueuedPrompt(id: string, itemId: string): Promise<SessionQueueState> {
+    return firstValueFrom(
+      this.http.delete<SessionQueueState>(`/api/sessions/${id}/queue/${itemId}`),
+    );
+  }
+
+  reorderQueue(
+    id: string,
+    payload: ReorderQueueRequest,
+  ): Promise<SessionQueueState> {
+    return firstValueFrom(
+      this.http.post<SessionQueueState>(
+        `/api/sessions/${id}/queue/reorder`,
+        payload,
+      ),
+    );
+  }
+
+  sendQueuedNow(id: string, itemId: string): Promise<SessionQueueState> {
+    return firstValueFrom(
+      this.http.post<SessionQueueState>(
+        `/api/sessions/${id}/queue/${itemId}/send`,
+        {},
+      ),
+    );
+  }
+
+  continueQueue(id: string): Promise<SessionQueueState> {
+    return firstValueFrom(
+      this.http.post<SessionQueueState>(`/api/sessions/${id}/queue/continue`, {}),
+    );
+  }
+
+  continueInterruptedAnswer(id: string): Promise<SessionQueueState> {
+    return firstValueFrom(
+      this.http.post<SessionQueueState>(
+        `/api/sessions/${id}/queue/continue-answer`,
+        {},
+      ),
+    );
+  }
+
   setSessionModel(
     id: string,
     payload: SetSessionModelRequest,
@@ -191,6 +260,13 @@ export class MorseApiService {
       onEvent({ type: 'session/deleted', id: data.id });
     });
 
+    source.addEventListener('session/queue', (ev) => {
+      const state = JSON.parse(
+        (ev as MessageEvent<string>).data,
+      ) as SessionQueueState;
+      onEvent({ type: 'session/queue', state });
+    });
+
     source.addEventListener('sessions/reconciled', () => {
       onEvent({ type: 'sessions/reconciled' });
     });
@@ -224,6 +300,20 @@ export class MorseApiService {
     source.addEventListener('session/usage', (ev) => {
       const usage = JSON.parse((ev as MessageEvent<string>).data) as SessionUsage;
       onEvent({ type: 'session/usage', usage });
+    });
+
+    source.addEventListener('session/queue', (ev) => {
+      const state = JSON.parse(
+        (ev as MessageEvent<string>).data,
+      ) as SessionQueueState;
+      onEvent({ type: 'session/queue', state });
+    });
+
+    source.addEventListener('commands', (ev) => {
+      const data = JSON.parse((ev as MessageEvent<string>).data) as {
+        commands?: SlashCommandOption[];
+      };
+      onEvent({ type: 'commands', commands: data.commands ?? [] });
     });
 
     source.addEventListener('turn/done', () => {
