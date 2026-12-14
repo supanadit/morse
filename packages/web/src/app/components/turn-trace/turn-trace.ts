@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   input,
   signal,
 } from '@angular/core';
@@ -27,7 +28,8 @@ export class TurnTrace {
     }
     return this.streaming();
   });
-  protected readonly openStepIds = signal<ReadonlySet<string>>(new Set());
+  protected readonly manualStepState = signal<Record<string, boolean>>({});
+  protected readonly tick = signal(0);
 
   protected readonly resolvedSteps = computed<SessionTraceStep[]>(() => {
     const list = this.steps();
@@ -49,6 +51,37 @@ export class TurnTrace {
     }
     return [];
   });
+
+  protected readonly hasRunningTool = computed(() =>
+    this.resolvedSteps().some(
+      (s) => s.kind === 'tool' && s.status === 'running',
+    ),
+  );
+
+  private readonly liveAutoOpenIds = computed<ReadonlySet<string>>(() => {
+    if (!this.streaming()) {
+      return new Set();
+    }
+    const ids = new Set<string>();
+    for (const step of this.resolvedSteps()) {
+      if (step.kind === 'thought' && step.status === 'running') {
+        ids.add(step.id);
+      }
+    }
+    return ids;
+  });
+
+  constructor() {
+    effect((onCleanup) => {
+      if (!this.streaming() || !this.hasRunningTool()) {
+        return;
+      }
+      const timer = setInterval(() => {
+        this.tick.update((n) => n + 1);
+      }, 100);
+      onCleanup(() => clearInterval(timer));
+    });
+  }
 
   protected readonly actionCount = computed(
     () => this.resolvedSteps().filter((s) => s.kind === 'tool').length,
@@ -84,6 +117,16 @@ export class TurnTrace {
     if (thoughts > 0) {
       parts.push(`${thoughts} ${thoughts === 1 ? 'thought' : 'thoughts'}`);
     }
+    const totalMs = this.totalToolDurationMs();
+    const prefix =
+      totalMs > 0
+        ? this.overallStatus() === 'running'
+          ? `Working for ${formatDuration(totalMs)}`
+          : `Worked for ${formatDuration(totalMs)}`
+        : null;
+    if (prefix) {
+      return [prefix, ...parts].join(' · ');
+    }
     return parts.join(' · ');
   });
 
@@ -92,18 +135,75 @@ export class TurnTrace {
   }
 
   protected isStepOpen(id: string): boolean {
-    return this.openStepIds().has(id);
+    const manual = this.manualStepState()[id];
+    if (manual !== undefined) {
+      return manual;
+    }
+    return this.liveAutoOpenIds().has(id);
   }
 
   protected toggleStep(id: string): void {
-    this.openStepIds.update((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
+    const nextOpen = !this.isStepOpen(id);
+    this.manualStepState.update((prev) => ({
+      ...prev,
+      [id]: nextOpen,
+    }));
   }
+
+  protected stepInput(step: SessionTraceStep): string | undefined {
+    return step.input && step.input.trim().length > 0 ? step.input : undefined;
+  }
+
+  protected stepOutput(step: SessionTraceStep): string | undefined {
+    const raw =
+      step.output ?? (step.kind === 'tool' ? step.content : undefined);
+    return raw && raw.length > 0 ? raw : undefined;
+  }
+
+  protected stepElapsed(step: SessionTraceStep): string {
+    if (step.kind !== 'tool') {
+      return '';
+    }
+    if (this.streaming() && step.status === 'running') {
+      if (step.startedAt === undefined) {
+        return '';
+      }
+      this.tick();
+      const live = Date.now() - step.startedAt;
+      return live > 0 ? formatDuration(live) : '';
+    }
+    return step.durationMs !== undefined && step.durationMs > 0
+      ? formatDuration(step.durationMs)
+      : '';
+  }
+
+  private totalToolDurationMs(): number {
+    let sum = 0;
+    for (const step of this.resolvedSteps()) {
+      if (step.kind !== 'tool') continue;
+      if (
+        this.streaming() &&
+        step.status === 'running' &&
+        step.startedAt !== undefined
+      ) {
+        this.tick();
+        sum += Math.max(0, Date.now() - step.startedAt);
+      } else if (step.durationMs !== undefined) {
+        sum += step.durationMs;
+      }
+    }
+    return sum;
+  }
+}
+
+function formatDuration(ms: number): string {
+  if (ms < 1000) {
+    return `${Math.max(1, Math.round(ms))}ms`;
+  }
+  const seconds = ms / 1000;
+  if (seconds < 60) {
+    return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)}s`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m ${Math.round(seconds % 60)}s`;
 }

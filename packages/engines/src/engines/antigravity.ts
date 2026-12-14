@@ -9,6 +9,7 @@ export class EngineAntigravity extends AcpEngine {
   override readonly args = ['acp'];
   override readonly envs = ['BINARY_PATH_ACP_ANTIGRAVITY'];
   override readonly knownDirectories = ['.local/bin'];
+  protected override readonly authMethodId = 'oauth-personal';
   override readonly capabilities: EngineCapabilities = {
     streaming: true,
     modes: true,
@@ -18,4 +19,19 @@ export class EngineAntigravity extends AcpEngine {
     messageFork: true,
     multiPhase: true,
   };
+
+  protected override buildEnv(): NodeJS.ProcessEnv | undefined {
+    if (
+      !process.env['SSH_CONNECTION'] &&
+      !process.env['SSH_CLIENT'] &&
+      !process.env['SSH_TTY']
+    ) {
+      return undefined;
+    }
+    const env = { ...process.env };
+    delete env['SSH_CONNECTION'];
+    delete env['SSH_CLIENT'];
+    delete env['SSH_TTY'];
+    return env;
+  }
 }

@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface, type Interface } from 'node:readline';
 import type {
+  AcpAuthenticateParams,
   AcpInitializeParams,
   AcpInitializeResult,
   AcpSessionCancelParams,
@@ -132,7 +133,7 @@ export class AcpClient {
   }
 
   async cancel(params: AcpSessionCancelParams): Promise<void> {
-    await this.request('session/cancel', params);
+    await this.notify('session/cancel', params);
   }
 
   async forkSession(
@@ -151,6 +152,10 @@ export class AcpClient {
 
   async setConfigOption(params: AcpSetConfigOptionParams): Promise<void> {
     await this.request('session/set_config_option', params);
+  }
+
+  async authenticate(params: AcpAuthenticateParams): Promise<unknown> {
+    return this.request('authenticate', params);
   }
 
   onNotification(
@@ -211,6 +216,29 @@ export class AcpClient {
           this.pending.delete(id);
           reject(error);
         }
+      });
+    });
+  }
+
+  private notify(method: string, params?: unknown): Promise<void> {
+    const child = this.child;
+    if (!child || !child.stdin.writable) {
+      return Promise.reject(new Error('ACP client is not running.'));
+    }
+
+    const payload: JsonRpcNotification = {
+      jsonrpc: '2.0',
+      method,
+      ...(params === undefined ? {} : { params }),
+    };
+
+    return new Promise<void>((resolve, reject) => {
+      child.stdin.write(`${JSON.stringify(payload)}\n`, (error) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolve();
       });
     });
   }

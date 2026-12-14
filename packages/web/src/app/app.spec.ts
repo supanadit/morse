@@ -1,7 +1,11 @@
 import { TestBed } from '@angular/core/testing';
 import type { EngineInfo, SessionDetail, SessionSummary } from '@morse/protocol';
 import { App } from './app';
-import { MorseApiService } from './services/morse-api.service';
+import {
+  MorseApiService,
+  type GlobalSessionEvent,
+  type SessionStreamEvent,
+} from './services/morse-api.service';
 
 describe('App', () => {
   const mockEngines: EngineInfo[] = [
@@ -83,7 +87,17 @@ describe('App', () => {
     ],
   };
 
+  let streamListener: ((event: SessionStreamEvent) => void) | undefined;
+  let globalListener: ((event: GlobalSessionEvent) => void) | undefined;
+
   beforeEach(async () => {
+    streamListener = undefined;
+    globalListener = undefined;
+    try {
+      globalThis.localStorage?.clear?.();
+    } catch {
+      // Ignore storage errors in test environments without localStorage
+    }
     await TestBed.configureTestingModule({
       imports: [App],
       providers: [
@@ -100,7 +114,10 @@ describe('App', () => {
               currentThinkingLevel: mockDetail.currentThinkingLevel,
             }),
             listSessions: async () => mockSessions,
-            getSession: async () => mockDetail,
+            getSession: async (id: string) =>
+              id.startsWith('sess-bg-')
+                ? { ...mockDetail, id, streaming: true }
+                : mockDetail,
             createSession: async () => mockDetail,
             renameSession: async () => mockSessions[0]!,
             reconcileSessions: async () => ({
@@ -114,7 +131,23 @@ describe('App', () => {
             setSessionThinking: async () => mockDetail,
             abortSession: async () => {},
             deleteSession: async () => {},
-            subscribeSessionEvents: () => () => {},
+            subscribeGlobalSessionEvents: (
+              onEvent: (event: GlobalSessionEvent) => void,
+            ) => {
+              globalListener = onEvent;
+              return () => {
+                globalListener = undefined;
+              };
+            },
+            subscribeSessionEvents: (
+              _id: string,
+              onEvent: (event: SessionStreamEvent) => void,
+            ) => {
+              streamListener = onEvent;
+              return () => {
+                streamListener = undefined;
+              };
+            },
           },
         },
       ],
@@ -154,5 +187,288 @@ describe('App', () => {
 
     expect(el.querySelector('.welcome-empty')).not.toBeNull();
     expect(el.querySelectorAll('app-ui-dropdown').length).toBe(4);
+  });
+
+  it('shows spinners in tab, active section, and session list while a session is working', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const sessionItem = el.querySelector('.session-item') as HTMLElement;
+    sessionItem.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(el.querySelector('app-session-tabs .tab-spinner')).toBeNull();
+    expect(
+      el.querySelector('app-session-sidebar .running-section .session-spinner'),
+    ).toBeNull();
+    expect(
+      el.querySelector('app-session-sidebar .project-sessions .session-spinner'),
+    ).toBeNull();
+
+    const textarea = el.querySelector(
+      'textarea.prompt-input',
+    ) as HTMLTextAreaElement;
+    textarea.value = 'Check status';
+    textarea.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const sendBtn = el.querySelector('.send-btn') as HTMLButtonElement;
+    sendBtn.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(el.querySelector('app-session-tabs .tab-spinner')).not.toBeNull();
+    expect(
+      el.querySelector('app-session-sidebar .running-section .session-spinner'),
+    ).not.toBeNull();
+    expect(
+      el.querySelector('app-session-sidebar .project-sessions .session-spinner'),
+    ).not.toBeNull();
+    expect(el.querySelector('.tab-dot, .status-dot, .icon-live-dot')).toBeNull();
+
+    streamListener?.({ type: 'turn/done' });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(el.querySelector('app-session-tabs .tab-spinner')).toBeNull();
+    expect(
+      el.querySelector('app-session-sidebar .running-section .session-spinner'),
+    ).toBeNull();
+    expect(
+      el.querySelector('app-session-sidebar .project-sessions .session-spinner'),
+    ).toBeNull();
+  });
+
+  it('renders interleaved trace groups and response blocks in chronological order', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const sessionItem = el.querySelector('.session-item') as HTMLElement;
+    sessionItem.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    streamListener?.({
+      type: 'session/message',
+      message: {
+        id: 'a-1',
+        role: 'assistant',
+        text: 'First response.\n\nSecond response.',
+        createdAt: '2026-12-13T00:00:00.000Z',
+        steps: [
+          { id: 't1', kind: 'tool', title: 'Run', status: 'completed' },
+          { id: 't2', kind: 'tool', title: 'Read', status: 'completed' },
+          { id: 't3', kind: 'tool', title: 'Grep', status: 'running' },
+        ],
+        segments: [
+          {
+            kind: 'steps',
+            steps: [
+              { id: 't1', kind: 'tool', title: 'Run', status: 'completed' },
+              { id: 't2', kind: 'tool', title: 'Read', status: 'completed' },
+            ],
+          },
+          { kind: 'text', text: 'First response.' },
+          {
+            kind: 'steps',
+            steps: [{ id: 't3', kind: 'tool', title: 'Grep', status: 'running' }],
+          },
+          { kind: 'text', text: 'Second response.' },
+        ],
+      },
+    });
+    fixture.detectChanges();
+
+    const assistant = el.querySelector('article.message.assistant')!;
+    const blocks = Array.from(
+      assistant.querySelectorAll(':scope > app-turn-trace, :scope > .message-text'),
+    );
+    expect(blocks.map((node) => node.tagName.toLowerCase())).toEqual([
+      'app-turn-trace',
+      'div',
+      'app-turn-trace',
+      'div',
+    ]);
+    expect(blocks[1]?.textContent?.trim()).toBe('First response.');
+    expect(blocks[3]?.textContent?.trim()).toBe('Second response.');
+  });
+
+  it('updates background tab and sidebar spinners in real time via global session events', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+
+    // Open two background working sessions and one active idle session via tabs
+    globalListener?.({
+      type: 'session/upsert',
+      session: {
+        id: 'sess-bg-1',
+        engineId: 'opencode',
+        cwd: '/tmp/morse',
+        title: 'Background 1',
+        streaming: true,
+        createdAt: '2026-12-10T00:00:00.000Z',
+        updatedAt: '2026-12-10T00:02:00.000Z',
+      },
+    });
+    globalListener?.({
+      type: 'session/upsert',
+      session: {
+        id: 'sess-bg-2',
+        engineId: 'opencode',
+        cwd: '/tmp/morse',
+        title: 'Background 2',
+        streaming: true,
+        createdAt: '2026-12-10T00:00:00.000Z',
+        updatedAt: '2026-12-10T00:01:00.000Z',
+      },
+    });
+    fixture.detectChanges();
+
+    const rows = Array.from(
+      el.querySelectorAll('.project-sessions .session-item'),
+    ) as HTMLElement[];
+    // Open all 3 tabs and leave sess-1 active (idle)
+    rows.find((r) => r.textContent?.includes('Background 1'))?.click();
+    await fixture.whenStable();
+    rows.find((r) => r.textContent?.includes('Background 2'))?.click();
+    await fixture.whenStable();
+    rows.find((r) => r.textContent?.includes('Existing session'))?.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(
+      el.querySelectorAll('app-session-tabs .tab-spinner').length,
+    ).toBe(2);
+    expect(
+      el.querySelectorAll('app-session-sidebar .running-section .session-spinner')
+        .length,
+    ).toBe(2);
+
+    // Background 1 finishes independently while Existing session tab stays open
+    globalListener?.({
+      type: 'session/upsert',
+      session: {
+        id: 'sess-bg-1',
+        engineId: 'opencode',
+        cwd: '/tmp/morse',
+        title: 'Background 1',
+        streaming: false,
+        createdAt: '2026-12-10T00:00:00.000Z',
+        updatedAt: '2026-12-10T00:03:00.000Z',
+      },
+    });
+    fixture.detectChanges();
+
+    expect(
+      el.querySelectorAll('app-session-tabs .tab-spinner').length,
+    ).toBe(1);
+    expect(
+      el.querySelectorAll('app-session-sidebar .running-section .session-spinner')
+        .length,
+    ).toBe(1);
+    expect(
+      el.querySelectorAll('app-session-sidebar .project-sessions .session-spinner')
+        .length,
+    ).toBe(1);
+  });
+
+  it('shows re-authentication error above composer when getEngineModels fails with auth error', async () => {
+    const api = TestBed.inject(MorseApiService);
+    api.getEngineModels = async () => {
+      throw {
+        status: 401,
+        error: {
+          message:
+            "Authentication required. Run 'agy acp --login' in a terminal, then retry.",
+        },
+      };
+    };
+
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const banner = el.querySelector('.error-banner .error-text');
+    expect(banner?.textContent).toContain('Authentication required');
+    expect(banner?.textContent).toContain('agy acp --login');
+  });
+
+  it('shows whole-screen startup overlay until initial sessions and tabs finish loading', async () => {
+    const api = TestBed.inject(MorseApiService);
+    let resolveSessions!: (value: SessionSummary[]) => void;
+    api.listSessions = () =>
+      new Promise<SessionSummary[]>((resolve) => {
+        resolveSessions = resolve;
+      });
+
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('.startup-overlay')).not.toBeNull();
+    expect(el.querySelector('.startup-status')?.textContent).toContain(
+      'Loading engines and sessions',
+    );
+
+    resolveSessions(mockSessions);
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(el.querySelector('.startup-overlay')).toBeNull();
+  });
+
+  it('shows live throughput (t/s) in toolbar and per-session Working timer while streaming', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const sessionItem = el.querySelector('.session-item') as HTMLElement;
+    sessionItem.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const textarea = el.querySelector(
+      'textarea.prompt-input',
+    ) as HTMLTextAreaElement;
+    textarea.value = 'Run diagnostics';
+    textarea.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    (el.querySelector('.send-btn') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(el.querySelector('.toolbar-throughput')?.textContent).toContain('t/s');
+    expect(el.querySelector('.composer-working')?.textContent).toContain(
+      'Working',
+    );
+
+    streamListener?.({ type: 'turn/done' });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(el.querySelector('.toolbar-throughput')).toBeNull();
+    expect(el.querySelector('.composer-working')).toBeNull();
   });
 });

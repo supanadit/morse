@@ -54,7 +54,7 @@
             (click)="selectSession.emit(session.id)"
             (contextmenu)="onSessionContextMenu($event, session)"
           >
-            <span class="status-dot streaming"></span>
+            <span class="session-spinner" aria-label="Running"></span>
             <span class="session-title" [title]="session.title">{{ session.title }}</span>
             <span class="time-pill">{{ formatRelativeTime(session.updatedAt) }}</span>
           </div>
@@ -122,8 +122,10 @@
                   <span class="tree-spacer"></span>
                 }
 
-                <span class="session-icon-wrap" [class.has-dot]="row.session.streaming">
-                  @if (row.kind === 'subagent') {
+                <span class="session-icon-wrap">
+                  @if (row.session.streaming) {
+                    <span class="session-spinner" aria-label="Running"></span>
+                  } @else if (row.kind === 'subagent') {
                     <svg
                       class="session-icon subagent-icon"
                       viewBox="0 0 16 16"
@@ -166,9 +168,6 @@
                     >
                       <path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H6.5L3.5 14v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" />
                     </svg>
-                  }
-                  @if (row.session.streaming) {
-                    <span class="icon-live-dot" aria-label="Running"></span>
                   }
                 </span>
 

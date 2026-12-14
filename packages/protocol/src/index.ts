@@ -54,9 +54,17 @@ export interface SessionTraceStep {
   kind: 'thought' | 'tool';
   title: string;
   preview?: string;
+  input?: string;
+  output?: string;
   content?: string;
   status?: TraceStepStatus;
+  startedAt?: number;
+  durationMs?: number;
 }
+
+export type SessionMessageSegment =
+  | { kind: 'steps'; steps: SessionTraceStep[] }
+  | { kind: 'text'; text: string };
 
 export interface SessionMessage {
   id: string;
@@ -64,6 +72,7 @@ export interface SessionMessage {
   text: string;
   thinking?: string;
   steps?: SessionTraceStep[];
+  segments?: SessionMessageSegment[];
   model?: string;
   thinkingLevel?: string;
   createdAt: string;
@@ -100,6 +109,13 @@ export interface SessionTurnSummary {
   messageIndex: number;
 }
 
+export interface SessionSpeed {
+  avgTokensPerSecond: number;
+  peakTokensPerSecond?: number;
+  slowestTokensPerSecond?: number;
+  lastTokensPerSecond?: number;
+}
+
 export interface SessionUsage {
   contextTokens?: number;
   contextWindow?: number;
@@ -110,6 +126,7 @@ export interface SessionUsage {
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
   cost?: number;
+  speed?: SessionSpeed;
   totalMessages: number;
   userMessages: number;
   assistantMessages: number;

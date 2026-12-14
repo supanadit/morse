@@ -18,7 +18,7 @@
       (dragend)="onDragEnd()"
     >
       @if (tab.streaming) {
-        <span class="tab-dot streaming"></span>
+        <span class="tab-spinner" aria-label="Running"></span>
       } @else if (tab.isDraft) {
         <span class="tab-draft-icon" aria-hidden="true">+</span>
       }

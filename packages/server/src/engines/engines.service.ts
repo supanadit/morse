@@ -1,4 +1,10 @@
-import { Injectable, NotFoundException, type OnModuleDestroy } from '@nestjs/common';
+import {
+  BadGatewayException,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+  type OnModuleDestroy,
+} from '@nestjs/common';
 import type {
   Engine,
   EngineReadHistoryOptions,
@@ -58,10 +64,14 @@ export class EnginesService implements OnModuleDestroy {
     }
 
     const task = (async () => {
-      const engine = this.registry.create(resolvedId);
-      await engine.start();
-      this.running.set(resolvedId, engine);
-      return engine;
+      try {
+        const engine = this.registry.create(resolvedId);
+        await engine.start();
+        this.running.set(resolvedId, engine);
+        return engine;
+      } catch (error: unknown) {
+        throw mapEngineError(error);
+      }
     })().finally(() => {
       this.starting.delete(resolvedId);
     });
@@ -91,30 +101,34 @@ export class EnginesService implements OnModuleDestroy {
     }
 
     const task = (async () => {
-      const engine = await this.getOrStartEngine(resolvedId);
-      const probeSession = await engine.createSession({ cwd: process.cwd() });
-      const response: EngineModelsResponse = {
-        models: [...probeSession.models],
-        currentModelId: probeSession.currentModelId,
-        modes: [...probeSession.modes],
-        currentModeId: probeSession.currentModeId,
-        thinkingLevels: [...probeSession.thinkingLevels],
-        currentThinkingLevel: probeSession.currentThinkingLevel,
-      };
-
       try {
-        await probeSession.close();
-      } catch {
-        // Ignore close errors on probe session
-      }
+        const engine = await this.getOrStartEngine(resolvedId);
+        const probeSession = await engine.createSession({ cwd: process.cwd() });
+        const response: EngineModelsResponse = {
+          models: [...probeSession.models],
+          currentModelId: probeSession.currentModelId,
+          modes: [...probeSession.modes],
+          currentModeId: probeSession.currentModeId,
+          thinkingLevels: [...probeSession.thinkingLevels],
+          currentThinkingLevel: probeSession.currentThinkingLevel,
+        };
 
-      if (response.models.length > 0 || (response.modes?.length ?? 0) > 0) {
-        this.modelCache.set(resolvedId, {
-          value: response,
-          cachedAt: Date.now(),
-        });
+        try {
+          await probeSession.close();
+        } catch {
+          // Ignore close errors on probe session
+        }
+
+        if (response.models.length > 0 || (response.modes?.length ?? 0) > 0) {
+          this.modelCache.set(resolvedId, {
+            value: response,
+            cachedAt: Date.now(),
+          });
+        }
+        return response;
+      } catch (error: unknown) {
+        throw mapEngineError(error);
       }
-      return response;
     })().finally(() => {
       this.probingModels.delete(resolvedId);
     });
@@ -148,4 +162,29 @@ export class EnginesService implements OnModuleDestroy {
     );
     this.running.clear();
   }
+}
+
+function mapEngineError(error: unknown): Error {
+  if (
+    error instanceof UnauthorizedException ||
+    error instanceof BadGatewayException ||
+    error instanceof NotFoundException
+  ) {
+    return error;
+  }
+  const raw = error instanceof Error ? error.message : String(error);
+  const cleaned = raw.replace(/^ACP error \(-?\d+\):\s*/i, '').trim() || raw;
+  const lower = cleaned.toLowerCase();
+  if (
+    lower.includes('authentication required') ||
+    lower.includes('re-auth') ||
+    lower.includes('reauth') ||
+    lower.includes('--login') ||
+    lower.includes('no browser is available') ||
+    lower.includes('not logged in') ||
+    lower.includes('unauthorized')
+  ) {
+    return new UnauthorizedException(cleaned);
+  }
+  return new BadGatewayException(cleaned);
 }

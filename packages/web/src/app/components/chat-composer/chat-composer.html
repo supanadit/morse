@@ -81,6 +81,15 @@
           add files · &#64; to mention · / for commands
         </span>
 
+        @if (streaming()) {
+          <span
+            class="toolbar-throughput"
+            title="Live output rate: text and thinking, estimated from the character stream"
+          >
+            ↓{{ streamedTokens() }} · {{ tokensPerSecond() ?? 0 }} t/s
+          </span>
+        }
+
         <button
           type="button"
           class="toolbar-edge-btn"
@@ -208,13 +217,24 @@
         </div>
 
         @if (!isFreshSession()) {
-          <app-context-usage
-            [usage]="usage()"
-            [modelLabel]="selectedModelLabel()"
-            [modelContextWindow]="selectedModelContextWindow()"
-            [modelOutputLimit]="selectedModelOutputLimit()"
-            [sessionTitle]="sessionTitle()"
-          />
+          <div class="composer-right-meta">
+            @if (streaming()) {
+              <span class="composer-working" title="Elapsed time for current turn">
+                <span class="working-spinner" aria-hidden="true"></span>
+                <span>Working {{ workingElapsedLabel() }}</span>
+                <span class="working-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              </span>
+            } @else if (speedSummary(); as speed) {
+              <span class="composer-speed" title="Output tokens & generation speed">{{ speed }}</span>
+            }
+            <app-context-usage
+              [usage]="usage()"
+              [modelLabel]="selectedModelLabel()"
+              [modelContextWindow]="selectedModelContextWindow()"
+              [modelOutputLimit]="selectedModelOutputLimit()"
+              [sessionTitle]="sessionTitle()"
+            />
+          </div>
         }
       </div>
 

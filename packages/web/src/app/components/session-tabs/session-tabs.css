@@ -64,12 +64,20 @@
   right: 0;
 }
 
-.tab-dot {
-  width: 6px;
-  height: 6px;
+.tab-spinner {
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  border-top-color: var(--accent);
   flex-shrink: 0;
-  background: var(--danger);
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .tab-draft-icon {

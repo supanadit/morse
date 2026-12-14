@@ -45,6 +45,12 @@ export {
   type ReconcileResult,
 } from './session/reconcile.js';
 export {
+  appendAssistantStepSegment,
+  appendAssistantTextSegment,
+  trailingThoughtStep,
+  type AppendTextSegmentOptions,
+} from './session/segments.js';
+export {
   FileSessionStore,
   InMemorySessionStore,
   type SessionStore,

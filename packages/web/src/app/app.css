@@ -1,10 +1,64 @@
 .workbench {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100dvh;
   width: 100%;
   overflow: hidden;
   background: var(--surface-main);
+}
+
+.startup-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--surface-main) 92%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.startup-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 24px 32px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--surface-chrome);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 40%);
+}
+
+.startup-logo {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-primary);
+}
+
+.startup-spinner-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.startup-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: startup-spin 0.8s linear infinite;
+}
+
+@keyframes startup-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .topbar {
@@ -292,6 +346,10 @@
   line-height: 1.55;
   word-break: break-word;
   color: var(--text-primary);
+}
+
+.message-text + app-turn-trace {
+  margin-top: 8px;
 }
 
 .welcome-empty {

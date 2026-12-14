@@ -192,3 +192,7 @@ export interface AcpSessionUpdateParams {
   sessionId: string;
   update: Record<string, unknown>;
 }
+
+export interface AcpAuthenticateParams {
+  methodId: string;
+}

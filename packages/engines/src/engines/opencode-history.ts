@@ -1,4 +1,8 @@
-import type { EngineSessionHistory } from '@morse/core';
+import {
+  appendAssistantStepSegment,
+  appendAssistantTextSegment,
+  type EngineSessionHistory,
+} from '@morse/core';
 import type { SessionMessage, TraceStepStatus } from '@morse/protocol';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -26,6 +30,13 @@ export function readOpenCodeSessionHistory(
   if (!db) {
     return undefined;
   }
+  return readOpenCodeSessionHistoryFromDb(db, sessionId);
+}
+
+export function readOpenCodeSessionHistoryFromDb(
+  db: DatabaseSync,
+  sessionId: string,
+): EngineSessionHistory | undefined {
 
   const rows = db
     .prepare(
@@ -79,6 +90,9 @@ export function readOpenCodeSessionHistory(
   let totalCost = 0;
   let lastContextTokens: number | undefined;
   let hasUsage = false;
+  let speedTokens = 0;
+  let speedSeconds = 0;
+  const speedRates: number[] = [];
 
   for (const row of rows) {
     let data: Record<string, unknown>;
@@ -150,6 +164,22 @@ export function readOpenCodeSessionHistory(
         hasUsage = true;
       }
 
+      const time = data['time'] as Record<string, unknown> | undefined;
+      const outTokens = asNumber(tokens?.['output']) ?? 0;
+      const tCreated = asNumber(time?.['created']);
+      const tCompleted = asNumber(time?.['completed']);
+      if (
+        outTokens >= 25 &&
+        tCreated !== undefined &&
+        tCompleted !== undefined &&
+        tCompleted > tCreated
+      ) {
+        const secs = (tCompleted - tCreated) / 1000;
+        speedTokens += outTokens;
+        speedSeconds += secs;
+        speedRates.push(outTokens / secs);
+      }
+
       const agent = asString(data['agent']);
       if (agent) currentModeId = agent;
       const model = data['model'] as Record<string, unknown> | undefined;
@@ -189,42 +219,50 @@ export function readOpenCodeSessionHistory(
           const b = block as Record<string, unknown>;
           const bType = b['type'];
           if (bType === 'text' && typeof b['text'] === 'string') {
-            appendText(currentAssistant, b['text']);
-          } else if (
-            (bType === 'reasoning' || bType === 'thinking') &&
-            typeof b['text'] === 'string' &&
-            b['text'].trim()
-          ) {
-            const thought = b['text'];
-            currentAssistant.thinking =
-              (currentAssistant.thinking ? `${currentAssistant.thinking}\n` : '') +
-              thought;
-            if (!currentAssistant.steps) currentAssistant.steps = [];
-            currentAssistant.steps.push({
-              id: `${row.id}-thought-${currentAssistant.steps.length}`,
-              kind: 'thought',
-              title: 'Thinking',
-              preview: summarize(thought),
-              content: thought,
-              status: 'completed',
+            appendAssistantTextSegment(currentAssistant, b['text'], {
+              separateParagraphs: true,
             });
+          } else if (bType === 'reasoning' || bType === 'thinking') {
+            const thought = asString(b['text']) ?? asString(b['thinking']);
+            if (thought) {
+              currentAssistant.thinking =
+                (currentAssistant.thinking ? `${currentAssistant.thinking}\n` : '') +
+                thought;
+              appendAssistantStepSegment(currentAssistant, {
+                id: `${row.id}-thought-${currentAssistant.steps?.length ?? 0}`,
+                kind: 'thought',
+                title: 'Thinking',
+                preview: summarize(thought),
+                content: thought,
+                status: 'completed',
+              });
+            }
           } else if (bType === 'tool' || bType === 'tool-call') {
             const toolName =
               asString(b['tool']) ?? asString(b['name']) ?? 'Tool';
             const state = b['state'] as Record<string, unknown> | undefined;
             const status = mapStatus(asString(state?.['status'] ?? b['status']));
-            const preview = summarizeInput(state?.['input'] ?? b['input']);
-            const output = asString(state?.['output'] ?? state?.['error']);
-            if (!currentAssistant.steps) currentAssistant.steps = [];
-            currentAssistant.steps.push({
+            const rawInput = state?.['input'] ?? b['input'];
+            const preview = summarizeInput(rawInput);
+            const input = formatToolInput(rawInput);
+            const output = extractToolOutput(state);
+            const timing = extractToolTiming(b, state);
+            appendAssistantStepSegment(currentAssistant, {
               id:
                 asString(b['callID']) ??
                 asString(b['id']) ??
-                `${row.id}-tool-${currentAssistant.steps.length}`,
+                `${row.id}-tool-${currentAssistant.steps?.length ?? 0}`,
               kind: 'tool',
               title: formatToolTitle(toolName),
               ...(preview ? { preview } : {}),
-              ...(output ? { content: output } : {}),
+              ...(input ? { input } : {}),
+              ...(output ? { output } : {}),
+              ...(timing.startedAt !== undefined
+                ? { startedAt: timing.startedAt }
+                : {}),
+              ...(timing.durationMs !== undefined
+                ? { durationMs: timing.durationMs }
+                : {}),
               status,
             });
           }
@@ -239,14 +277,15 @@ export function readOpenCodeSessionHistory(
           continue;
         }
         if (part.type === 'text' && typeof pData['text'] === 'string') {
-          appendText(currentAssistant, pData['text']);
+          appendAssistantTextSegment(currentAssistant, pData['text'], {
+            separateParagraphs: true,
+          });
         } else if (
           (part.type === 'reasoning' || part.type === 'thinking') &&
           typeof pData['text'] === 'string'
         ) {
-          if (!currentAssistant.steps) currentAssistant.steps = [];
-          currentAssistant.steps.push({
-            id: `${row.id}-part-thought-${currentAssistant.steps.length}`,
+          appendAssistantStepSegment(currentAssistant, {
+            id: `${row.id}-part-thought-${currentAssistant.steps?.length ?? 0}`,
             kind: 'thought',
             title: 'Thinking',
             preview: summarize(pData['text']),
@@ -257,16 +296,26 @@ export function readOpenCodeSessionHistory(
           const toolName = asString(pData['tool']) ?? 'Tool';
           const state = pData['state'] as Record<string, unknown> | undefined;
           const status = mapStatus(asString(state?.['status']));
-          const preview = summarizeInput(state?.['input']);
-          const output = asString(state?.['output'] ?? state?.['error']);
-          if (!currentAssistant.steps) currentAssistant.steps = [];
-          currentAssistant.steps.push({
+          const rawInput = state?.['input'];
+          const preview = summarizeInput(rawInput);
+          const input = formatToolInput(rawInput);
+          const output = extractToolOutput(state);
+          const timing = extractToolTiming(pData, state);
+          appendAssistantStepSegment(currentAssistant, {
             id:
-              part.call_id ?? `${row.id}-part-tool-${currentAssistant.steps.length}`,
+              part.call_id ??
+              `${row.id}-part-tool-${currentAssistant.steps?.length ?? 0}`,
             kind: 'tool',
             title: formatToolTitle(toolName),
             ...(preview ? { preview } : {}),
-            ...(output ? { content: output } : {}),
+            ...(input ? { input } : {}),
+            ...(output ? { output } : {}),
+            ...(timing.startedAt !== undefined
+              ? { startedAt: timing.startedAt }
+              : {}),
+            ...(timing.durationMs !== undefined
+              ? { durationMs: timing.durationMs }
+              : {}),
             status,
           });
         }
@@ -275,13 +324,22 @@ export function readOpenCodeSessionHistory(
   }
 
   const limits = resolveOpenCodeModelLimits(currentModelId);
+  const speed =
+    speedRates.length > 0 && speedSeconds > 0
+      ? {
+          avgTokensPerSecond: speedTokens / speedSeconds,
+          peakTokensPerSecond: Math.max(...speedRates),
+          slowestTokensPerSecond: Math.min(...speedRates),
+          lastTokensPerSecond: speedRates[speedRates.length - 1],
+        }
+      : undefined;
 
   return {
     messages,
     currentModelId,
     currentModeId,
     currentThinkingLevel,
-    ...(hasUsage || limits
+    ...(hasUsage || limits || speed
       ? {
           usage: {
             contextTokens: lastContextTokens,
@@ -293,6 +351,7 @@ export function readOpenCodeSessionHistory(
             cacheReadTokens: totalCacheRead || undefined,
             cacheWriteTokens: totalCacheWrite || undefined,
             cost: totalCost || undefined,
+            ...(speed ? { speed } : {}),
           },
         }
       : {}),
@@ -391,18 +450,6 @@ function loadOpenCodeModelLimitsMap(): Map<string, ModelLimitInfo> {
   }
 }
 
-function appendText(message: SessionMessage, chunk: string): void {
-  if (!chunk) return;
-  if (
-    message.text.length > 0 &&
-    !message.text.endsWith('\n') &&
-    !chunk.startsWith('\n')
-  ) {
-    message.text += '\n\n';
-  }
-  message.text += chunk;
-}
-
 function extractText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
@@ -418,6 +465,86 @@ function extractText(content: unknown): string {
     }
   }
   return parts.join('\n').trim();
+}
+
+function formatToolInput(input: unknown): string | undefined {
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (!input || typeof input !== 'object') {
+    return undefined;
+  }
+  try {
+    const json = JSON.stringify(input, null, 2);
+    return json && json !== '{}' ? json : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function extractToolOutput(
+  state: Record<string, unknown> | undefined,
+): string | undefined {
+  if (!state) return undefined;
+  let output = asString(state['output']);
+  if (!output && state['content'] !== undefined) {
+    const extracted = extractText(state['content']);
+    if (extracted) {
+      output = extracted;
+    }
+  }
+  if (!output) {
+    const err = state['error'];
+    if (typeof err === 'string' && err.trim()) {
+      output = err.trim();
+    } else if (err && typeof err === 'object') {
+      try {
+        const json = JSON.stringify(err, null, 2);
+        if (json && json !== '{}') {
+          output = json;
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+  const metadata = state['metadata'] as Record<string, unknown> | undefined;
+  const exit = metadata ? asNumber(metadata['exit']) : undefined;
+  if (exit !== undefined && exit !== 0) {
+    if (!output) {
+      return `Command exited with code ${exit}`;
+    }
+    if (!output.includes('exited with code')) {
+      return `${output}\n\nCommand exited with code ${exit}`;
+    }
+  }
+  return output;
+}
+
+function extractToolTiming(
+  block: Record<string, unknown>,
+  state: Record<string, unknown> | undefined,
+): { startedAt?: number; durationMs?: number } {
+  const time = (block['time'] ?? state?.['time']) as
+    | Record<string, unknown>
+    | undefined;
+  if (!time || typeof time !== 'object') {
+    return {};
+  }
+  const startedAt =
+    asNumber(time['ran']) ?? asNumber(time['created']) ?? asNumber(time['start']);
+  const completedAt = asNumber(time['completed']) ?? asNumber(time['end']);
+  const durationMs =
+    startedAt !== undefined &&
+    completedAt !== undefined &&
+    completedAt >= startedAt
+      ? completedAt - startedAt
+      : undefined;
+  return {
+    ...(startedAt !== undefined ? { startedAt } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
+  };
 }
 
 function summarizeInput(input: unknown): string | undefined {

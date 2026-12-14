@@ -229,4 +229,197 @@ describe('SessionsService', () => {
     await service.onModuleDestroy();
     expect(await store.list()).toHaveLength(2);
   });
+
+  it('emits realtime global session/upsert events when turns start, finish, and abort', async () => {
+    const fakeEngine = new FakeEngine();
+    const store = new InMemorySessionStore();
+    const service = new SessionsService(
+      createFakeEnginesService(fakeEngine),
+      store,
+    );
+
+    const globalEventsPromise = firstValueFrom(
+      service.streamGlobalEvents().pipe(take(3), toArray()),
+    );
+
+    const created = await service.createSession({
+      engineId: 'fake',
+      cwd: '/tmp/workspace',
+    });
+    await service.sendPrompt(created.id, { text: 'Ping' });
+
+    const events = await globalEventsPromise;
+    expect(events.map((e) => e.type)).toEqual([
+      'session/upsert',
+      'session/upsert',
+      'session/upsert',
+    ]);
+    expect(events[0]?.data).toMatchObject({ id: created.id, streaming: false });
+    expect(events[1]?.data).toMatchObject({ id: created.id, streaming: true });
+    expect(events[2]?.data).toMatchObject({ id: created.id, streaming: false });
+  });
+
+  it('streams ACP tool input, appended terminal_output deltas, diff content, and timing', async () => {
+    class ToolFakeSession extends FakeSession {
+      override async prompt(_text: string): Promise<void> {
+        this.emit({
+          type: 'session/update',
+          sessionId: this.id,
+          payload: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'bash-1',
+            title: 'echo hi && echo bye',
+            kind: 'execute',
+            status: 'in_progress',
+          },
+        });
+        this.emit({
+          type: 'session/update',
+          sessionId: this.id,
+          payload: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'bash-1',
+            status: 'in_progress',
+            _meta: { terminal_output: { terminal_id: 'bash-1', data: 'hi\n' } },
+          },
+        });
+        this.emit({
+          type: 'session/update',
+          sessionId: this.id,
+          payload: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'bash-1',
+            status: 'completed',
+            _meta: {
+              terminal_output: { terminal_id: 'bash-1', data: 'bye\n' },
+              terminal_exit: { terminal_id: 'bash-1', exit_code: 0 },
+            },
+          },
+        });
+        this.emit({
+          type: 'session/update',
+          sessionId: this.id,
+          payload: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'edit-1',
+            title: 'edit',
+            kind: 'edit',
+            status: 'pending',
+            rawInput: { partialArgs: '{"path":"a.ts"' },
+          },
+        });
+        this.emit({
+          type: 'session/update',
+          sessionId: this.id,
+          payload: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'edit-1',
+            status: 'completed',
+            rawInput: { path: 'a.ts', oldText: 'a', newText: 'b' },
+            content: [
+              { type: 'diff', path: 'a.ts', oldText: 'a', newText: 'b' },
+            ],
+          },
+        });
+      }
+    }
+
+    class ToolFakeEngine extends FakeEngine {
+      override async createSession(
+        options: EngineSessionOptions,
+      ): Promise<EngineSession> {
+        return new ToolFakeSession('sess-tools', options.cwd, this);
+      }
+    }
+
+    const store = new InMemorySessionStore();
+    const service = new SessionsService(
+      createFakeEnginesService(new ToolFakeEngine()),
+      store,
+    );
+    const created = await service.createSession({
+      engineId: 'fake',
+      cwd: '/tmp/workspace',
+    });
+
+    const donePromise = new Promise<void>((resolve) => {
+      const sub = service.streamEvents(created.id).subscribe((ev) => {
+        if (ev.type === 'turn/done') {
+          sub.unsubscribe();
+          resolve();
+        }
+      });
+    });
+
+    await service.sendPrompt(created.id, { text: 'Run tools' });
+    await donePromise;
+
+    const detail = await service.getSession(created.id);
+    const assistant = detail.messages[1]!;
+    expect(assistant.steps).toHaveLength(2);
+
+    const bashStep = assistant.steps![0]!;
+    expect(bashStep.input).toContain('echo hi && echo bye');
+    expect(bashStep.output).toBe('hi\nbye\n');
+    expect(bashStep.status).toBe('completed');
+    expect(bashStep.startedAt).toEqual(expect.any(Number));
+    expect(bashStep.durationMs).toEqual(expect.any(Number));
+
+    const editStep = assistant.steps![1]!;
+    expect(editStep.preview).toBe('a.ts');
+    expect(editStep.input).toContain('"path": "a.ts"');
+    expect(editStep.output).toContain('--- a.ts');
+    expect(editStep.output).toContain('+++ new');
+    expect(editStep.status).toBe('completed');
+  });
+
+  it('refreshes hot session transcript from disk when updated externally', async () => {
+    const fakeEngine = new FakeEngine();
+    fakeEngine.listedSessions = [
+      {
+        sessionId: 'ext-1',
+        cwd: '/work/ext',
+        title: 'External chat',
+        updatedAt: '2026-12-14T11:30:00.000Z',
+      },
+    ];
+    let diskMessages = [
+      {
+        id: 'u1',
+        role: 'user' as const,
+        text: 'Jadi rekomendasinya?',
+        createdAt: '2026-12-14T11:31:00.000Z',
+      },
+    ];
+
+    const enginesService = {
+      ...createFakeEnginesService(fakeEngine),
+      readSessionHistory: async () => ({
+        messages: diskMessages.map((m) => ({ ...m })),
+      }),
+    } as unknown as EnginesService;
+
+    const store = new InMemorySessionStore();
+    const service = new SessionsService(enginesService, store);
+    await service.reconcileAllSessions();
+    const [summary] = await service.listSessions();
+
+    const first = await service.getSession(summary!.id);
+    expect(first.messages).toHaveLength(1);
+
+    // External writer (e.g., legacy Morse or CLI) appends assistant reply
+    diskMessages = [
+      ...diskMessages,
+      {
+        id: 'a1',
+        role: 'assistant' as const,
+        text: 'Prioritas 1: disk pmps-master-1.',
+        createdAt: '2026-12-14T11:34:00.000Z',
+      },
+    ];
+
+    const refreshed = await service.getSession(summary!.id);
+    expect(refreshed.messages).toHaveLength(2);
+    expect(refreshed.messages[1]?.text).toBe('Prioritas 1: disk pmps-master-1.');
+  });
 });

@@ -12,10 +12,13 @@ import {
 import {
   FileSessionStore,
   UNTITLED_SESSION,
+  appendAssistantStepSegment,
+  appendAssistantTextSegment,
   deriveSessionId,
   extractLegacyPiUuid,
   morseSessionsDir,
   reconcileSessions,
+  trailingThoughtStep,
   type EngineEvent,
   type EngineSession,
   type MorseSessionRecord,
@@ -67,6 +70,11 @@ interface ManagedSession {
   usage?: Partial<SessionUsage>;
   activeAssistantMessageId?: string;
   activeUserMessageId?: string;
+  turnSeq?: number;
+  turnStartedAtMs?: number;
+  turnStartOutputTokens?: number;
+  speedTokensTotal?: number;
+  speedSecondsTotal?: number;
 }
 
 @Injectable()
@@ -76,6 +84,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   private readonly sessions = new Map<string, ManagedSession>();
   private readonly resuming = new Map<string, Promise<ManagedSession>>();
   private readonly attachingLive = new Map<string, Promise<EngineSession>>();
+  private readonly globalEvents$ = new Subject<MessageEvent>();
   private reconcileInFlight?: Promise<ReconcileSessionsResponse>;
 
   constructor(
@@ -138,6 +147,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     options?: { limit?: number; before?: number },
   ): Promise<SessionDetail> {
     const managed = await this.ensureHotSession(id);
+    await this.refreshHotSessionFromDisk(managed);
     return this.toDetail(managed, options);
   }
 
@@ -146,6 +156,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     options: { limit?: number; before?: number } = {},
   ): Promise<SessionMessagesPage> {
     const managed = await this.ensureHotSession(id);
+    await this.refreshHotSessionFromDisk(managed);
     return this.sliceMessages(managed.messages, options);
   }
 
@@ -179,6 +190,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
 
     await this.store.write(record);
     const managed = this.attachHotSession(record, engineSession);
+    this.emitSessionUpsert(managed);
     return this.toDetail(managed);
   }
 
@@ -209,7 +221,12 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       managed.record = updated;
     }
 
-    return this.toSummary(updated, managed);
+    const summary = this.toSummary(updated, managed);
+    this.globalEvents$.next({
+      type: 'session/upsert',
+      data: summary,
+    });
+    return summary;
   }
 
   async reconcileAllSessions(): Promise<ReconcileSessionsResponse> {
@@ -311,8 +328,13 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     managed.activeAssistantMessageId = undefined;
     managed.activeUserMessageId = undefined;
     managed.streaming = true;
+    const myTurn = (managed.turnSeq ?? 0) + 1;
+    managed.turnSeq = myTurn;
+    managed.turnStartedAtMs = nowMs;
+    managed.turnStartOutputTokens = managed.usage?.outputTokens ?? 0;
 
     await this.store.write(managed.record);
+    this.emitSessionUpsert(managed);
 
     managed.events$.next({
       type: 'session/message',
@@ -326,54 +348,76 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       detail: wasCold ? 'Attaching session...' : 'Waiting for response...',
     });
 
-    const engineSession = await this.ensureLiveEngineSession(managed);
-    if (wasCold && managed.streaming) {
-      this.emitActivity(managed, {
-        sessionId: id,
-        status: 'thinking',
-        detail: 'Waiting for response...',
-      });
-    }
+    let engineSession: EngineSession;
+    try {
+      engineSession = await this.ensureLiveEngineSession(managed);
+      if (wasCold && managed.streaming) {
+        this.emitActivity(managed, {
+          sessionId: id,
+          status: 'thinking',
+          detail: 'Waiting for response...',
+        });
+      }
 
-    const desiredModel = dto.model ?? managed.currentModelId;
-    if (
-      desiredModel &&
-      desiredModel !== 'default' &&
-      desiredModel !== engineSession.currentModelId &&
-      engineSession.setModel
-    ) {
-      await engineSession.setModel(desiredModel);
-    }
+      const desiredModel = dto.model ?? managed.currentModelId;
+      if (
+        desiredModel &&
+        desiredModel !== 'default' &&
+        desiredModel !== engineSession.currentModelId &&
+        engineSession.setModel
+      ) {
+        await engineSession.setModel(desiredModel);
+      }
 
-    const desiredMode = dto.mode ?? managed.currentModeId;
-    if (
-      desiredMode &&
-      desiredMode !== engineSession.currentModeId &&
-      engineSession.setMode
-    ) {
-      await engineSession.setMode(desiredMode);
-    }
+      const desiredMode = dto.mode ?? managed.currentModeId;
+      if (
+        desiredMode &&
+        desiredMode !== engineSession.currentModeId &&
+        engineSession.setMode
+      ) {
+        await engineSession.setMode(desiredMode);
+      }
 
-    const desiredThinking = dto.thinkingLevel ?? managed.currentThinkingLevel;
-    if (
-      desiredThinking &&
-      desiredThinking !== engineSession.currentThinkingLevel &&
-      engineSession.setThinkingLevel
-    ) {
-      await engineSession.setThinkingLevel(desiredThinking);
+      const desiredThinking = dto.thinkingLevel ?? managed.currentThinkingLevel;
+      if (
+        desiredThinking &&
+        desiredThinking !== engineSession.currentThinkingLevel &&
+        engineSession.setThinkingLevel
+      ) {
+        await engineSession.setThinkingLevel(desiredThinking);
+      }
+    } catch (error: unknown) {
+      if (managed.turnSeq === myTurn) {
+        managed.activeAssistantMessageId = undefined;
+        managed.streaming = false;
+        this.emitActivity(managed, { sessionId: id, status: 'idle' });
+        this.emitSessionUpsert(managed);
+      }
+      throw error;
     }
 
     void engineSession
       .prompt(enginePromptText)
       .then(async () => {
+        if (managed.turnSeq !== myTurn) {
+          return;
+        }
         managed.activeAssistantMessageId = undefined;
         managed.streaming = false;
+        this.recordTurnSpeed(managed);
         const lastMsg = managed.messages[managed.messages.length - 1];
         if (lastMsg?.role === 'assistant' && lastMsg.steps) {
           let changed = false;
+          const nowMs = Date.now();
           for (const step of lastMsg.steps) {
             if (step.status === 'running') {
               step.status = 'completed';
+              if (
+                step.startedAt !== undefined &&
+                step.durationMs === undefined
+              ) {
+                step.durationMs = Math.max(0, nowMs - step.startedAt);
+              }
               changed = true;
             }
           }
@@ -389,16 +433,21 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         await this.store.write(managed.record);
         this.emitUsage(managed);
         this.emitActivity(managed, { sessionId: id, status: 'idle' });
+        this.emitSessionUpsert(managed);
         managed.events$.next({
           type: 'turn/done',
           data: { sessionId: id },
         });
       })
       .catch((error: unknown) => {
+        if (managed.turnSeq !== myTurn) {
+          return;
+        }
         managed.activeAssistantMessageId = undefined;
         managed.streaming = false;
         this.finalizeRunningSteps(managed, 'failed');
         this.emitActivity(managed, { sessionId: id, status: 'idle' });
+        this.emitSessionUpsert(managed);
         const message =
           error instanceof Error ? error.message : 'Prompt failed';
         managed.events$.next({
@@ -415,6 +464,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     managed.streaming = false;
     this.finalizeRunningSteps(managed, 'failed');
     this.emitActivity(managed, { sessionId: id, status: 'idle' });
+    this.emitSessionUpsert(managed);
     await managed.engineSession?.abort();
   }
 
@@ -425,9 +475,13 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     const lastMsg = managed.messages[managed.messages.length - 1];
     if (lastMsg?.role === 'assistant' && lastMsg.steps) {
       let changed = false;
+      const nowMs = Date.now();
       for (const step of lastMsg.steps) {
         if (step.status === 'running') {
           step.status = finalStatus;
+          if (step.startedAt !== undefined && step.durationMs === undefined) {
+            step.durationMs = Math.max(0, nowMs - step.startedAt);
+          }
           changed = true;
         }
       }
@@ -463,6 +517,10 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     }
 
     await this.store.remove(id);
+    this.globalEvents$.next({
+      type: 'session/deleted',
+      data: { id },
+    });
   }
 
   async deleteProject(
@@ -489,9 +547,17 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       }
       await this.store.remove(record.id);
       deletedIds.push(record.id);
+      this.globalEvents$.next({
+        type: 'session/deleted',
+        data: { id: record.id },
+      });
     }
 
     return { deletedCount: deletedIds.length, deletedIds };
+  }
+
+  streamGlobalEvents(): Observable<MessageEvent> {
+    return this.globalEvents$.asObservable();
   }
 
   streamEvents(id: string): Observable<MessageEvent> {
@@ -500,9 +566,17 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    this.globalEvents$.complete();
     await Promise.all(
       [...this.sessions.keys()].map((id) => this.closeHotSession(id)),
     );
+  }
+
+  private emitSessionUpsert(managed: ManagedSession): void {
+    this.globalEvents$.next({
+      type: 'session/upsert',
+      data: this.toSummary(managed.record, managed),
+    });
   }
 
   private async runReconcileAll(): Promise<ReconcileSessionsResponse> {
@@ -541,11 +615,16 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     }
 
     const totalSessions = (await this.store.list()).length;
-    return {
+    const response: ReconcileSessionsResponse = {
       totalSessions,
       engines: results,
       reconciledAt: new Date().toISOString(),
     };
+    this.globalEvents$.next({
+      type: 'sessions/reconciled',
+      data: response,
+    });
+    return response;
   }
 
   private async ensureHotSession(id: string): Promise<ManagedSession> {
@@ -569,6 +648,46 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     });
     this.resuming.set(id, loadTask);
     return loadTask;
+  }
+
+  private async refreshHotSessionFromDisk(
+    managed: ManagedSession,
+  ): Promise<void> {
+    if (managed.streaming) {
+      return;
+    }
+    const local = await this.enginesService.readSessionHistory?.(
+      managed.record.engineRef.engine,
+      managed.record.engineRef.sessionId,
+      { file: managed.record.engineRef.file, cwd: managed.record.cwd },
+    );
+    if (!local || local.messages.length === 0) {
+      return;
+    }
+    const prevLast = managed.messages.at(-1);
+    const nextLast = local.messages.at(-1);
+    const changed =
+      local.messages.length !== managed.messages.length ||
+      prevLast?.text !== nextLast?.text ||
+      (prevLast?.steps?.length ?? 0) !== (nextLast?.steps?.length ?? 0);
+    if (!changed) {
+      return;
+    }
+
+    managed.messages.splice(0, managed.messages.length, ...local.messages);
+    if (local.currentModelId) managed.currentModelId = local.currentModelId;
+    if (local.currentModeId) managed.currentModeId = local.currentModeId;
+    if (local.currentThinkingLevel) {
+      managed.currentThinkingLevel = local.currentThinkingLevel;
+    }
+    if (local.usage) managed.usage = local.usage;
+    managed.activeAssistantMessageId = undefined;
+    managed.activeUserMessageId = undefined;
+
+    if (managed.messages.length !== managed.record.messageCount) {
+      managed.record.messageCount = managed.messages.length;
+      await this.store.write(managed.record);
+    }
   }
 
   private async resumeColdSession(
@@ -773,6 +892,47 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       type: 'session/usage',
       data: this.computeUsage(managed),
     });
+  }
+
+  private recordTurnSpeed(managed: ManagedSession): void {
+    const startedAt = managed.turnStartedAtMs;
+    if (startedAt === undefined) {
+      return;
+    }
+    const elapsedMs = Date.now() - startedAt;
+    if (elapsedMs <= 0) {
+      return;
+    }
+    const totalOut = managed.usage?.outputTokens ?? 0;
+    const baseOut = managed.turnStartOutputTokens ?? 0;
+    const deltaOut = totalOut - baseOut;
+    if (deltaOut < 25) {
+      return;
+    }
+    const secs = elapsedMs / 1000;
+    const rate = deltaOut / secs;
+    managed.speedTokensTotal = (managed.speedTokensTotal ?? 0) + deltaOut;
+    managed.speedSecondsTotal = (managed.speedSecondsTotal ?? 0) + secs;
+    const prevSpeed = managed.usage?.speed;
+    const avg =
+      managed.speedSecondsTotal > 0
+        ? managed.speedTokensTotal / managed.speedSecondsTotal
+        : rate;
+    managed.usage = {
+      ...(managed.usage ?? {}),
+      speed: {
+        avgTokensPerSecond: avg,
+        peakTokensPerSecond:
+          prevSpeed?.peakTokensPerSecond !== undefined
+            ? Math.max(prevSpeed.peakTokensPerSecond, rate)
+            : rate,
+        slowestTokensPerSecond:
+          prevSpeed?.slowestTokensPerSecond !== undefined
+            ? Math.min(prevSpeed.slowestTokensPerSecond, rate)
+            : rate,
+        lastTokensPerSecond: rate,
+      },
+    };
   }
 
   private toDetail(
@@ -987,6 +1147,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         assistantMsg,
         event.payload,
         updateKind === 'tool_call',
+        nowMs,
       );
       managed.record.updatedAt = nowMs;
       this.emitActivity(managed, {
@@ -1042,23 +1203,22 @@ function extractUpdateText(payload: unknown): string | undefined {
 }
 
 function appendAssistantText(message: SessionMessage, chunk: string): void {
-  if (
-    message.text.length > 0 &&
-    !message.text.endsWith('\n') &&
-    !chunk.startsWith('\n') &&
-    message.steps &&
-    message.steps.length > 0 &&
-    message.text.endsWith(':')
-  ) {
-    message.text += '\n\n';
-  }
-  message.text += chunk;
+  appendAssistantTextSegment(message, chunk);
 }
 
 function cloneMessage(message: SessionMessage): SessionMessage {
   return {
     ...message,
     ...(message.steps ? { steps: message.steps.map((s) => ({ ...s })) } : {}),
+    ...(message.segments
+      ? {
+          segments: message.segments.map((seg) =>
+            seg.kind === 'steps'
+              ? { kind: 'steps', steps: seg.steps.map((s) => ({ ...s })) }
+              : { ...seg },
+          ),
+        }
+      : {}),
   };
 }
 
@@ -1076,17 +1236,14 @@ function appendThoughtStep(
   chunk: string,
   status: TraceStepStatus = 'completed',
 ): void {
-  if (!message.steps) {
-    message.steps = [];
-  }
-  const last = message.steps.at(-1);
-  if (last && last.kind === 'thought') {
+  const last = trailingThoughtStep(message);
+  if (last) {
     last.content = (last.content ?? '') + chunk;
     last.preview = summarizeLine(last.content);
     last.status = status;
     return;
   }
-  message.steps.push({
+  appendAssistantStepSegment(message, {
     id: randomUUID(),
     kind: 'thought',
     title: 'Thinking',
@@ -1100,11 +1257,8 @@ function upsertToolStep(
   message: SessionMessage,
   payload: unknown,
   isInitial: boolean,
+  nowMs?: number,
 ): SessionTraceStep {
-  if (!message.steps) {
-    message.steps = [];
-  }
-
   const record =
     payload && typeof payload === 'object'
       ? (payload as Record<string, unknown>)
@@ -1113,39 +1267,90 @@ function upsertToolStep(
     asNonEmptyString(record['toolCallId']) ??
     asNonEmptyString(record['id']) ??
     randomUUID();
-  const existing = message.steps.find(
+  const existing = message.steps?.find(
     (s) => s.kind === 'tool' && s.id === toolId,
   );
 
   const { title, preview } = extractToolTitleAndPreview(record);
   const status = parseToolStatus(record['status'], isInitial);
-  const outputText = extractToolOutputText(record);
+  const inputText = extractToolInputText(record);
+  const output = extractToolOutput(record);
 
   if (existing) {
-    if (title && (existing.title === 'Tool' || title.length < existing.title.length)) {
+    if (
+      title &&
+      (existing.title === 'Tool' || title.length < existing.title.length)
+    ) {
       existing.title = title;
     }
-    if (preview && !existing.preview) {
+    if (
+      preview &&
+      (!existing.preview ||
+        existing.preview.includes('partialArgs') ||
+        preview.length > existing.preview.length)
+    ) {
       existing.preview = preview;
+    }
+    if (
+      inputText &&
+      (!existing.input ||
+        existing.input.includes('"partialArgs"') ||
+        (!inputText.includes('"partialArgs"') &&
+          inputText.length >= existing.input.length))
+    ) {
+      existing.input = inputText;
+    }
+    if (output.text) {
+      if (output.mode === 'append') {
+        existing.output = (existing.output ?? '') + output.text;
+      } else {
+        existing.output = output.text;
+      }
+    }
+    if (output.exitCode !== undefined && output.exitCode !== 0) {
+      const currentOut = existing.output ?? '';
+      if (!currentOut.includes('Command exited with code')) {
+        existing.output =
+          (currentOut ? `${currentOut}\n\n` : '') +
+          `Command exited with code ${output.exitCode}`;
+      }
     }
     if (status) {
       existing.status = status;
-    }
-    if (outputText) {
-      existing.content = outputText;
+      if (
+        (status === 'completed' || status === 'failed') &&
+        existing.startedAt !== undefined &&
+        existing.durationMs === undefined &&
+        nowMs !== undefined
+      ) {
+        existing.durationMs = Math.max(0, nowMs - existing.startedAt);
+      }
     }
     return existing;
   }
 
+  let initialOutput = output.text;
+  if (output.exitCode !== undefined && output.exitCode !== 0) {
+    const base = initialOutput ?? '';
+    if (!base.includes('Command exited with code')) {
+      initialOutput =
+        (base ? `${base}\n\n` : '') +
+        `Command exited with code ${output.exitCode}`;
+    }
+  }
+
+  const resolvedStatus = status ?? 'running';
   const step: SessionTraceStep = {
     id: toolId,
     kind: 'tool',
     title: title ?? 'Tool',
     ...(preview ? { preview } : {}),
-    ...(outputText ? { content: outputText } : {}),
-    status: status ?? 'running',
+    ...(inputText ? { input: inputText } : {}),
+    ...(initialOutput ? { output: initialOutput } : {}),
+    ...(nowMs !== undefined ? { startedAt: nowMs } : {}),
+    status: resolvedStatus,
   };
-  message.steps.push(step);
+  appendAssistantStepSegment(message, step);
   return step;
 }
 
@@ -1259,43 +1464,152 @@ function extractToolInputSummary(rawInput: unknown): string | undefined {
   }
 }
 
-function extractToolOutputText(
-  record: Record<string, unknown>,
-): string | undefined {
-  const rawOutput = record['rawOutput'];
-  if (typeof rawOutput === 'string' && rawOutput.trim()) {
-    return rawOutput.trim();
+function extractToolInputText(record: Record<string, unknown>): string | undefined {
+  const rawInput = record['rawInput'];
+  if (typeof rawInput === 'string' && rawInput.trim()) {
+    return rawInput.trim();
   }
-  if (rawOutput && typeof rawOutput === 'object') {
+  if (rawInput && typeof rawInput === 'object') {
     try {
-      const json = JSON.stringify(rawOutput, null, 2);
-      if (json && json !== '{}') return json;
+      const json = JSON.stringify(rawInput, null, 2);
+      if (json && json !== '{}') {
+        return json;
+      }
     } catch {
       // ignore
     }
   }
+  const rawTitle = asNonEmptyString(record['title']);
+  const rawKind = asNonEmptyString(record['kind'])?.toLowerCase();
+  if (
+    rawTitle &&
+    (rawKind === 'execute' ||
+      rawKind === 'shell' ||
+      rawKind === 'bash' ||
+      rawTitle.includes(' '))
+  ) {
+    return JSON.stringify({ command: rawTitle }, null, 2);
+  }
+  return undefined;
+}
+
+interface ExtractedToolOutput {
+  text?: string;
+  mode: 'replace' | 'append';
+  exitCode?: number;
+}
+
+function extractToolOutput(
+  record: Record<string, unknown>,
+): ExtractedToolOutput {
+  const meta = record['_meta'];
+  let exitCode: number | undefined;
+  if (meta && typeof meta === 'object') {
+    const metaObj = meta as Record<string, unknown>;
+    const termExit = metaObj['terminal_exit'];
+    if (termExit && typeof termExit === 'object') {
+      const code = (termExit as Record<string, unknown>)['exit_code'];
+      if (typeof code === 'number' && Number.isFinite(code)) {
+        exitCode = code;
+      }
+    }
+    const termOut = metaObj['terminal_output'];
+    if (termOut && typeof termOut === 'object') {
+      const data = (termOut as Record<string, unknown>)['data'];
+      if (typeof data === 'string' && data.length > 0) {
+        return { text: data, mode: 'append', exitCode };
+      }
+    }
+  }
+
+  const rawOutput = record['rawOutput'];
+  if (typeof rawOutput === 'string' && rawOutput.trim()) {
+    return { text: rawOutput.trim(), mode: 'replace', exitCode };
+  }
+  if (rawOutput && typeof rawOutput === 'object') {
+    const rawObj = rawOutput as Record<string, unknown>;
+    if (Array.isArray(rawObj['content'])) {
+      const parts: string[] = [];
+      for (const item of rawObj['content']) {
+        if (
+          item &&
+          typeof item === 'object' &&
+          (item as Record<string, unknown>)['type'] === 'text' &&
+          typeof (item as Record<string, unknown>)['text'] === 'string'
+        ) {
+          parts.push((item as Record<string, unknown>)['text'] as string);
+        }
+      }
+      if (parts.length > 0) {
+        const joined = parts.join('\n').trim();
+        if (joined) {
+          return { text: joined, mode: 'replace', exitCode };
+        }
+      }
+    }
+    const details = rawObj['details'];
+    if (
+      details &&
+      typeof details === 'object' &&
+      typeof (details as Record<string, unknown>)['diff'] === 'string'
+    ) {
+      const diff = ((details as Record<string, unknown>)['diff'] as string).trim();
+      if (diff) {
+        return { text: diff, mode: 'replace', exitCode };
+      }
+    }
+    try {
+      const json = JSON.stringify(rawOutput, null, 2);
+      if (json && json !== '{}') {
+        return { text: json, mode: 'replace', exitCode };
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   const content = record['content'];
   if (Array.isArray(content)) {
     const texts: string[] = [];
     for (const item of content) {
-      if (item && typeof item === 'object') {
-        const inner = (item as Record<string, unknown>)['content'];
-        if (
-          inner &&
-          typeof inner === 'object' &&
-          typeof (inner as Record<string, unknown>)['text'] === 'string'
-        ) {
-          texts.push((inner as Record<string, unknown>)['text'] as string);
-        } else if (typeof (item as Record<string, unknown>)['text'] === 'string') {
-          texts.push((item as Record<string, unknown>)['text'] as string);
-        }
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      if (obj['type'] === 'diff') {
+        const diffText = formatAcpDiffBlock(obj);
+        if (diffText) texts.push(diffText);
+        continue;
+      }
+      const inner = obj['content'];
+      if (
+        inner &&
+        typeof inner === 'object' &&
+        typeof (inner as Record<string, unknown>)['text'] === 'string'
+      ) {
+        texts.push((inner as Record<string, unknown>)['text'] as string);
+      } else if (typeof obj['text'] === 'string') {
+        texts.push(obj['text'] as string);
       }
     }
     if (texts.length > 0) {
-      return texts.join('\n').trim();
+      return { text: texts.join('\n').trim(), mode: 'replace', exitCode };
     }
   }
-  return undefined;
+  return { mode: 'replace', exitCode };
+}
+
+function formatAcpDiffBlock(diff: Record<string, unknown>): string | undefined {
+  const path = asNonEmptyString(diff['path']);
+  const oldText = typeof diff['oldText'] === 'string' ? diff['oldText'] : undefined;
+  const newText = typeof diff['newText'] === 'string' ? diff['newText'] : undefined;
+  if (oldText === undefined && newText === undefined) {
+    return undefined;
+  }
+  const header = path ? `--- ${path}\n+++ ${path}` : '';
+  const body =
+    oldText === null || oldText === undefined
+      ? (newText ?? '')
+      : `--- old\n${oldText}\n+++ new\n${newText ?? ''}`;
+  return header ? `${header}\n${body}` : body;
 }
 
 function summarizeLine(text: string): string {

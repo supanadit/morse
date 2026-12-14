@@ -26,6 +26,11 @@ export type SessionStreamEvent =
   | { type: 'turn/done' }
   | { type: 'turn/error'; message: string };
 
+export type GlobalSessionEvent =
+  | { type: 'session/upsert'; session: SessionSummary }
+  | { type: 'session/deleted'; id: string }
+  | { type: 'sessions/reconciled' };
+
 @Injectable({ providedIn: 'root' })
 export class MorseApiService {
   private readonly http = inject(HttpClient);
@@ -165,6 +170,34 @@ export class MorseApiService {
         { params: { cwd } },
       ),
     );
+  }
+
+  subscribeGlobalSessionEvents(
+    onEvent: (event: GlobalSessionEvent) => void,
+  ): () => void {
+    const source = new EventSource('/api/sessions/events');
+
+    source.addEventListener('session/upsert', (ev) => {
+      const session = JSON.parse(
+        (ev as MessageEvent<string>).data,
+      ) as SessionSummary;
+      onEvent({ type: 'session/upsert', session });
+    });
+
+    source.addEventListener('session/deleted', (ev) => {
+      const data = JSON.parse((ev as MessageEvent<string>).data) as {
+        id: string;
+      };
+      onEvent({ type: 'session/deleted', id: data.id });
+    });
+
+    source.addEventListener('sessions/reconciled', () => {
+      onEvent({ type: 'sessions/reconciled' });
+    });
+
+    return () => {
+      source.close();
+    };
   }
 
   subscribeSessionEvents(

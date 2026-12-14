@@ -52,6 +52,11 @@ export class SessionsController {
     return this.sessionsService.reconcileAllSessions();
   }
 
+  @Sse('events')
+  streamGlobalEvents(): Observable<MessageEvent> {
+    return this.sessionsService.streamGlobalEvents();
+  }
+
   @Post()
   createSession(@Body() dto: CreateSessionRequest): Promise<SessionDetail> {
     return this.sessionsService.createSession(dto);

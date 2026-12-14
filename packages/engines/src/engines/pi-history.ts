@@ -1,4 +1,9 @@
-import type { EngineReadHistoryOptions, EngineSessionHistory } from '@morse/core';
+import {
+  appendAssistantStepSegment,
+  appendAssistantTextSegment,
+  type EngineReadHistoryOptions,
+  type EngineSessionHistory,
+} from '@morse/core';
 import type { SessionMessage, SessionTraceStep } from '@morse/protocol';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -134,13 +139,17 @@ export function readPiSessionHistory(
 
       const content = msg['content'];
       if (typeof content === 'string') {
-        appendText(currentAssistant, content);
+        appendAssistantTextSegment(currentAssistant, content, {
+          separateParagraphs: true,
+        });
       } else if (Array.isArray(content)) {
         for (const block of content) {
           if (!block || typeof block !== 'object') continue;
           const b = block as Record<string, unknown>;
           if (b['type'] === 'text' && typeof b['text'] === 'string') {
-            appendText(currentAssistant, b['text']);
+            appendAssistantTextSegment(currentAssistant, b['text'], {
+              separateParagraphs: true,
+            });
           } else if (
             b['type'] === 'thinking' &&
             typeof b['thinking'] === 'string' &&
@@ -150,9 +159,8 @@ export function readPiSessionHistory(
             currentAssistant.thinking =
               (currentAssistant.thinking ? `${currentAssistant.thinking}\n` : '') +
               thought;
-            if (!currentAssistant.steps) currentAssistant.steps = [];
-            currentAssistant.steps.push({
-              id: `${id}-thought-${currentAssistant.steps.length}`,
+            appendAssistantStepSegment(currentAssistant, {
+              id: `${id}-thought-${currentAssistant.steps?.length ?? 0}`,
               kind: 'thought',
               title: 'Thinking',
               preview: summarize(thought),
@@ -165,15 +173,19 @@ export function readPiSessionHistory(
               `${id}-tool-${currentAssistant.steps?.length ?? 0}`;
             const toolName = asString(b['name']) ?? 'Tool';
             const preview = summarizeInput(b['arguments']);
+            const input = formatToolInput(b['arguments']);
+            const startedAt =
+              asNumber(msg['timestamp']) ?? parseTimestampMs(entry['timestamp']);
             const step: SessionTraceStep = {
               id: toolId,
               kind: 'tool',
               title: formatToolTitle(toolName),
               ...(preview ? { preview } : {}),
+              ...(input ? { input } : {}),
+              ...(startedAt !== undefined ? { startedAt } : {}),
               status: 'completed',
             };
-            if (!currentAssistant.steps) currentAssistant.steps = [];
-            currentAssistant.steps.push(step);
+            appendAssistantStepSegment(currentAssistant, step);
             toolStepById.set(toolId, step);
           }
         }
@@ -189,8 +201,21 @@ export function readPiSessionHistory(
           step.status = 'failed';
         }
         const out = extractText(msg['content']);
+        const details = msg['details'] as Record<string, unknown> | undefined;
+        const diff = details ? asString(details['diff']) : undefined;
         if (out) {
-          step.content = out;
+          step.output = out;
+        } else if (diff) {
+          step.output = diff;
+        }
+        const endedAt =
+          asNumber(msg['timestamp']) ?? parseTimestampMs(entry['timestamp']);
+        if (
+          step.startedAt !== undefined &&
+          endedAt !== undefined &&
+          endedAt >= step.startedAt
+        ) {
+          step.durationMs = endedAt - step.startedAt;
         }
       }
     }
@@ -331,18 +356,6 @@ function resolvePiJsonlPath(
   return undefined;
 }
 
-function appendText(message: SessionMessage, chunk: string): void {
-  if (!chunk) return;
-  if (
-    message.text.length > 0 &&
-    !message.text.endsWith('\n') &&
-    !chunk.startsWith('\n')
-  ) {
-    message.text += '\n\n';
-  }
-  message.text += chunk;
-}
-
 function extractText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
@@ -358,6 +371,30 @@ function extractText(content: unknown): string {
     }
   }
   return parts.join('\n').trim();
+}
+
+function formatToolInput(input: unknown): string | undefined {
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (!input || typeof input !== 'object') {
+    return undefined;
+  }
+  try {
+    const json = JSON.stringify(input, null, 2);
+    return json && json !== '{}' ? json : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseTimestampMs(raw: unknown): number | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return undefined;
+  }
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : undefined;
 }
 
 function summarizeInput(input: unknown): string | undefined {

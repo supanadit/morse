@@ -30,6 +30,7 @@ export abstract class AcpEngine extends EngineCLI {
   private readonly sessions = new Map<string, AcpSession>();
   private readonly loadingReplays = new Map<string, EngineEvent[]>();
   private readonly listeners = new Set<(event: EngineEvent) => void>();
+  protected readonly authMethodId?: string;
 
   constructor(private readonly options: AcpEngineOptions = {}) {
     super();
@@ -43,7 +44,7 @@ export abstract class AcpEngine extends EngineCLI {
     const client = new AcpClient({
       command: this.options.executablePath ?? this.command,
       args: this.args,
-      env: this.options.env,
+      env: this.options.env ?? this.buildEnv(),
     });
 
     this.unsubscribeUpdates = client.onNotification(
@@ -51,7 +52,13 @@ export abstract class AcpEngine extends EngineCLI {
       (params) => this.handleSessionUpdate(params as AcpSessionUpdateParams),
     );
 
-    await client.start();
+    const initResult = await client.start();
+    if (
+      this.authMethodId &&
+      initResult.authMethods?.some((m) => m.id === this.authMethodId)
+    ) {
+      await client.authenticate({ methodId: this.authMethodId });
+    }
     this.client = client;
   }
 
@@ -155,6 +162,10 @@ export abstract class AcpEngine extends EngineCLI {
     return () => {
       this.listeners.delete(handler);
     };
+  }
+
+  protected buildEnv(): NodeJS.ProcessEnv | undefined {
+    return undefined;
   }
 
   private requireClient(): AcpClient {

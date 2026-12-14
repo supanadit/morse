@@ -30,10 +30,8 @@
           <li class="trace-node">
             <button
               type="button"
-              class="trace-row"
-              [class.expandable]="!!step.content"
-              [disabled]="!step.content"
-              [attr.aria-expanded]="step.content ? isStepOpen(step.id) : null"
+              class="trace-row expandable"
+              [attr.aria-expanded]="isStepOpen(step.id)"
               (click)="toggleStep(step.id)"
             >
               @if (step.kind === 'thought') {
@@ -67,22 +65,42 @@
                 @if (step.preview) {
                   <span class="row-preview mono">{{ step.preview }}</span>
                 }
+                @if (streaming() && step.status === 'running') {
+                  <span class="live-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                }
+                @if (stepElapsed(step); as elapsed) {
+                  <span class="row-meta">{{ elapsed }}</span>
+                }
               }
 
-              @if (step.content) {
-                <span
-                  class="row-chevron chev"
-                  [class.open]="isStepOpen(step.id)"
-                  aria-hidden="true"
-                >
-                  ›
-                </span>
-              }
+              <span
+                class="row-chevron chev"
+                [class.open]="isStepOpen(step.id)"
+                aria-hidden="true"
+              >
+                ›
+              </span>
             </button>
 
-            @if (step.content && isStepOpen(step.id)) {
+            @if (isStepOpen(step.id)) {
               <div class="trace-body">
-                <div class="trace-body-card">{{ step.content }}</div>
+                @if (step.kind === 'thought') {
+                  <div class="trace-body-card">{{ step.content || step.preview || 'No details reported' }}</div>
+                } @else {
+                  @if (stepInput(step); as inp) {
+                    <div class="trace-section-label">INPUT</div>
+                    <pre class="trace-body-card">{{ inp }}</pre>
+                  }
+                  @if (stepOutput(step); as out) {
+                    <div class="trace-section-label">OUTPUT</div>
+                    <pre class="trace-body-card">{{ out }}</pre>
+                  }
+                  @if (!stepInput(step) && !stepOutput(step)) {
+                    <div class="trace-empty-note">
+                      {{ streaming() && step.status === 'running' ? 'Running… waiting for output' : 'No details reported' }}
+                    </div>
+                  }
+                }
               </div>
             }
           </li>

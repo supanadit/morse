@@ -106,6 +106,18 @@ export class ContextUsage {
     formatOptionalTokens(this.usage()?.reasoningTokens),
   );
 
+  protected readonly avgSpeedLabel = computed(() =>
+    formatRate(this.usage()?.speed?.avgTokensPerSecond),
+  );
+
+  protected readonly peakSpeedLabel = computed(() =>
+    formatRate(this.usage()?.speed?.peakTokensPerSecond),
+  );
+
+  protected readonly slowestSpeedLabel = computed(() =>
+    formatRate(this.usage()?.speed?.slowestTokensPerSecond),
+  );
+
   protected readonly footerLine = computed(() => {
     const u = this.usage();
     if (!u) return 'No usage recorded yet.';
@@ -139,6 +151,13 @@ export class ContextUsage {
 function formatOptionalTokens(value: number | undefined): string {
   if (!value || value <= 0) return '—';
   return formatCompactTokens(value);
+}
+
+function formatRate(value: number | undefined): string {
+  if (value === undefined || !Number.isFinite(value) || value <= 0) {
+    return '—';
+  }
+  return value >= 100 ? `${Math.round(value)}/s` : `${value.toFixed(1)}/s`;
 }
 
 function formatCompactTokens(value: number): string {

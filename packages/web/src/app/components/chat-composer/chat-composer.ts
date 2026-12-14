@@ -4,10 +4,12 @@ import {
   type ElementRef,
   HostListener,
   computed,
+  effect,
   inject,
   input,
   output,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -88,8 +90,33 @@ export class ChatComposer {
   readonly sessionId = input<string | undefined>(undefined);
   readonly sessionTitle = input<string | undefined>(undefined);
   readonly usage = input<SessionUsage | undefined>(undefined);
+  readonly workingStartedAt = input<number | undefined>(undefined);
+  readonly outputChars = input<number>(0);
+  readonly baselineChars = input<number>(0);
   readonly disabled = input<boolean>(false);
   readonly streaming = input<boolean>(false);
+
+  private readonly tick = signal(0);
+  protected readonly tokensPerSecond = signal<number | undefined>(undefined);
+  private readonly throughputSamples: Array<{ at: number; chars: number }> = [];
+
+  protected readonly streamedTokens = computed(() =>
+    Math.round(Math.max(0, this.outputChars() - this.baselineChars()) / 4),
+  );
+
+  protected readonly workingElapsedLabel = computed(() => {
+    this.tick();
+    const start = this.workingStartedAt();
+    if (start === undefined) return '0.0s';
+    const ms = Math.max(0, Date.now() - start);
+    if (ms < 1000) return `${(ms / 1000).toFixed(1)}s`;
+    const seconds = ms / 1000;
+    if (seconds < 60) {
+      return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)}s`;
+    }
+    const minutes = Math.floor(seconds / 60);
+    return `${minutes}m ${Math.round(seconds % 60)}s`;
+  });
 
   readonly engineChange = output<string>();
   readonly modeChange = output<string>();
@@ -154,6 +181,64 @@ export class ChatComposer {
   protected readonly selectedModelOutputLimit = computed(
     () => this.selectedModelOption()?.outputLimit,
   );
+
+  constructor() {
+    effect((onCleanup) => {
+      const isStreaming = this.streaming();
+      const sessionId = this.sessionId();
+      void sessionId;
+      if (!isStreaming) {
+        this.tokensPerSecond.set(undefined);
+        this.throughputSamples.length = 0;
+        return;
+      }
+      this.tokensPerSecond.set(undefined);
+      this.throughputSamples.length = 0;
+      const handle = setInterval(() => {
+        this.tick.update((v) => v + 1);
+        this.sampleThroughput();
+      }, 250);
+      onCleanup(() => {
+        clearInterval(handle);
+      });
+    });
+  }
+
+  private sampleThroughput(): void {
+    const now = Date.now();
+    const chars = untracked(() => this.outputChars());
+    this.throughputSamples.push({ at: now, chars });
+    while (this.throughputSamples.length > 0) {
+      const oldest = this.throughputSamples[0];
+      if (!oldest || now - oldest.at <= 2000) {
+        break;
+      }
+      this.throughputSamples.shift();
+    }
+    const first = this.throughputSamples[0];
+    if (!first) return;
+    const elapsed = now - first.at;
+    if (elapsed < 500) return;
+    const tokens = (chars - first.chars) / 4;
+    this.tokensPerSecond.set(
+      Math.max(0, Math.round((tokens / elapsed) * 10_000) / 10),
+    );
+  }
+
+  protected readonly speedSummary = computed<string | null>(() => {
+    const u = this.usage();
+    if (!u) return null;
+    const rate = u.speed?.lastTokensPerSecond ?? u.speed?.avgTokensPerSecond;
+    const parts: string[] = [];
+    if (u.outputTokens && u.outputTokens > 0) {
+      parts.push(`↓${Math.round(u.outputTokens)}`);
+    }
+    if (rate !== undefined && Number.isFinite(rate) && rate > 0) {
+      const formatted = rate >= 100 ? `${Math.round(rate)}` : rate.toFixed(1);
+      parts.push(`${formatted} t/s`);
+    }
+    return parts.length > 0 ? parts.join(' · ') : null;
+  });
 
   protected readonly engineOptions = computed<DropdownOption[]>(() =>
     this.engines().map((e) => ({

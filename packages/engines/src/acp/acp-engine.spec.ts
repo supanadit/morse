@@ -37,7 +37,20 @@ rl.on('line', (line) => {
           loadSession: true,
           sessionCapabilities: { list: {}, fork: {}, close: {}, delete: {} },
         },
+        authMethods: [{ id: 'oauth-personal', name: 'Google' }],
       });
+      break;
+    case 'authenticate':
+      if (req.params?.methodId === 'oauth-personal') {
+        notify('mock/authenticated', { methodId: req.params.methodId });
+        reply({});
+      } else {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: '2.0',
+          id: req.id,
+          error: { code: -32000, message: 'Unsupported auth method' },
+        }) + '\\n');
+      }
       break;
     case 'session/new':
       reply({ sessionId: 'sess-1' });
@@ -59,6 +72,19 @@ rl.on('line', (line) => {
       reply({ stopReason: 'end_turn' });
       break;
     case 'session/cancel':
+      if ('id' in req) {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: '2.0',
+          id: req.id,
+          error: { code: -32601, message: '"Method not found": session/cancel' },
+        }) + '\\n');
+        break;
+      }
+      notify('session/update', {
+        sessionId: req.params.sessionId,
+        update: { sessionUpdate: 'cancelled' },
+      });
+      break;
     case 'session/close':
     case 'session/delete':
       reply({});
@@ -128,8 +154,27 @@ describe('AcpEngine & AcpSession', () => {
     expect(forked.id).toBe('sess-2');
 
     await session.abort();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sessionEvents.at(-1)).toEqual({
+      type: 'session/update',
+      sessionId: 'sess-1',
+      payload: { sessionUpdate: 'cancelled' },
+    });
     await session.close();
     await engine.deleteSession('sess-2');
+    await engine.stop();
+  });
+
+  it('authenticates during start when authMethodId is configured and supported', async () => {
+    const serverPath = await createMockAcpServer();
+    class AuthMockAcpEngine extends MockAcpEngine {
+      protected override readonly authMethodId = 'oauth-personal';
+    }
+    const engine = new AuthMockAcpEngine(serverPath);
+    await expect(engine.start()).resolves.toBeUndefined();
+    const session = await engine.createSession({ cwd: '/tmp/project' });
+    expect(session.id).toBe('sess-1');
+    await session.close();
     await engine.stop();
   });
 });

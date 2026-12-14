@@ -15,6 +15,7 @@ import type {
   SessionActivity,
   SessionDetail,
   SessionMessage,
+  SessionMessageSegment,
   SessionSummary,
 } from '@morse/protocol';
 import {
@@ -33,7 +34,10 @@ import {
   type TurnMinimapItem,
 } from './components/turn-minimap/turn-minimap';
 import { TurnTrace } from './components/turn-trace/turn-trace';
-import { MorseApiService } from './services/morse-api.service';
+import {
+  MorseApiService,
+  type GlobalSessionEvent,
+} from './services/morse-api.service';
 import { renderMarkdown } from './utils/markdown';
 
 const MESSAGE_PAGE_SIZE = 30;
@@ -66,6 +70,8 @@ export type OpenTab = SessionTabItem;
 export class App implements OnInit, OnDestroy {
   private readonly api = inject(MorseApiService);
   private unsubscribeStream?: () => void;
+  private unsubscribeGlobalEvents?: () => void;
+  private readonly pendingPromptStarts = new Set<string>();
   private scrollRafId: number | null = null;
   private modelLoadSeq = 0;
 
@@ -189,6 +195,12 @@ export class App implements OnInit, OnDestroy {
     return [{ id: 'default', label: 'Default model' }];
   });
   protected readonly selectedModel = signal('default');
+  protected readonly initializing = signal(true);
+  protected readonly initStatus = signal('Starting Morse...');
+  private readonly runStartedAtBySession = signal<Record<string, number>>({});
+  private readonly runBaselineCharsBySession = signal<Record<string, number>>(
+    {},
+  );
 
   protected readonly modes = computed<ModelOption[]>(() => {
     const active = this.activeSession();
@@ -241,6 +253,20 @@ export class App implements OnInit, OnDestroy {
     return active.engineSessionId || active.id;
   });
 
+  protected readonly activeWorkingStartedAt = computed<number | undefined>(() => {
+    const id = this.activeSession()?.id;
+    return id ? this.runStartedAtBySession()[id] : undefined;
+  });
+
+  protected readonly activeOutputChars = computed<number>(() =>
+    countAssistantOutputChars(this.activeSession()?.messages ?? []),
+  );
+
+  protected readonly activeBaselineChars = computed<number>(() => {
+    const id = this.activeSession()?.id;
+    return id ? (this.runBaselineCharsBySession()[id] ?? 0) : 0;
+  });
+
   protected readonly isFreshSession = computed(
     () => this.activeSession() === null,
   );
@@ -257,11 +283,21 @@ export class App implements OnInit, OnDestroy {
   }
 
   async ngOnInit(): Promise<void> {
-    await Promise.all([this.loadEngines(), this.loadSessions()]);
-    this.restorePersistedTabs();
+    this.unsubscribeGlobalEvents = this.api.subscribeGlobalSessionEvents(
+      (event) => this.handleGlobalSessionEvent(event),
+    );
+    try {
+      this.initStatus.set('Loading engines and sessions...');
+      await Promise.all([this.loadEngines(), this.loadSessions()]);
+      this.initStatus.set('Restoring workspace...');
+      await this.restorePersistedTabs();
+    } finally {
+      this.initializing.set(false);
+    }
   }
 
   ngOnDestroy(): void {
+    this.unsubscribeGlobalEvents?.();
     this.unsubscribeStream?.();
     if (this.scrollRafId !== null) {
       cancelAnimationFrame(this.scrollRafId);
@@ -344,6 +380,7 @@ export class App implements OnInit, OnDestroy {
 
   protected onSelectEngine(engineId: string): void {
     this.selectedEngineId.set(engineId);
+    this.errorMessage.set(null);
     const activeTab = this.activeTabId();
     if (activeTab?.startsWith(DRAFT_TAB_PREFIX)) {
       const current = this.draftTabs();
@@ -413,8 +450,17 @@ export class App implements OnInit, OnDestroy {
       const detail = await this.api.getSession(id, {
         limit: MESSAGE_PAGE_SIZE,
       });
+      if (this.activeTabId() !== id) {
+        return;
+      }
       this.activeSession.set(detail);
       this.streaming.set(Boolean(detail.streaming));
+      this.setSessionStreaming(id, Boolean(detail.streaming));
+      if (detail.streaming) {
+        this.startSessionRunClock(id, detail.messages);
+      } else {
+        this.stopSessionRunClock(id);
+      }
       this.selectedCwd.set(detail.cwd);
       this.syncSelectedModel(detail);
       if (!detail.models?.length) {
@@ -425,6 +471,9 @@ export class App implements OnInit, OnDestroy {
       this.loadingSession.set(false);
       this.scrollTranscriptToBottom();
     } catch (error) {
+      if (this.activeTabId() !== id) {
+        return;
+      }
       this.loadingSession.set(false);
       this.errorMessage.set(
         error instanceof Error ? error.message : 'Failed to load session',
@@ -657,13 +706,14 @@ export class App implements OnInit, OnDestroy {
 
         this.sessions.update((list) => [
           { ...current!, title: initialTitle, streaming: true },
-          ...list,
+          ...list.filter((s) => s.id !== current!.id),
         ]);
 
         if (stillOnPending) {
           this.activeSession.set(hydratedSession);
           this.activeTabId.set(current.id);
           this.persistActiveTab(current.id);
+          this.startSessionRunClock(current.id, hydratedSession.messages);
           const hasChosen =
             chosenModel !== 'default' &&
             (!current.models?.length ||
@@ -683,6 +733,11 @@ export class App implements OnInit, OnDestroy {
       } else {
         this.upsertMessage(optimisticUserMessage);
         this.streaming.set(true);
+        this.setSessionStreaming(current.id, true);
+        this.startSessionRunClock(
+          current.id,
+          this.activeSession()?.messages ?? [],
+        );
         this.activity.set({
           sessionId: current.id,
           status: 'thinking',
@@ -691,27 +746,36 @@ export class App implements OnInit, OnDestroy {
         this.scrollTranscriptToBottom();
       }
 
-      await this.api.sendPrompt(current.id, {
-        text: payload.text,
-        ...(payload.attachments.length > 0
-          ? { attachments: payload.attachments }
-          : {}),
-        model: this.selectedModel(),
-        ...(this.selectedMode() ? { mode: this.selectedMode() } : {}),
-        ...(this.selectedThinking()
-          ? { thinkingLevel: this.selectedThinking() }
-          : {}),
-      });
+      this.pendingPromptStarts.add(current.id);
+      try {
+        await this.api.sendPrompt(current.id, {
+          text: payload.text,
+          ...(payload.attachments.length > 0
+            ? { attachments: payload.attachments }
+            : {}),
+          model: this.selectedModel(),
+          ...(this.selectedMode() ? { mode: this.selectedMode() } : {}),
+          ...(this.selectedThinking()
+            ? { thinkingLevel: this.selectedThinking() }
+            : {}),
+        });
+      } finally {
+        this.pendingPromptStarts.delete(current.id);
+      }
     } catch (error) {
       if (creatingNew && !createdSessionId && this.activeSession()?.id === pendingId) {
         this.activeSession.set(null);
       } else {
         this.removeOptimisticMessage(optimisticUserMessage.id);
+        const failedId = createdSessionId ?? current?.id;
+        if (failedId) {
+          this.setSessionStreaming(failedId, false);
+        }
       }
       this.streaming.set(false);
       this.activity.set(null);
       this.errorMessage.set(
-        error instanceof Error ? error.message : 'Failed to send prompt',
+        extractApiErrorMessage(error, 'Failed to send prompt'),
       );
     }
   }
@@ -731,9 +795,15 @@ export class App implements OnInit, OnDestroy {
     }
     try {
       await this.api.abortSession(current.id);
+    } catch (error) {
+      this.errorMessage.set(
+        error instanceof Error ? error.message : 'Failed to abort session',
+      );
     } finally {
       this.streaming.set(false);
       this.activity.set(null);
+      this.setSessionStreaming(current.id, false);
+      this.stopSessionRunClock(current.id);
     }
   }
 
@@ -976,6 +1046,17 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
+  protected isSegmentStreaming(
+    isLastMessage: boolean,
+    isLastSegment: boolean,
+    segment: SessionMessageSegment,
+  ): boolean {
+    if (!this.streaming() || !isLastMessage || segment.kind !== 'steps') {
+      return false;
+    }
+    return isLastSegment || segment.steps.some((s) => s.status === 'running');
+  }
+
   protected formatMessageTime(iso: string): string {
     const date = new Date(iso);
     if (Number.isNaN(date.getTime())) return '';
@@ -1120,7 +1201,7 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
-  private restorePersistedTabs(): void {
+  private async restorePersistedTabs(): Promise<void> {
     try {
       const rawTabs = globalThis.localStorage?.getItem(STORAGE_OPEN_TABS_KEY);
       const rawDrafts = globalThis.localStorage?.getItem(STORAGE_DRAFT_TABS_KEY);
@@ -1158,7 +1239,11 @@ export class App implements OnInit, OnDestroy {
           ? savedActive
           : deduped[0];
       if (targetId) {
-        this.onSelectTab(targetId);
+        if (targetId.startsWith(DRAFT_TAB_PREFIX)) {
+          this.activateDraftTab(targetId);
+        } else {
+          await this.onSelectSession(targetId);
+        }
       }
     } catch {
       // Ignore corrupted localStorage entries
@@ -1280,16 +1365,108 @@ export class App implements OnInit, OnDestroy {
           this.selectedThinking.set(undefined);
         }
       }
-    } catch {
+    } catch (error) {
+      if (seq !== this.modelLoadSeq) {
+        return;
+      }
       this.engineCatalogForId.set(null);
       this.engineModels.set([]);
       this.engineModes.set([]);
       this.engineThinkingLevels.set([]);
+      this.errorMessage.set(
+        extractApiErrorMessage(error, 'Failed to load engine models'),
+      );
     } finally {
       if (seq === this.modelLoadSeq) {
         this.loadingModels.set(false);
       }
     }
+  }
+
+  private handleGlobalSessionEvent(event: GlobalSessionEvent): void {
+    if (event.type === 'session/upsert') {
+      const incoming =
+        this.pendingPromptStarts.has(event.session.id) && !event.session.streaming
+          ? { ...event.session, streaming: true }
+          : event.session;
+      this.sessions.update((list) => {
+        const exists = list.some((s) => s.id === incoming.id);
+        const next = exists
+          ? list.map((s) => (s.id === incoming.id ? incoming : s))
+          : [incoming, ...list];
+        return [...next].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      });
+      const isIncomingStreaming = Boolean(incoming.streaming);
+      if (isIncomingStreaming) {
+        const activeMessages =
+          this.activeSession()?.id === incoming.id
+            ? this.activeSession()!.messages
+            : [];
+        this.startSessionRunClock(incoming.id, activeMessages);
+      } else {
+        this.stopSessionRunClock(incoming.id);
+      }
+      const active = this.activeSession();
+      if (active && active.id === incoming.id) {
+        const isStreaming = Boolean(incoming.streaming);
+        if (Boolean(active.streaming) !== isStreaming || active.title !== incoming.title) {
+          this.activeSession.set({
+            ...active,
+            title: incoming.title,
+            streaming: isStreaming,
+          });
+        }
+        if (!isStreaming && this.streaming()) {
+          this.streaming.set(false);
+          this.activity.set(null);
+        }
+      }
+    } else if (event.type === 'session/deleted') {
+      this.sessions.update((list) => list.filter((s) => s.id !== event.id));
+      if (this.openTabIds().includes(event.id)) {
+        this.onCloseTab(event.id);
+      }
+    } else if (event.type === 'sessions/reconciled') {
+      void this.loadSessions();
+      const active = this.activeSession();
+      if (
+        active &&
+        !this.streaming() &&
+        !active.id.startsWith(DRAFT_TAB_PREFIX) &&
+        !active.id.startsWith(PENDING_SESSION_PREFIX)
+      ) {
+        void this.api
+          .getSession(active.id, { limit: MESSAGE_PAGE_SIZE })
+          .then((detail) => {
+            if (this.activeSession()?.id === active.id && !this.streaming()) {
+              this.activeSession.set(detail);
+              this.syncSelectedModel(detail);
+            }
+          })
+          .catch(() => {
+            // Ignore transient refresh errors during reconcile
+          });
+      }
+    }
+  }
+
+  private setSessionStreaming(id: string, streaming: boolean): void {
+    this.sessions.update((list) => {
+      let changed = false;
+      const next = list.map((item) => {
+        if (item.id !== id || Boolean(item.streaming) === streaming) {
+          return item;
+        }
+        changed = true;
+        return { ...item, streaming };
+      });
+      return changed ? next : list;
+    });
+    this.activeSession.update((current) =>
+      current && current.id === id && Boolean(current.streaming) !== streaming
+        ? { ...current, streaming }
+        : current,
+    );
   }
 
   private async loadSessions(): Promise<void> {
@@ -1332,10 +1509,14 @@ export class App implements OnInit, OnDestroy {
           } else if (event.type === 'turn/done') {
             this.streaming.set(false);
             this.activity.set(null);
+            this.setSessionStreaming(id, false);
+            this.stopSessionRunClock(id);
             void this.loadSessions();
           } else if (event.type === 'turn/error') {
             this.streaming.set(false);
             this.activity.set(null);
+            this.setSessionStreaming(id, false);
+            this.stopSessionRunClock(id);
             this.errorMessage.set(event.message);
           }
         },
@@ -1381,6 +1562,39 @@ export class App implements OnInit, OnDestroy {
         totalMessages,
         turns,
       };
+    });
+  }
+
+  private startSessionRunClock(
+    id: string,
+    messages: readonly SessionMessage[],
+  ): void {
+    this.runStartedAtBySession.update((prev) =>
+      prev[id] !== undefined ? prev : { ...prev, [id]: Date.now() },
+    );
+    this.runBaselineCharsBySession.update((prev) =>
+      prev[id] !== undefined
+        ? prev
+        : { ...prev, [id]: countAssistantOutputChars(messages) },
+    );
+  }
+
+  private stopSessionRunClock(id: string): void {
+    if (
+      this.runStartedAtBySession()[id] === undefined &&
+      this.runBaselineCharsBySession()[id] === undefined
+    ) {
+      return;
+    }
+    this.runStartedAtBySession.update((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    this.runBaselineCharsBySession.update((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
     });
   }
 
@@ -1455,6 +1669,39 @@ export class App implements OnInit, OnDestroy {
       };
     });
   }
+}
+
+function countAssistantOutputChars(
+  messages: readonly SessionMessage[],
+): number {
+  let total = 0;
+  for (const msg of messages) {
+    if (msg.role !== 'assistant') continue;
+    total += msg.text.length + (msg.thinking?.length ?? 0);
+  }
+  return total;
+}
+
+function extractApiErrorMessage(error: unknown, fallback: string): string {
+  if (error && typeof error === 'object') {
+    const errObj = error as { error?: unknown; message?: unknown };
+    if (errObj.error && typeof errObj.error === 'object') {
+      const innerMsg = (errObj.error as { message?: unknown }).message;
+      if (typeof innerMsg === 'string' && innerMsg.trim()) {
+        return innerMsg.trim();
+      }
+      if (Array.isArray(innerMsg) && typeof innerMsg[0] === 'string') {
+        return innerMsg.join(', ');
+      }
+    }
+    if (typeof errObj.error === 'string' && errObj.error.trim()) {
+      return errObj.error.trim();
+    }
+    if (typeof errObj.message === 'string' && errObj.message.trim()) {
+      return errObj.message.trim();
+    }
+  }
+  return fallback;
 }
 
 function formatOptimisticPromptText(payload: ComposerSubmitEvent): string {
