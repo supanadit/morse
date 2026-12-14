@@ -25,6 +25,7 @@ import { firstValueFrom } from 'rxjs';
 
 export type SessionStreamEvent =
   | { type: 'session/message'; message: SessionMessage }
+  | { type: 'session/sync' }
   | { type: 'session/activity'; activity: SessionActivity }
   | { type: 'session/usage'; usage: SessionUsage }
   | { type: 'session/queue'; state: SessionQueueState }
@@ -310,6 +311,10 @@ export class MorseApiService {
     source.addEventListener('session/message', (ev) => {
       const message = JSON.parse((ev as MessageEvent<string>).data) as SessionMessage;
       onEvent({ type: 'session/message', message });
+    });
+
+    source.addEventListener('session/sync', () => {
+      onEvent({ type: 'session/sync' });
     });
 
     source.addEventListener('session/activity', (ev) => {

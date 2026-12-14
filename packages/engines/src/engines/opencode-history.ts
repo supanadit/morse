@@ -372,11 +372,48 @@ export function readOpenCodeSessionHistoryFromDb(
         }
       : undefined;
 
+  let streaming = false;
+  try {
+    const statusRow = db
+      .prepare(
+        `SELECT time_busy, time_idle, time_compacting
+         FROM session_v2
+         WHERE id = ?`,
+      )
+      .get(sessionId) as
+      | {
+          time_busy: number | null;
+          time_idle: number | null;
+          time_compacting: number | null;
+        }
+      | undefined;
+    if (statusRow) {
+      const busy = statusRow.time_busy ?? 0;
+      const idle = statusRow.time_idle ?? 0;
+      const compacting = statusRow.time_compacting ?? 0;
+      if ((busy > 0 && busy > idle) || (compacting > 0 && compacting > idle)) {
+        streaming = true;
+      }
+    }
+  } catch {
+    // Older/in-memory DBs may not have session_v2
+  }
+  if (!streaming) {
+    const lastMsg = messages[messages.length - 1];
+    if (
+      lastMsg?.role === 'assistant' &&
+      lastMsg.steps?.some((s) => s.status === 'running')
+    ) {
+      streaming = true;
+    }
+  }
+
   return {
     messages,
     currentModelId,
     currentModeId,
     currentThinkingLevel,
+    ...(streaming ? { streaming: true } : {}),
     ...(hasUsage || limits || speed
       ? {
           usage: {

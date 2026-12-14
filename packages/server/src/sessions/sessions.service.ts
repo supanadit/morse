@@ -88,6 +88,10 @@ interface ManagedSession {
   events$: Subject<MessageEvent>;
   unsubscribe: () => void;
   streaming: boolean;
+  externalStreaming?: boolean;
+  diskWatchRefCount?: number;
+  diskWatchTimer?: ReturnType<typeof setInterval>;
+  diskSyncInFlight?: boolean;
   currentModelId?: string;
   currentModeId?: string;
   currentThinkingLevel?: string;
@@ -203,6 +207,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       qState.queue.length > 0 &&
       !qState.paused &&
       !managed.streaming &&
+      !managed.externalStreaming &&
       !this.compactingSessions.has(id)
     ) {
       void this.drainQueue(id);
@@ -719,12 +724,13 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
 
   async abortSession(id: string): Promise<void> {
     const managed = this.requireHotSession(id);
-    if (managed.streaming) {
+    if (managed.streaming || managed.externalStreaming) {
       this.queueStopRequested.add(id);
       this.pauseQueue(id, 'stopped');
     }
     managed.turnSeq = (managed.turnSeq ?? 0) + 1;
     managed.streaming = false;
+    managed.externalStreaming = false;
     this.finalizeRunningSteps(managed, 'failed');
     this.emitActivity(managed, { sessionId: id, status: 'idle' });
     this.emitSessionUpsert(managed);
@@ -852,7 +858,26 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
 
   streamEvents(id: string): Observable<MessageEvent> {
     const managed = this.requireHotSession(id);
-    return this.withHeartbeat(managed.events$.asObservable());
+    managed.diskWatchRefCount = (managed.diskWatchRefCount ?? 0) + 1;
+    if (!managed.diskWatchTimer) {
+      managed.diskWatchTimer = setInterval(() => {
+        if (!managed.streaming && !this.shuttingDown) {
+          void this.syncHotSessionFromDisk(managed);
+        }
+      }, 1500);
+    }
+    return this.withHeartbeat(managed.events$.asObservable()).pipe(
+      finalize(() => {
+        managed.diskWatchRefCount = Math.max(
+          0,
+          (managed.diskWatchRefCount ?? 1) - 1,
+        );
+        if (managed.diskWatchRefCount === 0 && managed.diskWatchTimer) {
+          clearInterval(managed.diskWatchTimer);
+          managed.diskWatchTimer = undefined;
+        }
+      }),
+    );
   }
 
   private withHeartbeat(
@@ -876,9 +901,14 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     this.shuttingDown = true;
     for (const managed of this.sessions.values()) {
-      if (managed.streaming) {
+      if (managed.streaming || managed.externalStreaming) {
         managed.streaming = false;
+        managed.externalStreaming = false;
         this.finalizeRunningSteps(managed, 'failed');
+      }
+      if (managed.diskWatchTimer) {
+        clearInterval(managed.diskWatchTimer);
+        managed.diskWatchTimer = undefined;
       }
     }
     this.globalEvents$.complete();
@@ -978,19 +1008,28 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       { file: managed.record.engineRef.file, cwd: managed.record.cwd },
     );
     if (!local || local.messages.length === 0) {
+      if (local) {
+        managed.externalStreaming = Boolean(local.streaming);
+      }
       return;
     }
+    managed.externalStreaming = Boolean(local.streaming);
     const prevLast = managed.messages.at(-1);
     const nextLast = local.messages.at(-1);
+    const prevLastStep = prevLast?.steps?.at(-1);
+    const nextLastStep = nextLast?.steps?.at(-1);
     const changed =
       local.messages.length !== managed.messages.length ||
       prevLast?.text !== nextLast?.text ||
-      (prevLast?.steps?.length ?? 0) !== (nextLast?.steps?.length ?? 0);
+      (prevLast?.steps?.length ?? 0) !== (nextLast?.steps?.length ?? 0) ||
+      prevLastStep?.status !== nextLastStep?.status ||
+      prevLastStep?.output !== nextLastStep?.output;
     if (!changed) {
       return;
     }
 
     managed.messages.splice(0, managed.messages.length, ...local.messages);
+    await this.hydrateSavedUserAttachments(managed);
     if (local.currentModelId) managed.currentModelId = local.currentModelId;
     if (local.currentModeId) managed.currentModeId = local.currentModeId;
     if (local.currentThinkingLevel) {
@@ -1003,6 +1042,103 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     if (managed.messages.length !== managed.record.messageCount) {
       managed.record.messageCount = managed.messages.length;
       await this.store.write(managed.record);
+    }
+  }
+
+  private async syncHotSessionFromDisk(
+    managed: ManagedSession,
+  ): Promise<void> {
+    if (managed.streaming || managed.diskSyncInFlight || this.shuttingDown) {
+      return;
+    }
+    managed.diskSyncInFlight = true;
+    try {
+      const local = await this.enginesService.readSessionHistory?.(
+        managed.record.engineRef.engine,
+        managed.record.engineRef.sessionId,
+        { file: managed.record.engineRef.file, cwd: managed.record.cwd },
+      );
+      if (!local) {
+        return;
+      }
+
+      const id = managed.record.id;
+      const prevExternal = Boolean(managed.externalStreaming);
+      const nextExternal = Boolean(local.streaming);
+
+      const prevLen = managed.messages.length;
+      const prevLast = managed.messages.at(-1);
+      const nextLast = local.messages.at(-1);
+      const prevLastStep = prevLast?.steps?.at(-1);
+      const nextLastStep = nextLast?.steps?.at(-1);
+
+      const messagesChanged =
+        local.messages.length > 0 &&
+        (local.messages.length !== prevLen ||
+          prevLast?.text !== nextLast?.text ||
+          (prevLast?.steps?.length ?? 0) !== (nextLast?.steps?.length ?? 0) ||
+          prevLastStep?.status !== nextLastStep?.status ||
+          prevLastStep?.output !== nextLastStep?.output);
+
+      if (!messagesChanged && prevExternal === nextExternal) {
+        return;
+      }
+
+      if (nextExternal && !prevExternal) {
+        managed.externalStreaming = true;
+        this.emitSessionUpsert(managed);
+        this.emitActivity(managed, deriveExternalActivity(id, nextLast));
+      }
+
+      if (messagesChanged) {
+        const sameLastId =
+          prevLen === local.messages.length && prevLast?.id === nextLast?.id;
+        managed.messages.splice(0, managed.messages.length, ...local.messages);
+        await this.hydrateSavedUserAttachments(managed);
+        if (local.currentModelId) managed.currentModelId = local.currentModelId;
+        if (local.currentModeId) managed.currentModeId = local.currentModeId;
+        if (local.currentThinkingLevel) {
+          managed.currentThinkingLevel = local.currentThinkingLevel;
+        }
+        if (local.usage) managed.usage = local.usage;
+        managed.activeAssistantMessageId = undefined;
+        managed.activeUserMessageId = undefined;
+        managed.record.updatedAt = Date.now();
+        managed.record.messageCount = managed.messages.length;
+        await this.store.write(managed.record);
+
+        if (sameLastId && nextLast) {
+          managed.events$.next({
+            type: 'session/message',
+            data: cloneMessage(nextLast),
+          });
+        } else {
+          managed.events$.next({
+            type: 'session/sync',
+            data: { sessionId: id },
+          });
+        }
+        this.emitUsage(managed);
+        if (nextExternal) {
+          this.emitActivity(managed, deriveExternalActivity(id, nextLast));
+        }
+        this.emitSessionUpsert(managed);
+      }
+
+      if (!nextExternal && prevExternal) {
+        managed.externalStreaming = false;
+        this.emitActivity(managed, { sessionId: id, status: 'idle' });
+        this.emitSessionUpsert(managed);
+        managed.events$.next({
+          type: 'turn/done',
+          data: { sessionId: id },
+        });
+        if (!this.queueStates.get(id)?.paused) {
+          void this.drainQueue(id);
+        }
+      }
+    } finally {
+      managed.diskSyncInFlight = false;
     }
   }
 
@@ -1024,6 +1160,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       managed.currentModeId = local.currentModeId;
       managed.currentThinkingLevel = local.currentThinkingLevel;
       managed.usage = local.usage;
+      managed.externalStreaming = Boolean(local.streaming);
       return managed;
     }
 
@@ -1121,6 +1258,10 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     this.sessions.delete(id);
+    if (managed.diskWatchTimer) {
+      clearInterval(managed.diskWatchTimer);
+      managed.diskWatchTimer = undefined;
+    }
     managed.unsubscribe();
     managed.events$.complete();
     try {
@@ -1149,7 +1290,12 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         : record.messageCount,
       ...(record.parentId ? { parentId: record.parentId } : {}),
       ...(record.subagent !== undefined ? { subagent: record.subagent } : {}),
-      ...(managed ? { active: true, streaming: managed.streaming } : {}),
+      ...(managed
+        ? {
+            active: true,
+            streaming: managed.streaming || Boolean(managed.externalStreaming),
+          }
+        : {}),
       createdAt: new Date(record.createdAt).toISOString(),
       updatedAt: new Date(record.updatedAt).toISOString(),
     };
@@ -2577,4 +2723,30 @@ function applyUsageUpdate(managed: ManagedSession, payload: unknown): void {
 
 function asFiniteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function deriveExternalActivity(
+  sessionId: string,
+  lastMessage: SessionMessage | undefined,
+): SessionActivity {
+  const lastStep = lastMessage?.steps?.at(-1);
+  if (lastStep?.status === 'running') {
+    if (lastStep.kind === 'tool') {
+      return {
+        sessionId,
+        status: 'tool',
+        detail: lastStep.title ? `Running ${lastStep.title}...` : 'Running tool...',
+      };
+    }
+    return {
+      sessionId,
+      status: 'thinking',
+      detail: 'Thinking...',
+    };
+  }
+  return {
+    sessionId,
+    status: 'thinking',
+    detail: 'Working...',
+  };
 }

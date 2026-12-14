@@ -35,6 +35,7 @@ export interface EngineSessionHistory {
   currentModeId?: string;
   currentThinkingLevel?: string;
   usage?: Partial<SessionUsage>;
+  streaming?: boolean;
 }
 
 export interface EngineReadHistoryOptions {

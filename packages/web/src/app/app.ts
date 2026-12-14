@@ -1939,6 +1939,8 @@ export class App implements OnInit, OnDestroy {
             if (!this.userScrolledAway) {
               this.scrollTranscriptToBottom();
             }
+          } else if (event.type === 'session/sync') {
+            void this.refreshActiveSessionQuietly(id);
           } else if (event.type === 'session/activity') {
             this.activity.set(
               event.activity.status === 'idle' ? null : event.activity,
