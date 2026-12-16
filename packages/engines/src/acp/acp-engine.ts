@@ -1,6 +1,8 @@
 import {
   EngineCLI,
   type EngineEvent,
+  type EngineInteractionHandler,
+  type EngineInteractionRequest,
   type EngineModelOption,
   type EngineSession,
   type EngineSessionForkOptions,
@@ -8,7 +10,12 @@ import {
   type EngineSessionOptions,
   type EngineSessionSummary,
 } from '@morse/core';
-import type { SlashCommandOption } from '@morse/protocol';
+import type {
+  ElicitationField,
+  ElicitationFieldOption,
+  PermissionOption,
+  SlashCommandOption,
+} from '@morse/protocol';
 import { AcpClient } from './acp-client.js';
 import { AcpSession } from './acp-session.js';
 import type {
@@ -32,7 +39,14 @@ export abstract class AcpEngine extends EngineCLI {
   private readonly sessionCommands = new Map<string, SlashCommandOption[]>();
   private readonly loadingReplays = new Map<string, EngineEvent[]>();
   private readonly listeners = new Set<(event: EngineEvent) => void>();
+  private interactionHandler?: EngineInteractionHandler;
   protected readonly authMethodId?: string;
+
+  override setInteractionHandler(
+    handler: EngineInteractionHandler | undefined,
+  ): void {
+    this.interactionHandler = handler;
+  }
 
   constructor(private readonly options: AcpEngineOptions = {}) {
     super();
@@ -56,6 +70,8 @@ export abstract class AcpEngine extends EngineCLI {
       command: this.options.executablePath ?? this.command,
       args: this.args,
       env: this.executableEnv,
+      onServerRequest: (method, params) =>
+        this.handleServerRequest(method, params),
     });
 
     this.unsubscribeUpdates = client.onNotification(
@@ -63,7 +79,14 @@ export abstract class AcpEngine extends EngineCLI {
       (params) => this.handleSessionUpdate(params as AcpSessionUpdateParams),
     );
 
-    const initResult = await client.start();
+    const initResult = await client.start({
+      protocolVersion: 1,
+      clientCapabilities: {
+        elicitation: {
+          form: {},
+        },
+      },
+    });
     if (
       this.authMethodId &&
       initResult.authMethods?.some((m) => m.id === this.authMethodId)
@@ -261,6 +284,291 @@ export abstract class AcpEngine extends EngineCLI {
       listener(event);
     }
   }
+
+  private async handleServerRequest(
+    method: string,
+    params: unknown,
+  ): Promise<unknown> {
+    if (method === 'session/request_permission') {
+      const parsed = parsePermissionRequest(params);
+      if (!this.interactionHandler || parsed.options.length === 0) {
+        return { outcome: { outcome: 'cancelled' } };
+      }
+
+      const resolution = await this.interactionHandler(parsed.request);
+      if (resolution.action === 'select' && resolution.optionId) {
+        return {
+          outcome: { outcome: 'selected', optionId: resolution.optionId },
+        };
+      }
+      return { outcome: { outcome: 'cancelled' } };
+    }
+
+    if (method === 'elicitation/create') {
+      const parsed = parseElicitationRequest(params);
+      if (!this.interactionHandler || !parsed) {
+        return { action: 'cancel' };
+      }
+
+      const resolution = await this.interactionHandler(parsed);
+      if (resolution.action === 'accept') {
+        return { action: 'accept', content: resolution.content };
+      }
+      if (resolution.action === 'decline') {
+        return { action: 'decline' };
+      }
+      return { action: 'cancel' };
+    }
+
+    return { outcome: { outcome: 'cancelled' } };
+  }
+}
+
+function parsePermissionRequest(params: unknown): {
+  request: EngineInteractionRequest;
+  options: PermissionOption[];
+} {
+  const obj =
+    params && typeof params === 'object'
+      ? (params as Record<string, unknown>)
+      : {};
+  const sessionId =
+    typeof obj['sessionId'] === 'string' ? obj['sessionId'] : undefined;
+  const toolCall =
+    obj['toolCall'] && typeof obj['toolCall'] === 'object'
+      ? (obj['toolCall'] as Record<string, unknown>)
+      : undefined;
+  const rawOptions = Array.isArray(obj['options']) ? obj['options'] : [];
+  const options: PermissionOption[] = [];
+  for (const item of rawOptions) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec['optionId'] !== 'string' || !rec['optionId']) continue;
+    options.push({
+      optionId: rec['optionId'],
+      name:
+        typeof rec['name'] === 'string' && rec['name'].trim()
+          ? rec['name'].trim()
+          : rec['optionId'],
+      ...(typeof rec['kind'] === 'string' ? { kind: rec['kind'] } : {}),
+    });
+  }
+
+  const toolTitle =
+    typeof toolCall?.['title'] === 'string' && toolCall['title'].trim()
+      ? toolCall['title'].trim()
+      : undefined;
+  const toolKind =
+    typeof toolCall?.['kind'] === 'string' ? toolCall['kind'] : undefined;
+  const toolCallId =
+    typeof toolCall?.['toolCallId'] === 'string'
+      ? toolCall['toolCallId']
+      : undefined;
+
+  return {
+    options,
+    request: {
+      ...(sessionId ? { sessionId } : {}),
+      kind: 'permission',
+      title: toolTitle ?? 'Permission required',
+      ...(toolCallId ? { toolCallId } : {}),
+      ...(toolTitle ? { toolTitle } : {}),
+      ...(toolKind ? { toolKind } : {}),
+      ...(toolCall?.['rawInput'] !== undefined
+        ? { rawInput: toolCall['rawInput'] }
+        : {}),
+      options,
+    },
+  };
+}
+
+function parseElicitationRequest(
+  params: unknown,
+): EngineInteractionRequest | undefined {
+  if (!params || typeof params !== 'object') {
+    return undefined;
+  }
+  const obj = params as Record<string, unknown>;
+  if (obj['mode'] !== undefined && obj['mode'] !== 'form') {
+    return undefined;
+  }
+
+  const sessionId =
+    typeof obj['sessionId'] === 'string' ? obj['sessionId'] : undefined;
+  const toolCallId =
+    typeof obj['toolCallId'] === 'string' ? obj['toolCallId'] : undefined;
+  const message =
+    typeof obj['message'] === 'string' ? obj['message'].trim() : '';
+  const schema =
+    obj['requestedSchema'] && typeof obj['requestedSchema'] === 'object'
+      ? (obj['requestedSchema'] as Record<string, unknown>)
+      : undefined;
+
+  const fields = parseElicitationFields(schema);
+  if (fields.length === 0) {
+    return undefined;
+  }
+
+  const schemaTitle =
+    typeof schema?.['title'] === 'string' && schema['title'].trim()
+      ? schema['title'].trim()
+      : undefined;
+
+  return {
+    ...(sessionId ? { sessionId } : {}),
+    kind: 'elicitation',
+    title: schemaTitle ?? 'Question',
+    ...(message ? { description: message } : {}),
+    ...(toolCallId ? { toolCallId } : {}),
+    fields,
+  };
+}
+
+function parseElicitationFields(
+  schema: Record<string, unknown> | undefined,
+): ElicitationField[] {
+  if (!schema) return [];
+  const props =
+    schema['properties'] && typeof schema['properties'] === 'object'
+      ? (schema['properties'] as Record<string, unknown>)
+      : undefined;
+  if (!props) return [];
+
+  const requiredSet = new Set(
+    Array.isArray(schema['required'])
+      ? schema['required'].filter((v): v is string => typeof v === 'string')
+      : [],
+  );
+
+  const fields: ElicitationField[] = [];
+  for (const [name, rawProp] of Object.entries(props)) {
+    if (!rawProp || typeof rawProp !== 'object') continue;
+    const prop = rawProp as Record<string, unknown>;
+    const rawType = typeof prop['type'] === 'string' ? prop['type'] : 'string';
+    const title =
+      typeof prop['title'] === 'string' && prop['title'].trim()
+        ? prop['title'].trim()
+        : name;
+    const description =
+      typeof prop['description'] === 'string' && prop['description'].trim()
+        ? prop['description'].trim()
+        : undefined;
+
+    if (rawType === 'array') {
+      const items =
+        prop['items'] && typeof prop['items'] === 'object'
+          ? (prop['items'] as Record<string, unknown>)
+          : undefined;
+      const options = items ? extractSchemaOptions(items) : undefined;
+      const defaultValue = Array.isArray(prop['default'])
+        ? prop['default'].filter((v): v is string => typeof v === 'string')
+        : undefined;
+      fields.push({
+        name,
+        title,
+        ...(description ? { description } : {}),
+        type: 'array',
+        required: requiredSet.has(name),
+        multiple: true,
+        ...(options?.length ? { options } : {}),
+        ...(defaultValue ? { defaultValue } : {}),
+      });
+      continue;
+    }
+
+    if (rawType === 'boolean') {
+      fields.push({
+        name,
+        title,
+        ...(description ? { description } : {}),
+        type: 'boolean',
+        required: requiredSet.has(name),
+        ...(typeof prop['default'] === 'boolean'
+          ? { defaultValue: prop['default'] }
+          : {}),
+      });
+      continue;
+    }
+
+    if (rawType === 'number' || rawType === 'integer') {
+      fields.push({
+        name,
+        title,
+        ...(description ? { description } : {}),
+        type: rawType,
+        required: requiredSet.has(name),
+        ...(typeof prop['default'] === 'number'
+          ? { defaultValue: prop['default'] }
+          : {}),
+      });
+      continue;
+    }
+
+    const options = extractSchemaOptions(prop);
+    fields.push({
+      name,
+      title,
+      ...(description ? { description } : {}),
+      type: 'string',
+      required: requiredSet.has(name),
+      ...(options?.length ? { options } : {}),
+      ...(typeof prop['default'] === 'string'
+        ? { defaultValue: prop['default'] }
+        : {}),
+    });
+  }
+
+  return fields;
+}
+
+function extractSchemaOptions(
+  schema: Record<string, unknown>,
+): ElicitationFieldOption[] | undefined {
+  const choices = Array.isArray(schema['oneOf'])
+    ? schema['oneOf']
+    : Array.isArray(schema['anyOf'])
+      ? schema['anyOf']
+      : undefined;
+  if (choices) {
+    const out: ElicitationFieldOption[] = [];
+    for (const item of choices) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      if (typeof rec['const'] !== 'string') continue;
+      const label =
+        typeof rec['title'] === 'string' && rec['title'].trim()
+          ? rec['title'].trim()
+          : rec['const'];
+      const description =
+        typeof rec['description'] === 'string' && rec['description'].trim()
+          ? rec['description'].trim()
+          : undefined;
+      out.push({
+        value: rec['const'],
+        label,
+        ...(description ? { description } : {}),
+      });
+    }
+    if (out.length > 0) return out;
+  }
+
+  if (Array.isArray(schema['enum'])) {
+    const enumNames = Array.isArray(schema['enumNames'])
+      ? schema['enumNames']
+      : [];
+    const out: ElicitationFieldOption[] = [];
+    schema['enum'].forEach((val, idx) => {
+      if (typeof val !== 'string') return;
+      const named = enumNames[idx];
+      out.push({
+        value: val,
+        label: typeof named === 'string' && named.trim() ? named.trim() : val,
+      });
+    });
+    if (out.length > 0) return out;
+  }
+
+  return undefined;
 }
 
 export function extractAvailableCommands(

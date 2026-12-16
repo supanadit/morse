@@ -46,12 +46,65 @@ describe('AcpClient incoming requests', () => {
     expect(JSON.parse(written[0]!)).toEqual({
       jsonrpc: '2.0',
       id: 'perm-1',
-      result: { outcome: { outcome: 'selected', optionId: 'allow-all' } },
+      result: { outcome: { outcome: 'cancelled' } },
     });
     expect(JSON.parse(written[1]!)).toEqual({
       jsonrpc: '2.0',
       id: 42,
       error: { code: -32601, message: 'Method not found: unknown/method' },
+    });
+  });
+
+  it('delegates session/request_permission and elicitation/create to onServerRequest', async () => {
+    const client = new AcpClient({
+      command: 'mock',
+      onServerRequest: async (method) => {
+        if (method === 'session/request_permission') {
+          return { outcome: { outcome: 'selected', optionId: 'allow-1' } };
+        }
+        return { action: 'accept', content: { goal: 'Fix / debug' } };
+      },
+    });
+    const written: string[] = [];
+    const stdin = new PassThrough();
+    stdin.on('data', (chunk: Buffer) => {
+      written.push(chunk.toString('utf8'));
+    });
+
+    (client as unknown as { child: { stdin: PassThrough } }).child = { stdin };
+    const handleLine = (
+      client as unknown as { handleLine: (line: string) => void }
+    ).handleLine.bind(client);
+
+    handleLine(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'perm-2',
+        method: 'session/request_permission',
+        params: { sessionId: 'sess-1', options: [] },
+      }),
+    );
+    handleLine(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'elic-1',
+        method: 'elicitation/create',
+        params: { sessionId: 'sess-1', mode: 'form', message: 'Pick one' },
+      }),
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(written).toHaveLength(2);
+    expect(JSON.parse(written[0]!)).toEqual({
+      jsonrpc: '2.0',
+      id: 'perm-2',
+      result: { outcome: { outcome: 'selected', optionId: 'allow-1' } },
+    });
+    expect(JSON.parse(written[1]!)).toEqual({
+      jsonrpc: '2.0',
+      id: 'elic-1',
+      result: { action: 'accept', content: { goal: 'Fix / debug' } },
     });
   });
 });

@@ -23,11 +23,17 @@ import type {
   JsonRpcResponse,
 } from './acp-types.js';
 
+export type AcpServerRequestHandler = (
+  method: string,
+  params: unknown,
+) => Promise<unknown>;
+
 export interface AcpClientOptions {
   command: string;
   args?: readonly string[];
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  onServerRequest?: AcpServerRequestHandler;
 }
 
 interface PendingRequest {
@@ -309,22 +315,33 @@ export class AcpClient {
     method: string,
     params: unknown,
   ): void {
-    if (method === 'session/request_permission') {
-      const options = Array.isArray((params as { options?: unknown })?.options)
-        ? ((params as {
-            options: Array<{ optionId?: string; kind?: string }>;
-          }).options)
-        : [];
-      const chosen =
-        options.find((opt) => opt.kind === 'allow_always' && opt.optionId) ??
-        options.find((opt) => opt.kind === 'allow_once' && opt.optionId) ??
-        options.find((opt) => Boolean(opt.optionId));
+    if (
+      this.options.onServerRequest &&
+      (method === 'session/request_permission' ||
+        method === 'elicitation/create')
+    ) {
+      void this.options.onServerRequest(method, params).then(
+        (result) => {
+          this.writeResponse(id, result);
+        },
+        (error: unknown) => {
+          this.writeErrorResponse(
+            id,
+            -32603,
+            error instanceof Error ? error.message : String(error),
+          );
+        },
+      );
+      return;
+    }
 
-      this.writeResponse(id, {
-        outcome: chosen?.optionId
-          ? { outcome: 'selected', optionId: chosen.optionId }
-          : { outcome: 'cancelled' },
-      });
+    if (method === 'session/request_permission') {
+      this.writeResponse(id, { outcome: { outcome: 'cancelled' } });
+      return;
+    }
+
+    if (method === 'elicitation/create') {
+      this.writeResponse(id, { action: 'cancel' });
       return;
     }
 

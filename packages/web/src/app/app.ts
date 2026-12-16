@@ -32,6 +32,10 @@ import {
   type ModelOption,
 } from './components/chat-composer/chat-composer';
 import {
+  InteractionCard,
+  type InteractionSubmitEvent,
+} from './components/interaction-card/interaction-card';
+import {
   ProjectPicker,
   type ProjectPickerOption,
 } from './components/project-picker/project-picker';
@@ -90,6 +94,7 @@ export type OpenTab = SessionTabItem;
     SessionSidebar,
     SessionTabs,
     ChatComposer,
+    InteractionCard,
     TurnMinimap,
     TurnTrace,
     ProjectPicker,
@@ -400,6 +405,10 @@ export class App implements OnInit, OnDestroy {
   );
   protected readonly expandedCompactionId = signal<string | null>(null);
   protected readonly expandedFileChipId = signal<string | null>(null);
+  protected readonly resolvingInteractionId = signal<string | null>(null);
+  protected readonly activePendingInteractions = computed(
+    () => this.activeSession()?.pendingInteractions ?? [],
+  );
   private readonly runStartedAtBySession = signal<Record<string, number>>({});
   private readonly runBaselineCharsBySession = signal<Record<string, number>>(
     {},
@@ -1223,6 +1232,42 @@ export class App implements OnInit, OnDestroy {
       this.errorMessage.set(
         extractApiErrorMessage(error, 'Failed to send prompt'),
       );
+    }
+  }
+
+  protected async onResolveInteraction(
+    event: InteractionSubmitEvent,
+  ): Promise<void> {
+    const sessionId = this.activeSession()?.id;
+    if (!sessionId) {
+      return;
+    }
+    this.resolvingInteractionId.set(event.interactionId);
+    try {
+      await this.api.resolveInteraction(
+        sessionId,
+        event.interactionId,
+        event.resolution,
+      );
+      this.activeSession.update((current) => {
+        if (!current || current.id !== sessionId) return current;
+        const existing = current.pendingInteractions;
+        if (!existing?.length) return current;
+        return {
+          ...current,
+          pendingInteractions: existing.filter(
+            (item) => item.id !== event.interactionId,
+          ),
+        };
+      });
+    } catch (error) {
+      this.errorMessage.set(
+        extractApiErrorMessage(error, 'Failed to submit response'),
+      );
+    } finally {
+      if (this.resolvingInteractionId() === event.interactionId) {
+        this.resolvingInteractionId.set(null);
+      }
     }
   }
 
@@ -2446,6 +2491,31 @@ export class App implements OnInit, OnDestroy {
                 ? { ...current, commands: event.commands }
                 : current,
             );
+          } else if (event.type === 'interaction/requested') {
+            this.activeSession.update((current) => {
+              if (!current || current.id !== id) return current;
+              const existing = current.pendingInteractions ?? [];
+              if (existing.some((item) => item.id === event.interaction.id)) {
+                return current;
+              }
+              return {
+                ...current,
+                pendingInteractions: [...existing, event.interaction],
+              };
+            });
+          } else if (event.type === 'interaction/resolved') {
+            this.activeSession.update((current) => {
+              if (!current || current.id !== id) return current;
+              const existing = current.pendingInteractions;
+              if (!existing?.length) return current;
+              const next = existing.filter(
+                (item) => item.id !== event.interactionId,
+              );
+              return { ...current, pendingInteractions: next };
+            });
+            if (this.resolvingInteractionId() === event.interactionId) {
+              this.resolvingInteractionId.set(null);
+            }
           } else if (event.type === 'turn/done') {
             this.streaming.set(false);
             this.activity.set(null);

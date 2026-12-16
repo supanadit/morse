@@ -8,6 +8,7 @@ import type {
   MorseRpcMethod,
   RenameSessionRequest,
   ReorderQueueRequest,
+  ResolveInteractionRequest,
   SendPromptRequest,
   SetSessionModeRequest,
   SetSessionModelRequest,
@@ -240,6 +241,12 @@ export class WebviewRpcBridge implements vscode.Disposable {
         );
       case 'sessions/abort':
         return this.runtime.sessions.abortSession(String(p['id'] ?? ''));
+      case 'sessions/interactions/resolve':
+        return this.runtime.sessions.resolveInteraction(
+          String(p['id'] ?? ''),
+          String(p['interactionId'] ?? ''),
+          p['payload'] as ResolveInteractionRequest,
+        );
       case 'sessions/delete':
         return this.runtime.sessions.deleteSession(String(p['id'] ?? ''));
       case 'sessions/deleteProject':

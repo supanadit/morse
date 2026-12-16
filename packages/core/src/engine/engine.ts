@@ -1,5 +1,9 @@
 import type {
+  ElicitationField,
+  InteractionKind,
+  PermissionOption,
   PromptMediaCapabilities,
+  ResolveInteractionRequest,
   SessionMessage,
   SessionUsage,
 } from '@morse/protocol';
@@ -28,6 +32,23 @@ export interface EngineEvent {
   sessionId: string;
   payload?: unknown;
 }
+
+export interface EngineInteractionRequest {
+  sessionId?: string;
+  kind: InteractionKind;
+  title: string;
+  description?: string;
+  toolCallId?: string;
+  toolTitle?: string;
+  toolKind?: string;
+  rawInput?: unknown;
+  options?: PermissionOption[];
+  fields?: ElicitationField[];
+}
+
+export type EngineInteractionHandler = (
+  request: EngineInteractionRequest,
+) => Promise<ResolveInteractionRequest>;
 
 export interface EngineSessionHistory {
   messages: SessionMessage[];
@@ -60,6 +81,13 @@ export abstract class Engine implements EngineDescriptor {
     options?: EngineSessionListOptions,
   ): Promise<EngineSessionSummary[]>;
   abstract onEvent(handler: (event: EngineEvent) => void): () => void;
+
+  /**
+   * Optional handler for interactive server-to-client requests (such as ACP
+   * `session/request_permission` or `elicitation/create`). When unset, engines
+   * fall back to their default non-interactive behavior.
+   */
+  setInteractionHandler?(handler: EngineInteractionHandler | undefined): void;
 
   forkSession?(
     sessionId: string,

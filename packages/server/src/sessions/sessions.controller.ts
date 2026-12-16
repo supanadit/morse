@@ -22,6 +22,7 @@ import type {
   ReconcileSessionsResponse,
   RenameSessionRequest,
   ReorderQueueRequest,
+  ResolveInteractionRequest,
   SendPromptRequest,
   SessionDetail,
   SessionMessage,
@@ -215,6 +216,15 @@ export class SessionsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   abortSession(@Param('id') id: string): Promise<void> {
     return this.sessionsService.abortSession(id);
+  }
+
+  @Post(':id/interactions/:interactionId')
+  resolveInteraction(
+    @Param('id') id: string,
+    @Param('interactionId') interactionId: string,
+    @Body() dto: ResolveInteractionRequest,
+  ): { ok: true } {
+    return this.sessionsService.resolveInteraction(id, interactionId, dto);
   }
 
   @Delete('project')

@@ -10,6 +10,7 @@ import {
   reconcileSessions,
   trailingThoughtStep,
   type EngineEvent,
+  type EngineInteractionRequest,
   type EnginePromptMedia,
   type EngineSession,
   type MorseSessionRecord,
@@ -22,12 +23,14 @@ import type {
   EnqueuePromptRequest,
   ForkMessageRequest,
   ForkMessageResponse,
+  PendingInteraction,
   PromptAttachment,
   QueuePauseReason,
   QueuedPromptItem,
   ReconcileEngineSummary,
   ReconcileSessionsResponse,
   RenameSessionRequest,
+  ResolveInteractionRequest,
   SendPromptRequest,
   SessionActivity,
   SessionDetail,
@@ -77,6 +80,11 @@ export interface ListSessionsFilter {
   includeSubagents?: boolean;
 }
 
+interface PendingInteractionEntry {
+  interaction: PendingInteraction;
+  resolve: (resolution: ResolveInteractionRequest) => void;
+}
+
 interface ManagedSession {
   record: MorseSessionRecord;
   engineSession?: EngineSession;
@@ -100,6 +108,7 @@ interface ManagedSession {
   speedTokensTotal?: number;
   speedSecondsTotal?: number;
   sawContextUsedInTurn?: boolean;
+  pendingInteractions?: Map<string, PendingInteractionEntry>;
 }
 
 export class SessionsRuntime {
@@ -144,6 +153,9 @@ export class SessionsRuntime {
       this.queuesFilePath = join(morseDataDir(), 'composer-queues.json');
       this.loadQueuesSync();
     }
+    this.enginesService.setInteractionHandler?.((request) =>
+      this.handleEngineInteraction(request),
+    );
   }
 
   init(): void {
@@ -989,10 +1001,105 @@ export class SessionsRuntime {
     managed.turnSeq = (managed.turnSeq ?? 0) + 1;
     managed.streaming = false;
     managed.externalStreaming = false;
+    this.cancelPendingInteractions(managed);
     this.finalizeRunningSteps(managed, 'failed');
     this.emitActivity(managed, { sessionId: id, status: 'idle' });
     this.emitSessionUpsert(managed);
     await managed.engineSession?.abort();
+  }
+
+  resolveInteraction(
+    sessionId: string,
+    interactionId: string,
+    resolution: ResolveInteractionRequest,
+  ): { ok: true } {
+    const managed = this.requireHotSession(sessionId);
+    const entry = managed.pendingInteractions?.get(interactionId);
+    if (!entry) {
+      throw new NotFoundError(`Interaction not found: ${interactionId}`);
+    }
+    managed.pendingInteractions?.delete(interactionId);
+    entry.resolve(resolution);
+    managed.events$.next({
+      type: 'interaction/resolved',
+      data: { interactionId },
+    });
+    return { ok: true };
+  }
+
+  private handleEngineInteraction(
+    request: EngineInteractionRequest,
+  ): Promise<ResolveInteractionRequest> {
+    const managed = this.findHotSessionByEngineSessionId(request.sessionId);
+    if (!managed) {
+      return Promise.resolve({ action: 'cancel' });
+    }
+
+    const interaction: PendingInteraction = {
+      id: randomUUID(),
+      sessionId: managed.record.id,
+      kind: request.kind,
+      title: request.title,
+      ...(request.description ? { description: request.description } : {}),
+      ...(request.toolCallId ? { toolCallId: request.toolCallId } : {}),
+      ...(request.toolTitle ? { toolTitle: request.toolTitle } : {}),
+      ...(request.toolKind ? { toolKind: request.toolKind } : {}),
+      ...(request.rawInput !== undefined ? { rawInput: request.rawInput } : {}),
+      ...(request.options ? { options: request.options } : {}),
+      ...(request.fields ? { fields: request.fields } : {}),
+      createdAt: new Date().toISOString(),
+    };
+
+    if (!managed.pendingInteractions) {
+      managed.pendingInteractions = new Map();
+    }
+
+    return new Promise<ResolveInteractionRequest>((resolve) => {
+      managed.pendingInteractions!.set(interaction.id, {
+        interaction,
+        resolve,
+      });
+      managed.events$.next({
+        type: 'interaction/requested',
+        data: interaction,
+      });
+    });
+  }
+
+  private findHotSessionByEngineSessionId(
+    engineSessionId: string | undefined,
+  ): ManagedSession | undefined {
+    if (engineSessionId) {
+      for (const managed of this.sessions.values()) {
+        if (
+          managed.engineSession?.id === engineSessionId ||
+          managed.record.engineRef.sessionId === engineSessionId
+        ) {
+          return managed;
+        }
+      }
+    }
+    // Fallback when an ACP request omits sessionId: match the sole streaming session.
+    const streamingSessions = [...this.sessions.values()].filter(
+      (m) => m.streaming,
+    );
+    return streamingSessions.length === 1 ? streamingSessions[0] : undefined;
+  }
+
+  private cancelPendingInteractions(managed: ManagedSession): void {
+    const pending = managed.pendingInteractions;
+    if (!pending || pending.size === 0) {
+      return;
+    }
+    const entries = [...pending.entries()];
+    pending.clear();
+    for (const [interactionId, entry] of entries) {
+      entry.resolve({ action: 'cancel' });
+      managed.events$.next({
+        type: 'interaction/resolved',
+        data: { interactionId },
+      });
+    }
   }
 
   private async runEnginePromptWithRetry(
@@ -1554,6 +1661,7 @@ export class SessionsRuntime {
       return;
     }
     this.sessions.delete(id);
+    this.cancelPendingInteractions(managed);
     if (managed.diskWatchTimer) {
       clearInterval(managed.diskWatchTimer);
       managed.diskWatchTimer = undefined;
@@ -1747,6 +1855,13 @@ export class SessionsRuntime {
         return {
           queue: q.queue.map((item) => ({ ...item })),
           ...(q.paused ? { queuePaused: q.paused } : {}),
+        };
+      })(),
+      ...(() => {
+        const pending = managed.pendingInteractions;
+        if (!pending || pending.size === 0) return {};
+        return {
+          pendingInteractions: [...pending.values()].map((e) => e.interaction),
         };
       })(),
     };

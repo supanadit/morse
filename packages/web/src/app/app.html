@@ -561,6 +561,15 @@
             </div>
           }
 
+          @if (activePendingInteractions()[0]; as interaction) {
+            <app-interaction-card
+              [interaction]="interaction"
+              [pendingCount]="activePendingInteractions().length"
+              [busy]="resolvingInteractionId() === interaction.id"
+              (resolveInteraction)="onResolveInteraction($event)"
+            />
+          }
+
           @if (activeSession()?.subagent) {
             <div class="subagent-readonly-bar" role="status">
               <span class="subagent-badge">

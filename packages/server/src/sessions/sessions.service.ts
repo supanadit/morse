@@ -17,6 +17,7 @@ import type {
   ForkMessageResponse,
   ReconcileSessionsResponse,
   RenameSessionRequest,
+  ResolveInteractionRequest,
   SendPromptRequest,
   SessionDetail,
   SessionMessage,
@@ -187,6 +188,16 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
 
   abortSession(id: string): Promise<void> {
     return wrapRuntimeAsync(() => this.runtime.abortSession(id));
+  }
+
+  resolveInteraction(
+    sessionId: string,
+    interactionId: string,
+    resolution: ResolveInteractionRequest,
+  ): { ok: true } {
+    return wrapRuntimeSync(() =>
+      this.runtime.resolveInteraction(sessionId, interactionId, resolution),
+    );
   }
 
   deleteSession(id: string): Promise<void> {

@@ -1,0 +1,169 @@
+<section
+  class="interaction-card"
+  role="dialog"
+  aria-live="polite"
+  [attr.aria-label]="interaction().title"
+>
+  <header class="ic-head">
+    <div class="ic-title-wrap">
+      <span class="ic-badge" [class.question]="interaction().kind === 'elicitation'">
+        {{ interaction().kind === 'permission' ? 'Approval' : 'Question' }}
+      </span>
+      <span class="ic-title">{{ interaction().title }}</span>
+      @if (pendingCount() > 1) {
+        <span class="ic-queue-count">+{{ pendingCount() - 1 }}</span>
+      }
+    </div>
+    <button
+      type="button"
+      class="ic-close"
+      title="Cancel"
+      aria-label="Cancel"
+      [disabled]="busy()"
+      (click)="onCancel()"
+    >
+      ×
+    </button>
+  </header>
+
+  @if (interaction().description; as desc) {
+    <p class="ic-desc">{{ desc }}</p>
+  }
+
+  @if (interaction().kind === 'permission') {
+    @if (rawInputPreview(); as preview) {
+      <div class="ic-preview-wrap">
+        <pre class="ic-preview" [class.expanded]="detailsExpanded()">{{ preview }}</pre>
+        @if (preview.length > 140 || preview.includes('\n')) {
+          <button
+            type="button"
+            class="ic-more-btn"
+            (click)="toggleDetails()"
+          >
+            {{ detailsExpanded() ? 'Less' : 'More' }}
+          </button>
+        }
+      </div>
+    }
+
+    <div class="ic-actions">
+      @for (opt of interaction().options ?? []; track opt.optionId) {
+        <button
+          type="button"
+          [class]="permissionButtonClass(opt)"
+          [disabled]="busy()"
+          (click)="onSelectPermission(opt)"
+        >
+          {{ opt.name }}
+        </button>
+      }
+    </div>
+  } @else {
+    <div class="ic-fields">
+      @for (field of interaction().fields ?? []; track field.name) {
+        <div class="ic-field">
+          <div class="ic-field-label">
+            <span>{{ field.title }}</span>
+            @if (field.required) {
+              <span class="ic-required" aria-hidden="true">*</span>
+            }
+          </div>
+          @if (field.description) {
+            <p class="ic-field-desc">{{ field.description }}</p>
+          }
+
+          @if (field.options?.length && !field.multiple) {
+            <div class="ic-options">
+              @for (opt of field.options; track opt.value) {
+                <button
+                  type="button"
+                  class="ic-option"
+                  [class.selected]="isSingleSelected(field, opt.value)"
+                  [disabled]="busy()"
+                  (click)="onSelectSingle(field, opt.value)"
+                >
+                  <span class="ic-option-label">{{ opt.label }}</span>
+                  @if (opt.description) {
+                    <span class="ic-option-desc">{{ opt.description }}</span>
+                  }
+                </button>
+              }
+            </div>
+          } @else if (field.options?.length && field.multiple) {
+            <div class="ic-options multi">
+              @for (opt of field.options; track opt.value) {
+                <button
+                  type="button"
+                  class="ic-option"
+                  [class.selected]="isMultiSelected(field, opt.value)"
+                  [disabled]="busy()"
+                  (click)="onToggleMulti(field, opt.value)"
+                >
+                  <span class="ic-check" aria-hidden="true">
+                    {{ isMultiSelected(field, opt.value) ? '✓' : '' }}
+                  </span>
+                  <span class="ic-option-body">
+                    <span class="ic-option-label">{{ opt.label }}</span>
+                    @if (opt.description) {
+                      <span class="ic-option-desc">{{ opt.description }}</span>
+                    }
+                  </span>
+                </button>
+              }
+            </div>
+          } @else if (field.type === 'boolean') {
+            <div class="ic-bool-row">
+              <button
+                type="button"
+                class="ic-btn"
+                [class.primary]="booleanValue(field)"
+                [disabled]="busy()"
+                (click)="onSetBoolean(field, true)"
+              >
+                Yes
+              </button>
+              <button
+                type="button"
+                class="ic-btn"
+                [class.primary]="!booleanValue(field)"
+                [disabled]="busy()"
+                (click)="onSetBoolean(field, false)"
+              >
+                No
+              </button>
+            </div>
+          } @else {
+            <input
+              class="ic-input"
+              [type]="field.type === 'number' || field.type === 'integer' ? 'number' : 'text'"
+              [value]="stringValue(field)"
+              [disabled]="busy()"
+              placeholder="Type your answer..."
+              (input)="onTextInput(field, $event)"
+              (keydown.enter)="onSubmitForm()"
+            />
+          }
+        </div>
+      }
+    </div>
+
+    <div class="ic-actions">
+      <button
+        type="button"
+        class="ic-btn primary"
+        [disabled]="busy() || !canSubmitForm()"
+        (click)="onSubmitForm()"
+      >
+        Submit
+      </button>
+      <button
+        type="button"
+        class="ic-btn"
+        [disabled]="busy()"
+        (click)="onDecline()"
+      >
+        Skip
+      </button>
+    </div>
+  }
+</section>

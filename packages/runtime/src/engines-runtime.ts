@@ -1,5 +1,6 @@
 import type {
   Engine,
+  EngineInteractionHandler,
   EngineReadHistoryOptions,
   EngineRegistry,
   EngineSessionHistory,
@@ -42,7 +43,15 @@ export class EnginesRuntime {
     string,
     Promise<EngineModelsResponse>
   >();
+  private interactionHandler?: EngineInteractionHandler;
   private static readonly MODEL_CACHE_TTL_MS = 60_000;
+
+  setInteractionHandler(handler: EngineInteractionHandler | undefined): void {
+    this.interactionHandler = handler;
+    for (const engine of this.running.values()) {
+      engine.setInteractionHandler?.(handler);
+    }
+  }
 
   constructor(options?: EnginesRuntimeOptions) {
     this.registry =
@@ -86,6 +95,9 @@ export class EnginesRuntime {
     const task = (async () => {
       try {
         const engine = this.registry.create(resolvedId);
+        if (this.interactionHandler) {
+          engine.setInteractionHandler?.(this.interactionHandler);
+        }
         await engine.start();
         this.running.set(resolvedId, engine);
         return engine;

@@ -10,9 +10,11 @@ import type {
   EnqueuePromptRequest,
   ForkMessageRequest,
   ForkMessageResponse,
+  PendingInteraction,
   ReconcileSessionsResponse,
   RenameSessionRequest,
   ReorderQueueRequest,
+  ResolveInteractionRequest,
   SendPromptRequest,
   SessionActivity,
   SessionDetail,
@@ -36,6 +38,8 @@ export type SessionStreamEvent =
   | { type: 'session/usage'; usage: SessionUsage }
   | { type: 'session/queue'; state: SessionQueueState }
   | { type: 'commands'; commands: SlashCommandOption[] }
+  | { type: 'interaction/requested'; interaction: PendingInteraction }
+  | { type: 'interaction/resolved'; interactionId: string }
   | { type: 'turn/done' }
   | { type: 'turn/error'; message: string };
 
@@ -371,6 +375,26 @@ export class MorseApiService {
     );
   }
 
+  resolveInteraction(
+    id: string,
+    interactionId: string,
+    payload: ResolveInteractionRequest,
+  ): Promise<{ ok: true }> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<{ ok: true }>('sessions/interactions/resolve', {
+        id,
+        interactionId,
+        payload,
+      });
+    }
+    return firstValueFrom(
+      this.http.post<{ ok: true }>(
+        `/api/sessions/${id}/interactions/${encodeURIComponent(interactionId)}`,
+        payload,
+      ),
+    );
+  }
+
   deleteSession(id: string): Promise<void> {
     if (this.vscode.isVsCode) {
       return this.vscode.rpc<void>('sessions/delete', { id });
@@ -516,6 +540,22 @@ export class MorseApiService {
               onEvent({ type: 'commands', commands: data?.commands ?? [] });
               break;
             }
+            case 'interaction/requested':
+              onEvent({
+                type: 'interaction/requested',
+                interaction: raw.data as PendingInteraction,
+              });
+              break;
+            case 'interaction/resolved': {
+              const data = raw.data as { interactionId?: string };
+              if (data?.interactionId) {
+                onEvent({
+                  type: 'interaction/resolved',
+                  interactionId: data.interactionId,
+                });
+              }
+              break;
+            }
             case 'turn/done':
               onEvent({ type: 'turn/done' });
               break;
@@ -579,6 +619,25 @@ export class MorseApiService {
         commands?: SlashCommandOption[];
       };
       onEvent({ type: 'commands', commands: data.commands ?? [] });
+    });
+
+    source.addEventListener('interaction/requested', (ev) => {
+      const interaction = JSON.parse(
+        (ev as MessageEvent<string>).data,
+      ) as PendingInteraction;
+      onEvent({ type: 'interaction/requested', interaction });
+    });
+
+    source.addEventListener('interaction/resolved', (ev) => {
+      const data = JSON.parse((ev as MessageEvent<string>).data) as {
+        interactionId?: string;
+      };
+      if (data.interactionId) {
+        onEvent({
+          type: 'interaction/resolved',
+          interactionId: data.interactionId,
+        });
+      }
     });
 
     source.addEventListener('turn/done', () => {

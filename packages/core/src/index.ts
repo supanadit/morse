@@ -11,6 +11,8 @@ export {
   Engine,
   type EngineCapabilities,
   type EngineEvent,
+  type EngineInteractionHandler,
+  type EngineInteractionRequest,
   type EngineReadHistoryOptions,
   type EngineSessionHistory,
 } from './engine/engine.js';
