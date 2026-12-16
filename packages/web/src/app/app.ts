@@ -476,10 +476,17 @@ export class App implements OnInit, OnDestroy {
 
   @HostListener('window:keydown', ['$event'])
   protected onGlobalKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && this.previewingImage()) {
-      event.preventDefault();
-      this.closeImagePreview();
-      return;
+    if (event.key === 'Escape') {
+      if (this.previewingImage()) {
+        event.preventDefault();
+        this.closeImagePreview();
+        return;
+      }
+      if (this.isVsCode && this.sidebarOpen()) {
+        event.preventDefault();
+        this.closeSidebarDrawer();
+        return;
+      }
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();

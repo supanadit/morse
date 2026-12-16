@@ -378,7 +378,7 @@
 }
 
 .sidebar-scrim {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: 30;
   border: 0;
@@ -396,12 +396,13 @@
 }
 
 .sidebar-pane.drawer {
-  position: absolute;
+  position: fixed;
   top: 0;
   bottom: 0;
   left: 0;
   z-index: 40;
   width: min(86%, 300px);
+  height: 100dvh;
   min-width: 0;
   max-width: 320px;
   box-shadow: 8px 0 28px rgb(0 0 0 / 45%);

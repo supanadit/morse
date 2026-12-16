@@ -20,6 +20,34 @@ describe('renderMarkdown', () => {
     expect(html).not.toContain('&lt;br /&gt;');
   });
 
+  it('renders headerless GFM tables with empty header cells (| | |)', () => {
+    const md = [
+      '| | |',
+      '|---|---|',
+      '| Dihapus | **647 file zip = 48,93 GiB** |',
+      '| Disimpan | **25 file = 1,93 GiB** |',
+    ].join('\n');
+
+    const html = renderMarkdown(md);
+    expect(html).toContain('<table class="md-table">');
+    expect(html).not.toContain('<thead>');
+    expect(html).toContain('<td>Dihapus</td><td><strong>647 file zip = 48,93 GiB</strong></td>');
+    expect(html).toContain('<td>Disimpan</td><td><strong>25 file = 1,93 GiB</strong></td>');
+  });
+
+  it('renders GFM tables with single-dash delimiter cells', () => {
+    const md = [
+      '| Key | Value |',
+      '| - | -: |',
+      '| Status | OK |',
+    ].join('\n');
+
+    const html = renderMarkdown(md);
+    expect(html).toContain('<table class="md-table">');
+    expect(html).toContain('<th>Key</th><th style="text-align:right">Value</th>');
+    expect(html).toContain('<td>Status</td><td style="text-align:right">OK</td>');
+  });
+
   it('renders line breaks inside paragraphs without escaping <br />', () => {
     const html = renderMarkdown('Line one\nLine two');
     expect(html).toBe('<p class="md-p">Line one<br />Line two</p>');

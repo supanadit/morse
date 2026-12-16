@@ -64,8 +64,7 @@ function renderMarkdownUncached(source: string): string {
     // GFM Table: header row followed by delimiter row (`| --- | :---: | ---: |`)
     if (
       i + 1 < lines.length &&
-      isTableRow(line) &&
-      isTableDelimiter(lines[i + 1]!)
+      isTableStart(line, lines[i + 1]!)
     ) {
       const headers = splitTableRow(line);
       const alignments = parseTableAlignments(lines[i + 1]!);
@@ -81,13 +80,16 @@ function renderMarkdownUncached(source: string): string {
         i += 1;
       }
 
-      const thead = headers
-        .map((cell, idx) => {
-          const align = alignments[idx];
-          const attr = align ? ` style="text-align:${align}"` : '';
-          return `<th${attr}>${renderInline(cell)}</th>`;
-        })
-        .join('');
+      const hasHeaderContent = headers.some((cell) => cell.length > 0);
+      const theadHtml = hasHeaderContent
+        ? `<thead><tr>${headers
+            .map((cell, idx) => {
+              const align = alignments[idx];
+              const attr = align ? ` style="text-align:${align}"` : '';
+              return `<th${attr}>${renderInline(cell)}</th>`;
+            })
+            .join('')}</tr></thead>`
+        : '';
 
       const tbody = bodyRows
         .map((row) => {
@@ -103,7 +105,7 @@ function renderMarkdownUncached(source: string): string {
         .join('');
 
       out.push(
-        `<div class="md-table-wrap"><table class="md-table"><thead><tr>${thead}</tr></thead><tbody>${tbody}</tbody></table></div>`,
+        `<div class="md-table-wrap"><table class="md-table">${theadHtml}<tbody>${tbody}</tbody></table></div>`,
       );
       continue;
     }
@@ -176,11 +178,7 @@ function renderMarkdownUncached(source: string): string {
       !/^\s*\d+\.\s+/.test(lines[i]!) &&
       !/^\s*>\s?/.test(lines[i]!) &&
       !/^\s*(?:---+|\*\*\*+|___+)\s*$/.test(lines[i]!) &&
-      !(
-        i + 1 < lines.length &&
-        isTableRow(lines[i]!) &&
-        isTableDelimiter(lines[i + 1]!)
-      )
+      !(i + 1 < lines.length && isTableStart(lines[i]!, lines[i + 1]!))
     ) {
       paraLines.push(renderInline(lines[i]!));
       i += 1;
@@ -192,15 +190,24 @@ function renderMarkdownUncached(source: string): string {
 }
 
 function isTableRow(line: string): boolean {
-  const trimmed = line.trim();
-  return trimmed.includes('|') && trimmed.replace(/\|/g, '').trim().length > 0;
+  return line.trim().includes('|');
 }
 
 function isTableDelimiter(line: string): boolean {
+  if (!line.trim().includes('|')) {
+    return false;
+  }
   const cells = splitTableRow(line);
   return (
-    cells.length > 0 && cells.every((cell) => /^:?-{2,}:?$/.test(cell.trim()))
+    cells.length > 0 && cells.every((cell) => /^:?-+:?$/.test(cell.trim()))
   );
+}
+
+function isTableStart(headerLine: string, delimiterLine: string): boolean {
+  if (!isTableRow(headerLine) || !isTableDelimiter(delimiterLine)) {
+    return false;
+  }
+  return splitTableRow(headerLine).length === splitTableRow(delimiterLine).length;
 }
 
 function splitTableRow(line: string): string[] {
