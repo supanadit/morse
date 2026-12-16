@@ -135,6 +135,11 @@ export interface AcpSetConfigOptionParams {
   value: string;
 }
 
+export interface AcpSessionSetModeParams {
+  sessionId: string;
+  modeId: string;
+}
+
 export interface AcpSessionListParams {
   cwd?: string;
   cursor?: string;

@@ -54,7 +54,43 @@ rl.on('line', (line) => {
       }
       break;
     case 'session/new':
-      reply({ sessionId: 'sess-1' });
+      reply({
+        sessionId: 'sess-1',
+        modes: {
+          currentModeId: 'ask',
+          availableModes: [
+            { id: 'ask', name: 'Ask' },
+            { id: 'plan', name: 'Plan' },
+          ],
+        },
+        configOptions: [
+          {
+            id: 'effort',
+            name: 'Effort',
+            category: 'thought_level',
+            type: 'select',
+            currentValue: 'high',
+            options: [
+              { value: 'off', name: 'Off' },
+              { value: 'high', name: 'High' },
+            ],
+          },
+        ],
+      });
+      break;
+    case 'session/set_mode':
+      reply({});
+      break;
+    case 'session/set_config_option':
+      if (req.params?.configId !== 'effort') {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: '2.0',
+          id: req.id,
+          error: { code: -32602, message: 'Unknown config option: ' + req.params?.configId },
+        }) + '\\n');
+        break;
+      }
+      reply({});
       break;
     case 'session/load':
       reply({});
@@ -175,6 +211,26 @@ describe('AcpEngine & AcpSession', () => {
     await expect(engine.start()).resolves.toBeUndefined();
     const session = await engine.createSession({ cwd: '/tmp/project' });
     expect(session.id).toBe('sess-1');
+    await session.close();
+    await engine.stop();
+  });
+
+  it('uses session/set_mode for legacy modes and config option id for thinking levels', async () => {
+    const serverPath = await createMockAcpServer();
+    const engine = new MockAcpEngine(serverPath);
+    await engine.start();
+
+    const session = await engine.createSession({ cwd: '/tmp/project' });
+    expect(session.modes.map((m) => m.id)).toEqual(['ask', 'plan']);
+    expect(session.currentModeId).toBe('ask');
+    expect(session.thinkingLevels.map((t) => t.id)).toEqual(['off', 'high']);
+
+    await session.setMode('plan');
+    expect(session.currentModeId).toBe('plan');
+
+    await session.setThinkingLevel('off');
+    expect(session.currentThinkingLevel).toBe('off');
+
     await session.close();
     await engine.stop();
   });

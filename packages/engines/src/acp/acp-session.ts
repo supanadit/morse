@@ -109,11 +109,18 @@ export class AcpSession extends EngineSession {
   }
 
   override async setMode(modeId: string): Promise<void> {
-    await this.client.setConfigOption({
-      sessionId: this.id,
-      configId: this.config.modeConfigId ?? 'mode',
-      value: modeId,
-    });
+    if (this.config.modeConfigId) {
+      await this.client.setConfigOption({
+        sessionId: this.id,
+        configId: this.config.modeConfigId,
+        value: modeId,
+      });
+    } else {
+      await this.client.setMode({
+        sessionId: this.id,
+        modeId,
+      });
+    }
     this.currentModeId = modeId;
   }
 

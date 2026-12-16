@@ -1,7 +1,7 @@
 {
   "name": "morse",
   "displayName": "Morse",
-  "description": "Agent-agnostic GUI for coding agents (OpenCode, Antigravity, Pi) — chat inside VS Code, VSCodium, or Antigravity IDE.",
+  "description": "Agent-agnostic GUI for coding agents (OpenCode, Antigravity, Pi, Command Code) — chat inside VS Code, VSCodium, or Antigravity IDE.",
   "version": "1.0.0",
   "publisher": "supanadit",
   "author": "Supan Adit Pratama",
@@ -28,6 +28,7 @@
     "opencode",
     "antigravity",
     "pi",
+    "command-code",
     "agent",
     "acp",
     "chat",
@@ -140,13 +141,15 @@
             "",
             "opencode",
             "agy",
-            "pi"
+            "pi",
+            "command-code"
           ],
           "enumDescriptions": [
             "Auto-select first available engine",
             "OpenCode",
             "Antigravity",
-            "Pi"
+            "Pi",
+            "Command Code"
           ],
           "default": "",
           "markdownDescription": "Preferred default coding engine for new Morse sessions. Leave empty to pick the first available engine."

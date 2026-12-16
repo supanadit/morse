@@ -239,6 +239,7 @@ function mapEngineError(error: unknown): Error {
     lower.includes('--login') ||
     lower.includes('no browser is available') ||
     lower.includes('not logged in') ||
+    lower.includes('not authenticated') ||
     lower.includes('unauthorized')
   ) {
     return new UnauthorizedError(cleaned);

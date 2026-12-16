@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   createDefaultEngines,
   EngineAntigravity,
+  EngineCommandCode,
   EngineOpenCode,
   EnginePi,
 } from '../index.js';
@@ -134,6 +135,7 @@ describe('CliEngineDiscoveryBatch', () => {
       ['opencode', true],
       ['agy', false],
       ['pi', false],
+      ['command-code', false],
     ]);
     expect(all[0]?.executablePath).toBe(opencodePath);
 
@@ -141,6 +143,7 @@ describe('CliEngineDiscoveryBatch', () => {
       'opencode',
       'agy',
       'pi',
+      'command-code',
     ]);
 
     const available = await discovery.availables();
@@ -148,7 +151,7 @@ describe('CliEngineDiscoveryBatch', () => {
     expect(available[0]?.engine.id).toBe('opencode');
 
     const missing = await discovery.missing();
-    expect(missing.map((e) => e.engine.id)).toEqual(['agy', 'pi']);
+    expect(missing.map((e) => e.engine.id)).toEqual(['agy', 'pi', 'command-code']);
   });
 
   it('supports extraDirs when listing available engines', async () => {
@@ -171,6 +174,7 @@ describe('CliEngineDiscoveryBatch', () => {
     const customPi = await createExecutable(dir, 'custom-pi-acp');
     const customOpenCode = await createExecutable(dir, 'custom-opencode');
     const customAgy = await createExecutable(dir, 'custom-agy');
+    const customCommandCode = await createExecutable(dir, 'custom-command-code');
 
     const discovery = new CliEngineDiscoveryBatch({
       env: {
@@ -178,6 +182,7 @@ describe('CliEngineDiscoveryBatch', () => {
         BINARY_PATH_ACP_PI: customPi,
         BINARY_PATH_ACP_OPENCODE: customOpenCode,
         BINARY_PATH_ACP_ANTIGRAVITY: customAgy,
+        BINARY_PATH_ACP_COMMAND_CODE: customCommandCode,
       },
       includeCommonDirs: false,
     });
@@ -187,6 +192,7 @@ describe('CliEngineDiscoveryBatch', () => {
       ['opencode', customOpenCode],
       ['agy', customAgy],
       ['pi', customPi],
+      ['command-code', customCommandCode],
     ]);
   });
 
@@ -231,7 +237,7 @@ describe('CliEngineDiscoveryBatch', () => {
   });
 
   it('uses Engine subclasses for default engines and registry', () => {
-    expect(DEFAULT_CLI_ENGINES).toHaveLength(3);
+    expect(DEFAULT_CLI_ENGINES).toHaveLength(4);
     for (const engine of DEFAULT_CLI_ENGINES) {
       expect(engine).toBeInstanceOf(Engine);
     }
@@ -239,16 +245,19 @@ describe('CliEngineDiscoveryBatch', () => {
       'opencode',
       'agy',
       'pi',
+      'command-code',
     ]);
 
     const registry = createDefaultEngines();
     const opencode = registry.create('opencode');
     const agy = registry.create('agy');
     const pi = registry.create('pi');
+    const commandCode = registry.create('command-code');
 
     expect(opencode).toBeInstanceOf(EngineOpenCode);
     expect(agy).toBeInstanceOf(EngineAntigravity);
     expect(pi).toBeInstanceOf(EnginePi);
+    expect(commandCode).toBeInstanceOf(EngineCommandCode);
 
     expect(opencode.capabilities.messageFork).toBe(true);
     expect(opencode.capabilities.messageEdit).toBe(true);
@@ -259,5 +268,13 @@ describe('CliEngineDiscoveryBatch', () => {
     expect(pi.capabilities.messageFork).toBe(true);
     expect(pi.capabilities.messageEdit).toBe(false);
     expect(pi.capabilities.multiPhase).toBe(false);
+    expect(commandCode.capabilities.messageFork).toBe(false);
+    expect(commandCode.capabilities.messageEdit).toBe(false);
+    expect(commandCode.capabilities.multiPhase).toBe(true);
+    expect(commandCode.capabilities.promptMedia).toEqual({
+      image: true,
+      audio: false,
+      video: false,
+    });
   });
 });

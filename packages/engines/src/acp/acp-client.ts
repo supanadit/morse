@@ -17,6 +17,7 @@ import type {
   AcpSessionNewResult,
   AcpSessionPromptParams,
   AcpSessionPromptResult,
+  AcpSessionSetModeParams,
   AcpSetConfigOptionParams,
   JsonRpcNotification,
   JsonRpcRequest,
@@ -160,6 +161,10 @@ export class AcpClient {
 
   async setConfigOption(params: AcpSetConfigOptionParams): Promise<void> {
     await this.request('session/set_config_option', params);
+  }
+
+  async setMode(params: AcpSessionSetModeParams): Promise<void> {
+    await this.request('session/set_mode', params);
   }
 
   async authenticate(params: AcpAuthenticateParams): Promise<unknown> {

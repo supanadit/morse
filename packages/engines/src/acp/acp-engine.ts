@@ -91,7 +91,14 @@ export abstract class AcpEngine extends EngineCLI {
       this.authMethodId &&
       initResult.authMethods?.some((m) => m.id === this.authMethodId)
     ) {
-      await client.authenticate({ methodId: this.authMethodId });
+      try {
+        await client.authenticate({ methodId: this.authMethodId });
+      } catch (error) {
+        this.unsubscribeUpdates?.();
+        this.unsubscribeUpdates = undefined;
+        await client.dispose();
+        throw error;
+      }
     }
     this.client = client;
   }
