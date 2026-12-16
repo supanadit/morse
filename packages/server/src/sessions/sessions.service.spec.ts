@@ -914,6 +914,68 @@ describe('SessionsService', () => {
     expect(userTexts).toEqual([firstMsg.text, 'edited second prompt']);
   });
 
+  it('resolves engine message ID from readHistory when live message uses a Morse UUID', async () => {
+    const reverted: Array<{ sessionId: string; messageId: string }> = [];
+    class LiveUuidEngine extends FakeEngine {
+      override readonly capabilities = {
+        streaming: true,
+        modes: false,
+        models: true,
+        resume: true,
+        messageEdit: true,
+        messageFork: true,
+        multiPhase: false,
+      };
+
+      override async readHistory() {
+        return {
+          messages: [
+            {
+              id: 'msg_opencode_1',
+              role: 'user' as const,
+              text: 'live prompt',
+              createdAt: '2026-12-16T00:00:00.000Z',
+            },
+            {
+              id: 'msg_opencode_2',
+              role: 'assistant' as const,
+              text: 'reply to:live prompt',
+              createdAt: '2026-12-16T00:00:01.000Z',
+            },
+          ],
+        };
+      }
+
+      override async revertSession(
+        sessionId: string,
+        messageId: string,
+      ): Promise<void> {
+        reverted.push({ sessionId, messageId });
+      }
+    }
+
+    const service = new SessionsService(
+      createFakeEnginesService(new LiveUuidEngine()),
+      new InMemorySessionStore(),
+    );
+    const created = await service.createSession({
+      engineId: 'fake',
+      cwd: '/tmp/workspace',
+    });
+
+    const liveMsg = await service.sendPrompt(created.id, { text: 'live prompt' });
+    await new Promise((r) => setTimeout(r, 15));
+
+    await service.editMessage(created.id, {
+      messageId: liveMsg.id,
+      text: 'edited live prompt',
+    });
+
+    expect(reverted).toEqual([
+      { sessionId: created.engineSessionId, messageId: 'msg_opencode_1' },
+    ]);
+  });
+
   it('rejects editMessage when the engine does not support in-place editing', async () => {
     class ForkOnlyEngine extends FakeEngine {
       override readonly capabilities = {

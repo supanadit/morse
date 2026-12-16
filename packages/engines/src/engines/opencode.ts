@@ -130,7 +130,7 @@ export class EngineOpenCode extends AcpEngine {
           resolve(stdout);
           return;
         }
-        const detail = (stderr || stdout).trim();
+        const detail = [stderr.trim(), stdout.trim()].filter(Boolean).join(' — ');
         reject(
           new Error(
             detail || `opencode ${args.join(' ')} exited with code ${code ?? 'null'}`,

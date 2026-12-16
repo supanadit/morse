@@ -594,10 +594,16 @@ describe('App', () => {
       parentId: mockDetail.id,
       messages: [],
     };
+    let sessionStreamHandler: ((event: any) => void) | undefined;
+    const origSubscribe = api.subscribeSessionEvents.bind(api);
+    api.subscribeSessionEvents = (id, handler) => {
+      sessionStreamHandler = handler;
+      return origSubscribe(id, handler);
+    };
+
     const editedDetail: SessionDetail = {
       ...mockDetail,
-      id: 'sess-edited',
-      parentId: mockDetail.id,
+      id: 'sess-1',
       messages: [
         {
           id: 'm1-edited',
@@ -611,7 +617,6 @@ describe('App', () => {
     const origGetSession = api.getSession.bind(api);
     api.getSession = async (id: string) => {
       if (id === 'sess-forked') return forkedDetail;
-      if (id === 'sess-edited') return editedDetail;
       return origGetSession(id);
     };
     api.forkSessionMessage = async (id, dto) => {
@@ -623,6 +628,11 @@ describe('App', () => {
     };
     api.editSessionMessage = async (id, dto) => {
       editCalls.push({ id, messageId: dto.messageId, text: dto.text });
+      sessionStreamHandler?.({
+        type: 'session/message',
+        message: editedDetail.messages[0],
+      });
+      sessionStreamHandler?.({ type: 'turn/done' });
       return { session: editedDetail };
     };
 
@@ -685,7 +695,7 @@ describe('App', () => {
     await fixture.whenStable();
     fixture.detectChanges();
 
-    expect(forkCalls).toEqual([{ id: 'sess-edited', messageId: 'm1-edited' }]);
+    expect(forkCalls).toEqual([{ id: 'sess-1', messageId: 'm1-edited' }]);
     const composerTa = el.querySelector(
       'app-chat-composer textarea',
     ) as HTMLTextAreaElement;

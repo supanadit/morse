@@ -489,10 +489,40 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     }
 
     const cwd = managed.record.cwd || process.cwd();
+    let engineMessageId = target.id;
+    if (typeof engine.readHistory === 'function') {
+      const history = await engine
+        .readHistory(managed.record.engineRef.sessionId, {
+          ...(managed.record.engineRef.file
+            ? { file: managed.record.engineRef.file }
+            : {}),
+          cwd,
+        })
+        .catch(() => undefined);
+      if (history?.messages?.length) {
+        const byId = history.messages.find(
+          (msg) => msg.id === target.id && msg.role === 'user',
+        );
+        if (byId) {
+          engineMessageId = byId.id;
+        } else {
+          const targetOrdinal =
+            managed.messages
+              .slice(0, targetIndex + 1)
+              .filter((m) => m.role === 'user').length - 1;
+          const historyUsers = history.messages.filter((m) => m.role === 'user');
+          const byOrdinal = historyUsers[targetOrdinal];
+          if (byOrdinal) {
+            engineMessageId = byOrdinal.id;
+          }
+        }
+      }
+    }
+
     try {
       await engine.revertSession(
         managed.record.engineRef.sessionId,
-        target.id,
+        engineMessageId,
         cwd,
       );
     } catch (error: unknown) {
@@ -523,7 +553,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         : {}),
     });
     return {
-      session: await this.getSession(id),
+      session: this.toDetail(managed),
     };
   }
 

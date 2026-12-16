@@ -1687,21 +1687,57 @@ export class App implements OnInit, OnDestroy {
       return;
     }
 
+    const editIndex = session.messages.findIndex((m) => m.id === message.id);
+    const previousSession = session;
+    const optimisticUserMessage: SessionMessage = {
+      id: `${OPTIMISTIC_USER_PREFIX}${Date.now()}`,
+      role: 'user',
+      text,
+      createdAt: new Date().toISOString(),
+      ...(message.attachments?.length
+        ? { attachments: structuredClone(message.attachments) }
+        : {}),
+    };
+    const nextMessages =
+      editIndex >= 0
+        ? [...session.messages.slice(0, editIndex), optimisticUserMessage]
+        : [...session.messages, optimisticUserMessage];
+
     this.errorMessage.set(null);
     this.messageActionBusyId.set(message.id);
+    this.cancelEditUserMessage();
+    this.activeSession.set({
+      ...session,
+      messages: nextMessages,
+      streaming: true,
+    });
+    this.streaming.set(true);
+    this.setSessionStreaming(session.id, true);
+    this.startSessionRunClock(session.id, nextMessages);
+    this.activity.set({
+      sessionId: session.id,
+      status: 'thinking',
+      detail: 'Sending prompt...',
+    });
+    this.scrollTranscriptToBottom(true);
+
+    this.pendingPromptStarts.add(session.id);
     try {
       const result = await this.api.editSessionMessage(session.id, {
         messageId: message.id,
         text,
       });
-      this.cancelEditUserMessage();
       this.upsertSessionSummary(result.session);
-      await this.onSelectSession(result.session.id, true);
     } catch (error) {
+      this.activeSession.set(previousSession);
+      this.setSessionStreaming(session.id, false);
+      this.streaming.set(false);
+      this.activity.set(null);
       this.errorMessage.set(
         extractApiErrorMessage(error, 'Failed to edit message'),
       );
     } finally {
+      this.pendingPromptStarts.delete(session.id);
       this.messageActionBusyId.set(null);
     }
   }
