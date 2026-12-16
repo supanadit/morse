@@ -3,8 +3,9 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AcpEngine } from './acp-engine.js';
+import { AcpEngine, extractModels, extractModes } from './acp-engine.js';
 import { AcpSession } from './acp-session.js';
+import type { AcpSessionNewResult } from './acp-types.js';
 
 const tempDirs: string[] = [];
 
@@ -176,5 +177,69 @@ describe('AcpEngine & AcpSession', () => {
     expect(session.id).toBe('sess-1');
     await session.close();
     await engine.stop();
+  });
+
+  it('uses the engine current model and mode when config options omit currentValue', () => {
+    const result: AcpSessionNewResult = {
+      sessionId: 'sess-1',
+      configOptions: [
+        {
+          id: 'model',
+          name: 'Model',
+          category: 'model',
+          type: 'select',
+          options: [
+            { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+            { value: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+          ],
+        },
+        {
+          id: 'mode',
+          name: 'Mode',
+          category: 'mode',
+          type: 'select',
+          options: [
+            { value: 'build', name: 'Build' },
+            { value: 'plan', name: 'Plan' },
+          ],
+        },
+      ],
+      models: { currentModelId: 'claude-opus-5-5' },
+      modes: { currentModeId: 'plan' },
+    };
+
+    expect(extractModels(result).currentModelId).toBe('claude-opus-5-5');
+    expect(extractModes(result).currentModeId).toBe('plan');
+  });
+
+  it('preselects the first option when the engine reports no current model or mode', () => {
+    const result: AcpSessionNewResult = {
+      sessionId: 'sess-1',
+      configOptions: [
+        {
+          id: 'model',
+          name: 'Model',
+          category: 'model',
+          type: 'select',
+          options: [
+            { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+            { value: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+          ],
+        },
+        {
+          id: 'mode',
+          name: 'Mode',
+          category: 'mode',
+          type: 'select',
+          options: [
+            { value: 'build', name: 'Build' },
+            { value: 'plan', name: 'Plan' },
+          ],
+        },
+      ],
+    };
+
+    expect(extractModels(result).currentModelId).toBe('gemini-4-neon');
+    expect(extractModes(result).currentModeId).toBe('build');
   });
 });

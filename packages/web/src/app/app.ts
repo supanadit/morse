@@ -2180,29 +2180,60 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
+  private resolveSelectedControlId(
+    options: readonly { id: string }[],
+    ...candidates: Array<string | undefined>
+  ): string | undefined {
+    for (const id of candidates) {
+      if (id && options.some((option) => option.id === id)) {
+        return id;
+      }
+    }
+    return options[0]?.id;
+  }
+
+  private controlOptionsForSession(
+    detailOptions: readonly { id: string }[] | undefined,
+    catalogOptions: readonly { id: string }[],
+    engineId: string,
+  ): readonly { id: string }[] {
+    if (detailOptions?.length) {
+      return detailOptions;
+    }
+    return this.engineCatalogForId() === engineId ? catalogOptions : [];
+  }
+
   private syncSelectedModel(detail: SessionDetail): void {
-    if (detail.currentModelId) {
-      this.selectedModel.set(detail.currentModelId);
-    } else {
-      const firstModel = detail.models?.[0];
-      this.selectedModel.set(firstModel ? firstModel.id : 'default');
-    }
+    const modelOptions = this.controlOptionsForSession(
+      detail.models,
+      this.engineModels(),
+      detail.engineId,
+    );
+    this.selectedModel.set(
+      this.resolveSelectedControlId(modelOptions, detail.currentModelId) ??
+        'default',
+    );
 
-    if (detail.currentModeId) {
-      this.selectedMode.set(detail.currentModeId);
-    } else if (detail.modes?.[0]) {
-      this.selectedMode.set(detail.modes[0].id);
-    } else {
-      this.selectedMode.set(undefined);
-    }
+    const modeOptions = this.controlOptionsForSession(
+      detail.modes,
+      this.engineModes(),
+      detail.engineId,
+    );
+    this.selectedMode.set(
+      this.resolveSelectedControlId(modeOptions, detail.currentModeId),
+    );
 
-    if (detail.currentThinkingLevel) {
-      this.selectedThinking.set(detail.currentThinkingLevel);
-    } else if (detail.thinkingLevels?.[0]) {
-      this.selectedThinking.set(detail.thinkingLevels[0].id);
-    } else {
-      this.selectedThinking.set(undefined);
-    }
+    const thinkingOptions = this.controlOptionsForSession(
+      detail.thinkingLevels,
+      this.engineThinkingLevels(),
+      detail.engineId,
+    );
+    this.selectedThinking.set(
+      this.resolveSelectedControlId(
+        thinkingOptions,
+        detail.currentThinkingLevel,
+      ),
+    );
   }
 
   private async loadEngines(): Promise<void> {
@@ -2261,14 +2292,15 @@ export class App implements OnInit, OnDestroy {
         capabilities: m.capabilities,
       }));
       this.engineModels.set(options);
-      if (!this.activeSession()?.currentModelId) {
-        if (response.currentModelId) {
-          this.selectedModel.set(response.currentModelId);
-        } else if (options[0]) {
-          this.selectedModel.set(options[0].id);
-        } else {
-          this.selectedModel.set('default');
-        }
+      const activeModelId = this.activeSession()?.currentModelId;
+      if (!activeModelId || !options.some((option) => option.id === activeModelId)) {
+        this.selectedModel.set(
+          this.resolveSelectedControlId(
+            options,
+            activeModelId,
+            response.currentModelId,
+          ) ?? 'default',
+        );
       }
 
       const modeOpts = (response.modes ?? []).map((m) => ({
@@ -2277,14 +2309,15 @@ export class App implements OnInit, OnDestroy {
         description: m.description,
       }));
       this.engineModes.set(modeOpts);
-      if (!this.activeSession()?.currentModeId) {
-        if (response.currentModeId) {
-          this.selectedMode.set(response.currentModeId);
-        } else if (modeOpts[0]) {
-          this.selectedMode.set(modeOpts[0].id);
-        } else {
-          this.selectedMode.set(undefined);
-        }
+      const activeModeId = this.activeSession()?.currentModeId;
+      if (!activeModeId || !modeOpts.some((option) => option.id === activeModeId)) {
+        this.selectedMode.set(
+          this.resolveSelectedControlId(
+            modeOpts,
+            activeModeId,
+            response.currentModeId,
+          ),
+        );
       }
 
       const thinkingOpts = (response.thinkingLevels ?? []).map((t) => ({
@@ -2293,14 +2326,18 @@ export class App implements OnInit, OnDestroy {
       }));
       this.engineThinkingLevels.set(thinkingOpts);
       this.engineCommands.set(response.commands ?? []);
-      if (!this.activeSession()?.currentThinkingLevel) {
-        if (response.currentThinkingLevel) {
-          this.selectedThinking.set(response.currentThinkingLevel);
-        } else if (thinkingOpts[0]) {
-          this.selectedThinking.set(thinkingOpts[0].id);
-        } else {
-          this.selectedThinking.set(undefined);
-        }
+      const activeThinkingId = this.activeSession()?.currentThinkingLevel;
+      if (
+        !activeThinkingId ||
+        !thinkingOpts.some((option) => option.id === activeThinkingId)
+      ) {
+        this.selectedThinking.set(
+          this.resolveSelectedControlId(
+            thinkingOpts,
+            activeThinkingId,
+            response.currentThinkingLevel,
+          ),
+        );
       }
     } catch (error) {
       if (seq !== this.modelLoadSeq) {

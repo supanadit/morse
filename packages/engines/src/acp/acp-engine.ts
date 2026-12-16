@@ -626,36 +626,49 @@ function extractCommandsFromEvents(
   return latest;
 }
 
-function extractModels(
+function resolveCurrentOptionId(
+  options: readonly { id: string }[],
+  ...candidates: Array<string | undefined>
+): string | undefined {
+  return candidates.find((id) => Boolean(id)) ?? options[0]?.id;
+}
+
+export function extractModels(
   result?: AcpSessionNewResult | AcpSessionLoadResult,
 ): { models: EngineModelOption[]; currentModelId?: string } {
   const modelConfig = result?.configOptions?.find(
     (opt) => opt.category === 'model' || opt.id === 'model',
   );
   if (modelConfig?.options?.length) {
+    const models = modelConfig.options.map((opt) => ({
+      id: opt.value,
+      name: opt.name,
+    }));
     return {
-      models: modelConfig.options.map((opt) => ({
-        id: opt.value,
-        name: opt.name,
-      })),
-      currentModelId: modelConfig.currentValue,
+      models,
+      currentModelId: resolveCurrentOptionId(
+        models,
+        modelConfig.currentValue,
+        result?.models?.currentModelId,
+      ),
     };
   }
 
   if (result?.models?.availableModels?.length) {
+    const models = result.models.availableModels.map((m) => ({
+      id: m.modelId,
+      name: m.name,
+    }));
     return {
-      models: result.models.availableModels.map((m) => ({
-        id: m.modelId,
-        name: m.name,
-      })),
-      currentModelId: result.models.currentModelId,
+      models,
+      currentModelId: resolveCurrentOptionId(models, result.models.currentModelId),
     };
   }
 
   return { models: [] };
 }
 
-function extractModes(
+export function extractModes(
   result?: AcpSessionNewResult | AcpSessionLoadResult,
   thinkingLevels: readonly EngineModelOption[] = [],
 ): {
@@ -667,13 +680,18 @@ function extractModes(
     (opt) => opt.category === 'mode' || opt.id === 'mode',
   );
   if (modeConfig?.options?.length) {
+    const modes = modeConfig.options.map((opt) => ({
+      id: opt.value,
+      name: opt.name,
+      ...(opt.description ? { description: opt.description } : {}),
+    }));
     return {
-      modes: modeConfig.options.map((opt) => ({
-        id: opt.value,
-        name: opt.name,
-        ...(opt.description ? { description: opt.description } : {}),
-      })),
-      currentModeId: modeConfig.currentValue,
+      modes,
+      currentModeId: resolveCurrentOptionId(
+        modes,
+        modeConfig.currentValue,
+        result?.modes?.currentModeId,
+      ),
       modeConfigId: modeConfig.id,
     };
   }
@@ -686,13 +704,14 @@ function extractModes(
     if (isDuplicateOfThinking) {
       return { modes: [] };
     }
+    const modes = result.modes.availableModes.map((m) => ({
+      id: m.id,
+      name: m.name,
+      ...(m.description ? { description: m.description } : {}),
+    }));
     return {
-      modes: result.modes.availableModes.map((m) => ({
-        id: m.id,
-        name: m.name,
-        ...(m.description ? { description: m.description } : {}),
-      })),
-      currentModeId: result.modes.currentModeId,
+      modes,
+      currentModeId: resolveCurrentOptionId(modes, result.modes.currentModeId),
     };
   }
 

@@ -1,5 +1,10 @@
 import { TestBed } from '@angular/core/testing';
-import type { EngineInfo, SessionDetail, SessionSummary } from '@morse/protocol';
+import type {
+  EngineInfo,
+  EngineModelsResponse,
+  SessionDetail,
+  SessionSummary,
+} from '@morse/protocol';
 import { App } from './app';
 import {
   MorseApiService,
@@ -212,6 +217,72 @@ describe('App', () => {
 
     expect(el.querySelector('.welcome-empty')).not.toBeNull();
     expect(el.querySelectorAll('app-ui-dropdown').length).toBe(4);
+  });
+
+  it('preselects a valid default when the engine reports an unknown current model or mode', async () => {
+    const api = TestBed.inject(MorseApiService) as unknown as {
+      getEngineModels: () => Promise<EngineModelsResponse>;
+    };
+    api.getEngineModels = async () => ({
+      models: [
+        { id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+        { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+      ],
+      currentModelId: 'stale-model',
+      modes: [
+        { id: 'build', name: 'Build' },
+        { id: 'plan', name: 'Plan' },
+      ],
+      currentModeId: 'stale-mode',
+      thinkingLevels: [{ id: 'high', name: 'High' }],
+    });
+
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    const component = fixture.componentInstance as unknown as {
+      selectedModel: () => string | undefined;
+      selectedMode: () => string | undefined;
+    };
+    expect(component.selectedModel()).toBe('gemini-4-neon');
+    expect(component.selectedMode()).toBe('build');
+  });
+
+  it('keeps model and mode selected for an existing session without control metadata', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    const api = TestBed.inject(MorseApiService) as unknown as {
+      getSession: (id: string) => Promise<SessionDetail>;
+    };
+    api.getSession = async (id: string) => ({
+      ...mockDetail,
+      id,
+      models: [],
+      modes: [],
+      thinkingLevels: [],
+      currentModelId: undefined,
+      currentModeId: undefined,
+      currentThinkingLevel: undefined,
+    });
+
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('.session-item') as HTMLElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const component = fixture.componentInstance as unknown as {
+      selectedModel: () => string | undefined;
+      selectedMode: () => string | undefined;
+    };
+    expect(component.selectedModel()).toBe('gemini-4-neon');
+    expect(component.selectedMode()).toBe('build');
   });
 
   it('shows spinners in tab, active section, and session list while a session is working', async () => {
