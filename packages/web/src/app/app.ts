@@ -771,17 +771,25 @@ export class App implements OnInit, OnDestroy {
     if (this.deletingSessionIds().has(id)) {
       return;
     }
+    const removedIds = this.collectSessionTreeIds(id);
     this.deletingSessionIds.update((prev) => {
       const next = new Set(prev);
-      next.add(id);
+      for (const targetId of removedIds) {
+        next.add(targetId);
+      }
       return next;
     });
     try {
       await this.api.deleteSession(id);
-      this.sessions.update((list) => list.filter((item) => item.id !== id));
-      const nextTabs = this.openTabIds().filter((tabId) => tabId !== id);
+      this.sessions.update((list) =>
+        list.filter((item) => !removedIds.has(item.id)),
+      );
+      const nextTabs = this.openTabIds().filter(
+        (tabId) => !removedIds.has(tabId),
+      );
       this.setOpenTabIds(nextTabs);
-      if (this.activeSession()?.id === id) {
+      const activeId = this.activeSession()?.id;
+      if (activeId && removedIds.has(activeId)) {
         const fallbackId = nextTabs[0];
         if (fallbackId) {
           void this.onSelectSession(fallbackId);
@@ -796,10 +804,34 @@ export class App implements OnInit, OnDestroy {
     } finally {
       this.deletingSessionIds.update((prev) => {
         const next = new Set(prev);
-        next.delete(id);
+        for (const targetId of removedIds) {
+          next.delete(targetId);
+        }
         return next;
       });
     }
+  }
+
+  private collectSessionTreeIds(rootId: string): Set<string> {
+    const childrenByParent = new Map<string, string[]>();
+    for (const item of this.sessions()) {
+      if (!item.parentId) continue;
+      const bucket = childrenByParent.get(item.parentId);
+      if (bucket) bucket.push(item.id);
+      else childrenByParent.set(item.parentId, [item.id]);
+    }
+    const visited = new Set<string>([rootId]);
+    const queue: string[] = [rootId];
+    for (let i = 0; i < queue.length; i += 1) {
+      const currentId = queue[i]!;
+      for (const childId of childrenByParent.get(currentId) ?? []) {
+        if (!visited.has(childId)) {
+          visited.add(childId);
+          queue.push(childId);
+        }
+      }
+    }
+    return visited;
   }
 
   protected async onDeleteProject(cwd: string): Promise<void> {

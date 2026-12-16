@@ -1050,10 +1050,56 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async deleteSession(id: string): Promise<void> {
-    const managed = this.sessions.get(id);
-    const stored = managed?.record ?? (await this.store.read(id));
-    if (!stored) {
+    const rootManaged = this.sessions.get(id);
+    const rootStored = rootManaged?.record ?? (await this.store.read(id));
+    if (!rootStored) {
       throw new NotFoundException(`Session not found: ${id}`);
+    }
+
+    const recordsById = new Map<string, MorseSessionRecord>();
+    for (const record of await this.store.list()) {
+      recordsById.set(record.id, record);
+    }
+    for (const [sessionId, managed] of this.sessions.entries()) {
+      recordsById.set(sessionId, managed.record);
+    }
+
+    const childrenByParent = new Map<string, string[]>();
+    for (const record of recordsById.values()) {
+      if (!record.parentId) continue;
+      const bucket = childrenByParent.get(record.parentId);
+      if (bucket) bucket.push(record.id);
+      else childrenByParent.set(record.parentId, [record.id]);
+    }
+
+    const visited = new Set<string>([id]);
+    const bfsOrder: string[] = [id];
+    for (let i = 0; i < bfsOrder.length; i += 1) {
+      const currentId = bfsOrder[i]!;
+      const children = childrenByParent.get(currentId) ?? [];
+      for (const childId of children) {
+        if (!visited.has(childId)) {
+          visited.add(childId);
+          bfsOrder.push(childId);
+        }
+      }
+    }
+
+    // Delete descendants bottom-up before deleting the parent session.
+    for (let i = bfsOrder.length - 1; i >= 0; i -= 1) {
+      const targetId = bfsOrder[i]!;
+      await this.deleteSingleSession(targetId, recordsById.get(targetId));
+    }
+  }
+
+  private async deleteSingleSession(
+    id: string,
+    fallbackRecord?: MorseSessionRecord,
+  ): Promise<void> {
+    const managed = this.sessions.get(id);
+    const stored = managed?.record ?? fallbackRecord ?? (await this.store.read(id));
+    if (!stored) {
+      return;
     }
 
     if (managed) {

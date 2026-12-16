@@ -1033,4 +1033,75 @@ describe('SessionsService', () => {
       service.sendPrompt('sub-readonly-1', { text: 'hello' }),
     ).rejects.toThrow('Subagent sessions are read-only.');
   });
+
+  it('cascade-deletes child and grandchild sessions when deleting a parent session', async () => {
+    const deletedEngineIds: string[] = [];
+    class DeletableEngine extends FakeEngine {
+      override async deleteSession(sessionId: string): Promise<void> {
+        deletedEngineIds.push(sessionId);
+      }
+    }
+
+    const store = new InMemorySessionStore();
+    await store.write({
+      version: 2,
+      id: 'root-1',
+      title: 'Root',
+      cwd: '/tmp/workspace',
+      engineRef: { engine: 'fake', sessionId: 'eng-root-1' },
+      createdAt: 1000,
+      updatedAt: 1000,
+      messageCount: 1,
+    });
+    await store.write({
+      version: 2,
+      id: 'child-sub-1',
+      title: 'Subagent',
+      cwd: '/tmp/workspace',
+      engineRef: { engine: 'fake', sessionId: 'eng-child-1' },
+      parentId: 'root-1',
+      subagent: true,
+      origin: 'subagent',
+      createdAt: 1100,
+      updatedAt: 1100,
+      messageCount: 1,
+    });
+    await store.write({
+      version: 2,
+      id: 'grandchild-fork-1',
+      title: 'Grandchild Fork',
+      cwd: '/tmp/workspace',
+      engineRef: { engine: 'fake', sessionId: 'eng-grandchild-1' },
+      parentId: 'child-sub-1',
+      origin: 'fork',
+      createdAt: 1200,
+      updatedAt: 1200,
+      messageCount: 1,
+    });
+    await store.write({
+      version: 2,
+      id: 'unrelated-1',
+      title: 'Other',
+      cwd: '/tmp/workspace',
+      engineRef: { engine: 'fake', sessionId: 'eng-other-1' },
+      createdAt: 1300,
+      updatedAt: 1300,
+      messageCount: 1,
+    });
+
+    const service = new SessionsService(
+      createFakeEnginesService(new DeletableEngine()),
+      store,
+    );
+
+    await service.deleteSession('root-1');
+
+    expect(deletedEngineIds).toEqual([
+      'eng-grandchild-1',
+      'eng-child-1',
+      'eng-root-1',
+    ]);
+    const remaining = await store.list();
+    expect(remaining.map((r) => r.id)).toEqual(['unrelated-1']);
+  });
 });
