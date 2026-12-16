@@ -11,7 +11,7 @@
     "test": "turbo run test",
     "lint": "turbo run lint",
     "check-types": "turbo run check-types",
-    "dev:server": "turbo run dev --filter=server --filter=web --env-mode=loose",
+    "dev:server": "turbo run dev --filter=server... --filter=web... --env-mode=loose",
     "dev:ext": "turbo run watch --filter=morse --filter=web"
   },
   "devDependencies": {

@@ -25,6 +25,7 @@ export function readPiSessionHistory(
   const raw = readFileSync(filePath, 'utf8');
   const messages: SessionMessage[] = [];
   let currentAssistant: SessionMessage | undefined;
+  let lastTimelineMs: number | undefined;
   let currentModelId: string | undefined;
   let currentThinkingLevel: string | undefined;
   const toolStepById = new Map<string, SessionTraceStep>();
@@ -87,6 +88,11 @@ export function readPiSessionHistory(
     const id = asString(entry['id']) ?? `pi-${messages.length}`;
 
     if (role === 'user') {
+      const userMs =
+        asNumber(msg['timestamp']) ?? parseTimestampMs(entry['timestamp']);
+      if (userMs !== undefined) {
+        lastTimelineMs = userMs;
+      }
       const text = extractText(msg['content']);
       const attachments = extractImageAttachments(msg['content']);
       if (text || attachments.length > 0) {
@@ -163,6 +169,8 @@ export function readPiSessionHistory(
         currentAssistant.model = resolvedModel;
       }
 
+      const assistantMs =
+        asNumber(msg['timestamp']) ?? parseTimestampMs(entry['timestamp']);
       const content = msg['content'];
       if (typeof content === 'string') {
         appendAssistantTextSegment(currentAssistant, content, {
@@ -182,6 +190,12 @@ export function readPiSessionHistory(
             b['thinking'].trim()
           ) {
             const thought = b['thinking'];
+            const thoughtDurationMs =
+              lastTimelineMs !== undefined &&
+              assistantMs !== undefined &&
+              assistantMs >= lastTimelineMs
+                ? assistantMs - lastTimelineMs
+                : undefined;
             currentAssistant.thinking =
               (currentAssistant.thinking ? `${currentAssistant.thinking}\n` : '') +
               thought;
@@ -191,6 +205,12 @@ export function readPiSessionHistory(
               title: 'Thinking',
               preview: summarize(thought),
               content: thought,
+              ...(lastTimelineMs !== undefined
+                ? { startedAt: lastTimelineMs }
+                : {}),
+              ...(thoughtDurationMs !== undefined
+                ? { durationMs: thoughtDurationMs }
+                : {}),
               status: 'completed',
             });
           } else if (b['type'] === 'toolCall') {
@@ -200,8 +220,7 @@ export function readPiSessionHistory(
             const toolName = asString(b['name']) ?? 'Tool';
             const preview = summarizeInput(b['arguments']);
             const input = formatToolInput(b['arguments']);
-            const startedAt =
-              asNumber(msg['timestamp']) ?? parseTimestampMs(entry['timestamp']);
+            const startedAt = assistantMs;
             const step: SessionTraceStep = {
               id: toolId,
               kind: 'tool',
@@ -215,6 +234,9 @@ export function readPiSessionHistory(
             toolStepById.set(toolId, step);
           }
         }
+      }
+      if (assistantMs !== undefined) {
+        lastTimelineMs = assistantMs;
       }
       continue;
     }
@@ -236,6 +258,9 @@ export function readPiSessionHistory(
         }
         const endedAt =
           asNumber(msg['timestamp']) ?? parseTimestampMs(entry['timestamp']);
+        if (endedAt !== undefined) {
+          lastTimelineMs = endedAt;
+        }
         if (
           step.startedAt !== undefined &&
           endedAt !== undefined &&

@@ -1604,7 +1604,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       const textChunk = extractUpdateText(event.payload);
       if (textChunk !== undefined) {
         const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
-        markRunningThoughtsCompleted(assistantMsg);
+        markRunningThoughtsCompleted(assistantMsg, nowMs);
         appendAssistantText(assistantMsg, textChunk);
         managed.record.updatedAt = nowMs;
         this.emitActivity(managed, {
@@ -1622,7 +1622,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       if (thoughtChunk !== undefined) {
         const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
         assistantMsg.thinking = (assistantMsg.thinking ?? '') + thoughtChunk;
-        appendThoughtStep(assistantMsg, thoughtChunk, 'running');
+        appendThoughtStep(assistantMsg, thoughtChunk, 'running', nowMs);
         managed.record.updatedAt = nowMs;
         this.emitActivity(managed, {
           sessionId: managed.record.id,
@@ -1639,7 +1639,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
       updateKind === 'tool_call_update'
     ) {
       const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
-      markRunningThoughtsCompleted(assistantMsg);
+      markRunningThoughtsCompleted(assistantMsg, nowMs);
       const step = upsertToolStep(
         assistantMsg,
         event.payload,
@@ -2181,11 +2181,21 @@ function cloneMessage(message: SessionMessage): SessionMessage {
   };
 }
 
-function markRunningThoughtsCompleted(message: SessionMessage): void {
+function markRunningThoughtsCompleted(
+  message: SessionMessage,
+  nowMs?: number,
+): void {
   if (!message.steps) return;
   for (const step of message.steps) {
     if (step.kind === 'thought' && step.status === 'running') {
       step.status = 'completed';
+      if (
+        step.startedAt !== undefined &&
+        step.durationMs === undefined &&
+        nowMs !== undefined
+      ) {
+        step.durationMs = Math.max(0, nowMs - step.startedAt);
+      }
     }
   }
 }
@@ -2194,12 +2204,16 @@ function appendThoughtStep(
   message: SessionMessage,
   chunk: string,
   status: TraceStepStatus = 'completed',
+  nowMs?: number,
 ): void {
   const last = trailingThoughtStep(message);
   if (last) {
     last.content = (last.content ?? '') + chunk;
     last.preview = summarizeLine(last.content);
     last.status = status;
+    if (last.startedAt === undefined && nowMs !== undefined) {
+      last.startedAt = nowMs;
+    }
     return;
   }
   appendAssistantStepSegment(message, {
@@ -2208,6 +2222,7 @@ function appendThoughtStep(
     title: 'Thinking',
     content: chunk,
     preview: summarizeLine(chunk),
+    ...(nowMs !== undefined ? { startedAt: nowMs } : {}),
     status,
   });
 }

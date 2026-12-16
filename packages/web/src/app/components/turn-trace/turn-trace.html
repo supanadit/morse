@@ -68,9 +68,10 @@
                 @if (streaming() && step.status === 'running') {
                   <span class="live-dots" aria-hidden="true"><i></i><i></i><i></i></span>
                 }
-                @if (stepElapsed(step); as elapsed) {
-                  <span class="row-meta">{{ elapsed }}</span>
-                }
+              }
+
+              @if (stepElapsed(step); as elapsed) {
+                <span class="row-meta">{{ elapsed }}</span>
               }
 
               <span

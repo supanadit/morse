@@ -118,4 +118,43 @@ describe('TurnTrace', () => {
 
     expect(el.querySelector('.trace-body-card')).toBeNull();
   });
+
+  it('displays elapsed time for thought steps while running and once completed', () => {
+    const fixture = TestBed.createComponent(TestHost);
+    const host = fixture.componentInstance;
+    host.streaming.set(true);
+    host.steps.set([
+      {
+        id: 'th1',
+        kind: 'thought',
+        title: 'Thinking',
+        preview: 'Checking...',
+        content: 'Checking cluster...',
+        status: 'running',
+        startedAt: Date.now() - 350,
+      },
+    ]);
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('.row-meta')?.textContent?.trim()).toMatch(
+      /^\d+(ms|s)$/,
+    );
+
+    host.steps.set([
+      {
+        id: 'th1',
+        kind: 'thought',
+        title: 'Thinking',
+        preview: 'Checking...',
+        content: 'Checking cluster...',
+        status: 'completed',
+        startedAt: Date.now() - 620,
+        durationMs: 620,
+      },
+    ]);
+    fixture.detectChanges();
+
+    expect(el.querySelector('.row-meta')?.textContent?.trim()).toBe('620ms');
+  });
 });

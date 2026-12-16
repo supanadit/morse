@@ -52,10 +52,8 @@ export class TurnTrace {
     return [];
   });
 
-  protected readonly hasRunningTool = computed(() =>
-    this.resolvedSteps().some(
-      (s) => s.kind === 'tool' && s.status === 'running',
-    ),
+  protected readonly hasRunningStep = computed(() =>
+    this.resolvedSteps().some((s) => s.status === 'running'),
   );
 
   private readonly liveAutoOpenIds = computed<ReadonlySet<string>>(() => {
@@ -73,7 +71,7 @@ export class TurnTrace {
 
   constructor() {
     effect((onCleanup) => {
-      if (!this.streaming() || !this.hasRunningTool()) {
+      if (!this.streaming() || !this.hasRunningStep()) {
         return;
       }
       const timer = setInterval(() => {
@@ -161,9 +159,6 @@ export class TurnTrace {
   }
 
   protected stepElapsed(step: SessionTraceStep): string {
-    if (step.kind !== 'tool') {
-      return '';
-    }
     if (this.streaming() && step.status === 'running') {
       if (step.startedAt === undefined) {
         return '';

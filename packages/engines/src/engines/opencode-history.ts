@@ -242,6 +242,7 @@ export function readOpenCodeSessionHistoryFromDb(
           } else if (bType === 'reasoning' || bType === 'thinking') {
             const thought = asString(b['text']) ?? asString(b['thinking']);
             if (thought) {
+              const timing = extractToolTiming(b, undefined);
               currentAssistant.thinking =
                 (currentAssistant.thinking ? `${currentAssistant.thinking}\n` : '') +
                 thought;
@@ -251,6 +252,12 @@ export function readOpenCodeSessionHistoryFromDb(
                 title: 'Thinking',
                 preview: summarize(thought),
                 content: thought,
+                ...(timing.startedAt !== undefined
+                  ? { startedAt: timing.startedAt }
+                  : {}),
+                ...(timing.durationMs !== undefined
+                  ? { durationMs: timing.durationMs }
+                  : {}),
                 status: 'completed',
               });
             }
@@ -302,12 +309,19 @@ export function readOpenCodeSessionHistoryFromDb(
           (part.type === 'reasoning' || part.type === 'thinking') &&
           typeof pData['text'] === 'string'
         ) {
+          const timing = extractToolTiming(pData, undefined);
           appendAssistantStepSegment(currentAssistant, {
             id: `${row.id}-part-thought-${currentAssistant.steps?.length ?? 0}`,
             kind: 'thought',
             title: 'Thinking',
             preview: summarize(pData['text']),
             content: pData['text'],
+            ...(timing.startedAt !== undefined
+              ? { startedAt: timing.startedAt }
+              : {}),
+            ...(timing.durationMs !== undefined
+              ? { durationMs: timing.durationMs }
+              : {}),
             status: 'completed',
           });
         } else if (part.type === 'tool') {
