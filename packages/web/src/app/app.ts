@@ -57,6 +57,11 @@ import {
   type ParsedFileChip,
   type ParsedUserMessage,
 } from './utils/attached-files';
+import {
+  canonicalCwdKey,
+  normalizeDisplayCwd,
+  projectBaseName,
+} from './utils/cwd';
 import { renderMarkdown } from './utils/markdown';
 
 const MESSAGE_PAGE_SIZE = 30;
@@ -359,34 +364,38 @@ export class App implements OnInit, OnDestroy {
       const ids = new Set(all.map((s) => s.id));
       const byCwd = new Map<
         string,
-        { count: number; latestUpdatedAt: string }
+        { displayPath: string; count: number; latestUpdatedAt: string }
       >();
       for (const s of all) {
         if (!s.cwd || (s.parentId && ids.has(s.parentId))) {
           continue;
         }
-        const existing = byCwd.get(s.cwd);
+        const key = canonicalCwdKey(s.cwd);
+        if (!key) {
+          continue;
+        }
+        const displayPath = normalizeDisplayCwd(s.cwd);
+        const existing = byCwd.get(key);
         if (existing) {
           existing.count += 1;
           if (s.updatedAt > existing.latestUpdatedAt) {
             existing.latestUpdatedAt = s.updatedAt;
           }
         } else {
-          byCwd.set(s.cwd, { count: 1, latestUpdatedAt: s.updatedAt });
+          byCwd.set(key, {
+            displayPath,
+            count: 1,
+            latestUpdatedAt: s.updatedAt,
+          });
         }
       }
-      return Array.from(byCwd.entries())
-        .sort((a, b) =>
-          b[1].latestUpdatedAt.localeCompare(a[1].latestUpdatedAt),
-        )
-        .map(([path, info]) => {
-          const parts = path.split(/[\\/]/).filter(Boolean);
-          return {
-            name: parts.at(-1) ?? path,
-            path,
-            sessionCount: info.count,
-          };
-        });
+      return Array.from(byCwd.values())
+        .sort((a, b) => b.latestUpdatedAt.localeCompare(a.latestUpdatedAt))
+        .map((info) => ({
+          name: projectBaseName(info.displayPath),
+          path: info.displayPath,
+          sessionCount: info.count,
+        }));
     },
   );
   protected readonly expandedCompactionId = signal<string | null>(null);
@@ -2386,9 +2395,9 @@ export class App implements OnInit, OnDestroy {
     if (!cwd) {
       return false;
     }
-    const normCwd = normalizePathForCompare(cwd);
+    const normCwd = canonicalCwdKey(cwd);
     return roots.some((root) => {
-      const normRoot = normalizePathForCompare(root);
+      const normRoot = canonicalCwdKey(root);
       return normCwd === normRoot || normCwd.startsWith(`${normRoot}/`);
     });
   }
@@ -2710,9 +2719,4 @@ function selectionKeyOf(selection: EditorSelectionPayload): string {
     selection.endLine,
     selection.endColumn ?? 0,
   ].join(':');
-}
-
-function normalizePathForCompare(value: string): string {
-  const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '');
-  return /^[a-zA-Z]:/.test(normalized) ? normalized.toLowerCase() : normalized;
 }

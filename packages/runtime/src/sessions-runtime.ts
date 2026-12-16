@@ -168,7 +168,7 @@ export class SessionsRuntime {
     }
 
     const query = filter.q?.trim().toLowerCase();
-    const cwdFilter = filter.cwd?.trim();
+    const cwdFilterKey = canonicalCwdKey(filter.cwd);
     const engineFilter = filter.engine?.trim();
 
     return [...summariesById.values()]
@@ -176,7 +176,7 @@ export class SessionsRuntime {
         if (!filter.includeSubagents && item.subagent === true) {
           return false;
         }
-        if (cwdFilter && item.cwd !== cwdFilter) {
+        if (cwdFilterKey && canonicalCwdKey(item.cwd) !== cwdFilterKey) {
           return false;
         }
         if (engineFilter && item.engineId !== engineFilter) {
@@ -228,7 +228,7 @@ export class SessionsRuntime {
       throw new BadRequestError('engineId is required');
     }
 
-    const cwd = dto.cwd?.trim() || this.defaultCwd();
+    const cwd = normalizeDisplayCwd(dto.cwd) || normalizeDisplayCwd(this.defaultCwd());
     const engine = await this.enginesService.getOrStartEngine(dto.engineId);
     const engineSession = await engine.createSession({ cwd });
 
@@ -1124,9 +1124,11 @@ export class SessionsRuntime {
   async deleteProject(
     cwd: string,
   ): Promise<{ deletedCount: number; deletedIds: string[] }> {
-    const targetCwd = cwd ?? '';
+    const targetKey = canonicalCwdKey(cwd);
     const all = await this.store.list();
-    const matching = all.filter((record) => record.cwd === targetCwd);
+    const matching = all.filter(
+      (record) => canonicalCwdKey(record.cwd) === targetKey,
+    );
     const deletedIds: string[] = [];
 
     for (const record of matching) {
@@ -3142,4 +3144,29 @@ function deriveExternalActivity(
     status: 'thinking',
     detail: 'Working...',
   };
+}
+
+function normalizeDisplayCwd(cwd: string | undefined): string {
+  if (!cwd) return '';
+  let value = cwd.trim();
+  if (!value) return '';
+  value = value.replace(/^\/+([a-zA-Z]:(?:[\\/]|$))/, '$1');
+  if (/^[a-zA-Z]:(?:[\\/]|$)/.test(value)) {
+    const drive = value[0]!.toUpperCase();
+    const rest = value.slice(2).replace(/\//g, '\\').replace(/\\+$/, '');
+    return rest ? `${drive}:${rest}` : `${drive}:\\`;
+  }
+  return value.length > 1 ? value.replace(/\/+$/, '') : value;
+}
+
+function canonicalCwdKey(cwd: string | undefined): string {
+  if (!cwd) return '';
+  let value = cwd.trim();
+  if (!value) return '';
+  value = value.replace(/^\/+([a-zA-Z]:(?:[\\/]|$))/, '$1');
+  value = value.replace(/\\/g, '/');
+  if (value.length > 1) {
+    value = value.replace(/\/+$/, '');
+  }
+  return /^[a-zA-Z]:/.test(value) ? value.toLowerCase() : value;
 }

@@ -10,6 +10,11 @@ import {
   viewChild,
 } from '@angular/core';
 import type { SessionSummary } from '@morse/protocol';
+import {
+  canonicalCwdKey,
+  normalizeDisplayCwd,
+  projectBaseName,
+} from '../../utils/cwd';
 
 const DEFAULT_PAGE_SIZE = 10;
 
@@ -443,23 +448,4 @@ export class SessionSidebar {
     const days = Math.floor(hours / 24);
     return `${days}d`;
   }
-}
-
-function normalizeDisplayCwd(cwd: string | undefined): string {
-  if (!cwd) return '';
-  const trimmed = cwd.trim().replace(/[\\/]+$/, '');
-  return /^[a-z]:[\\/]/.test(trimmed)
-    ? `${trimmed[0].toUpperCase()}${trimmed.slice(1)}`
-    : trimmed;
-}
-
-function canonicalCwdKey(cwd: string | undefined): string {
-  if (!cwd) return '';
-  const normalized = cwd.trim().replace(/\\/g, '/').replace(/\/+$/, '');
-  return /^[a-zA-Z]:/.test(normalized) ? normalized.toLowerCase() : normalized;
-}
-
-function projectBaseName(cwd: string): string {
-  const parts = cwd.split(/[\\/]/).filter((part) => part.length > 0);
-  return parts.at(-1) ?? cwd;
 }
