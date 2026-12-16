@@ -12,7 +12,10 @@ import {
   viewChild,
 } from '@angular/core';
 import type {
+  EditorSelectionPayload,
   EngineInfo,
+  HostSurface,
+  PromptAttachment,
   QueuePauseReason,
   QueuedPromptItem,
   SessionActivity,
@@ -47,6 +50,12 @@ import {
   MorseApiService,
   type GlobalSessionEvent,
 } from './services/morse-api.service';
+import { VsCodeBridgeService } from './services/vscode-bridge.service';
+import {
+  parseUserMessage,
+  type ParsedFileChip,
+  type ParsedUserMessage,
+} from './utils/attached-files';
 import { renderMarkdown } from './utils/markdown';
 
 const MESSAGE_PAGE_SIZE = 30;
@@ -85,8 +94,10 @@ export type OpenTab = SessionTabItem;
 })
 export class App implements OnInit, OnDestroy {
   private readonly api = inject(MorseApiService);
+  private readonly vscode = inject(VsCodeBridgeService);
   private unsubscribeStream?: () => void;
   private unsubscribeGlobalEvents?: () => void;
+  private readonly vscodeDisposables: Array<() => void> = [];
   private readonly pendingPromptStarts = new Set<string>();
   private scrollRafId: number | null = null;
   private userScrolledAway = false;
@@ -128,9 +139,38 @@ export class App implements OnInit, OnDestroy {
       observer.observe(dockEl);
       onCleanup(() => observer.disconnect());
     });
+
+    effect(() => {
+      if (!this.vscode.isVsCode) return;
+      const active = this.activeSession();
+      if (
+        !active ||
+        active.id.startsWith(DRAFT_TAB_PREFIX) ||
+        active.id.startsWith(PENDING_SESSION_PREFIX)
+      ) {
+        this.vscode.notifyActiveSession(undefined, undefined);
+        return;
+      }
+      this.vscode.notifyActiveSession(active.id, active.title);
+    });
   }
 
-  protected readonly sidebarOpen = signal(true);
+  protected readonly isVsCode = this.vscode.isVsCode;
+  protected readonly hostSurface = signal<HostSurface>(
+    this.vscode.context.surface,
+  );
+  protected readonly isEmbeddedTab = computed(
+    () => this.hostSurface() === 'tab',
+  );
+  protected readonly showWebChrome = computed(() => !this.isVsCode);
+  protected readonly showCompactSidebarBar = computed(
+    () => this.isVsCode && this.hostSurface() === 'sidebar',
+  );
+
+  protected readonly liveSelection = signal<EditorSelectionPayload | null>(null);
+  private dismissedSelectionKey: string | null = null;
+
+  protected readonly sidebarOpen = signal(!this.vscode.isVsCode);
   protected readonly sidebarWidth = signal(readStoredSidebarWidth());
   protected readonly resizingSidebar = signal(false);
   private sidebarResizeStartX = 0;
@@ -337,6 +377,7 @@ export class App implements OnInit, OnDestroy {
     },
   );
   protected readonly expandedCompactionId = signal<string | null>(null);
+  protected readonly expandedFileChipId = signal<string | null>(null);
   private readonly runStartedAtBySession = signal<Record<string, number>>({});
   private readonly runBaselineCharsBySession = signal<Record<string, number>>(
     {},
@@ -480,17 +521,94 @@ export class App implements OnInit, OnDestroy {
         }
       },
     );
+    if (this.vscode.isVsCode) {
+      const ctx = this.vscode.context;
+      this.hostSurface.set(ctx.surface);
+      if (ctx.workspaceCwd && !this.selectedCwd()) {
+        this.selectedCwd.set(ctx.workspaceCwd);
+      }
+      this.sidebarOpen.set(false);
+      this.vscodeDisposables.push(
+        this.vscode.onContext((nextCtx) => {
+          this.hostSurface.set(nextCtx.surface);
+          if (nextCtx.workspaceCwd && !this.selectedCwd()) {
+            this.selectedCwd.set(nextCtx.workspaceCwd);
+          }
+          if (nextCtx.surface === 'tab' && nextCtx.sessionId) {
+            this.sidebarOpen.set(false);
+            void this.onSelectSession(nextCtx.sessionId, true);
+          }
+        }),
+        this.vscode.onCommand((command, sessionId) => {
+          if (command === 'newSession') {
+            this.onNewSession(this.vscode.context.workspaceCwd);
+          } else if (command === 'openSession' && sessionId) {
+            void this.onSelectSession(sessionId, true);
+          }
+        }),
+        this.vscode.onAttachSelection((selection) => {
+          this.handleAttachSelection(selection);
+        }),
+        this.vscode.onSelectionPreview((selection) => {
+          if (!selection) {
+            this.dismissedSelectionKey = null;
+            this.liveSelection.set(null);
+            return;
+          }
+          const key = selectionKeyOf(selection);
+          if (this.dismissedSelectionKey === key) {
+            return;
+          }
+          this.dismissedSelectionKey = null;
+          this.liveSelection.set(selection);
+        }),
+      );
+      this.vscode.notifyReady();
+    }
+
     try {
       this.initStatus.set('Loading engines and sessions...');
       await Promise.all([this.loadEngines(), this.loadSessions()]);
       this.initStatus.set('Restoring workspace...');
-      await this.restorePersistedTabs();
+      const pinnedSessionId =
+        this.vscode.isVsCode && this.vscode.context.surface === 'tab'
+          ? this.vscode.context.sessionId
+          : undefined;
+      if (pinnedSessionId) {
+        await this.onSelectSession(pinnedSessionId, true);
+      } else {
+        await this.restorePersistedTabs();
+      }
     } finally {
       this.initializing.set(false);
     }
   }
 
+  private handleAttachSelection(selection: EditorSelectionPayload): void {
+    const sc = selection.startColumn;
+    const ec = selection.endColumn;
+    const span =
+      selection.startLine === selection.endLine
+        ? sc !== undefined && ec !== undefined
+          ? `L${selection.startLine}:${sc}-${ec}`
+          : `L${selection.startLine}`
+        : sc !== undefined && ec !== undefined
+          ? `L${selection.startLine}:${sc}-L${selection.endLine}:${ec}`
+          : `L${selection.startLine}-L${selection.endLine}`;
+    const attachment: PromptAttachment = {
+      id: `sel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      name: `${selection.relativePath}:${span}`,
+      mimeType: 'text/plain',
+      size: 0,
+    };
+    this.composerRef()?.appendAttachment(attachment);
+  }
+
   ngOnDestroy(): void {
+    for (const dispose of this.vscodeDisposables) {
+      dispose();
+    }
+    this.vscodeDisposables.length = 0;
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     if (this.streamWatchdogTimer !== null) {
       clearInterval(this.streamWatchdogTimer);
@@ -505,7 +623,26 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected toggleSidebar(): void {
+    if (this.isEmbeddedTab()) return;
     this.sidebarOpen.update((v) => !v);
+  }
+
+  protected closeSidebarDrawer(): void {
+    if (this.isVsCode) {
+      this.sidebarOpen.set(false);
+    }
+  }
+
+  protected openActiveSessionInTab(): void {
+    const active = this.activeSession();
+    if (
+      !active ||
+      active.id.startsWith(DRAFT_TAB_PREFIX) ||
+      active.id.startsWith(PENDING_SESSION_PREFIX)
+    ) {
+      return;
+    }
+    this.vscode.requestOpenSessionInTab(active.id, active.title);
   }
 
   protected onSidebarResizeStart(event: PointerEvent): void {
@@ -559,14 +696,18 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected onNewSession(cwd?: string): void {
+    const resolvedCwd = cwd ?? this.vscode.context.workspaceCwd;
     const draftId = `${DRAFT_TAB_PREFIX}${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const engineId = this.selectedEngineId() ?? undefined;
     this.setDraftTabs({
       ...this.draftTabs(),
-      [draftId]: { cwd, engineId },
+      [draftId]: { cwd: resolvedCwd, engineId },
     });
     this.setOpenTabIds([...this.openTabIds(), draftId]);
     this.activateDraftTab(draftId);
+    if (this.isVsCode) {
+      this.sidebarOpen.set(false);
+    }
   }
 
   protected onSelectTab(id: string): void {
@@ -635,6 +776,9 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected async onSelectSession(id: string, force = false): Promise<void> {
+    if (this.isVsCode) {
+      this.sidebarOpen.set(false);
+    }
     if (!force && this.activeSession()?.id === id && !this.loadingSession()) {
       return;
     }
@@ -1381,7 +1525,19 @@ export class App implements OnInit, OnDestroy {
     this.keysModalOpen.set(false);
   }
 
+  protected dismissLiveSelection(): void {
+    const current = this.liveSelection();
+    if (current) {
+      this.dismissedSelectionKey = selectionKeyOf(current);
+    }
+    this.liveSelection.set(null);
+  }
+
   protected openProjectPicker(): void {
+    if (this.isVsCode && this.vscode.context.workspaceCwd) {
+      this.onNewSession(this.vscode.context.workspaceCwd);
+      return;
+    }
     this.projectPickerOpen.set(true);
   }
 
@@ -1404,6 +1560,15 @@ export class App implements OnInit, OnDestroy {
 
   protected toggleCompaction(id: string): void {
     this.expandedCompactionId.update((cur) => (cur === id ? null : id));
+  }
+
+  protected parseUserMessageView(message: SessionMessage): ParsedUserMessage {
+    return parseUserMessage(message);
+  }
+
+  protected toggleFileChip(chip: ParsedFileChip): void {
+    if (!chip.textContent) return;
+    this.expandedFileChipId.update((cur) => (cur === chip.id ? null : chip.id));
   }
 
   protected formatCompactTokens(tokens: number): string {
@@ -1971,7 +2136,11 @@ export class App implements OnInit, OnDestroy {
     try {
       const list = await this.api.listEngines();
       this.engines.set(list);
-      const firstAvailable = list.find((e) => e.available);
+      const preferredId = this.vscode.context.defaultEngine;
+      const preferred = preferredId
+        ? list.find((e) => e.available && e.id === preferredId)
+        : undefined;
+      const firstAvailable = preferred ?? list.find((e) => e.available);
       if (firstAvailable && !this.selectedEngineId()) {
         this.selectedEngineId.set(firstAvailable.id);
         void this.loadEngineModels(firstAvailable.id);
@@ -2080,6 +2249,9 @@ export class App implements OnInit, OnDestroy {
 
   private handleGlobalSessionEvent(event: GlobalSessionEvent): void {
     if (event.type === 'session/upsert') {
+      if (!this.matchesWorkspaceScope(event.session.cwd)) {
+        return;
+      }
       const incoming =
         this.pendingPromptStarts.has(event.session.id) && !event.session.streaming
           ? { ...event.session, streaming: true }
@@ -2171,10 +2343,34 @@ export class App implements OnInit, OnDestroy {
   private async loadSessions(): Promise<void> {
     try {
       const list = await this.api.listSessions({ includeSubagents: true });
-      this.sessions.set(list);
+      this.sessions.set(
+        list.filter((s) => this.matchesWorkspaceScope(s.cwd)),
+      );
     } catch {
       this.sessions.set([]);
     }
+  }
+
+  private matchesWorkspaceScope(cwd: string | undefined): boolean {
+    if (!this.isVsCode) {
+      return true;
+    }
+    const roots = this.vscode.context.workspaceRoots?.length
+      ? this.vscode.context.workspaceRoots
+      : this.vscode.context.workspaceCwd
+        ? [this.vscode.context.workspaceCwd]
+        : [];
+    if (roots.length === 0) {
+      return true;
+    }
+    if (!cwd) {
+      return false;
+    }
+    const normCwd = normalizePathForCompare(cwd);
+    return roots.some((root) => {
+      const normRoot = normalizePathForCompare(root);
+      return normCwd === normRoot || normCwd.startsWith(`${normRoot}/`);
+    });
   }
 
   private subscribeToSession(id: string): Promise<void> {
@@ -2467,13 +2663,7 @@ function extractApiErrorMessage(error: unknown, fallback: string): string {
 }
 
 function formatOptimisticPromptText(payload: ComposerSubmitEvent): string {
-  const text = payload.text.trim();
-  const names = payload.attachments
-    .filter((a) => !(a.mimeType.startsWith('image/') && Boolean(a.dataUrl)))
-    .map((a) => `\`${a.name}\``);
-  if (names.length === 0) return text;
-  const label = `Attached: ${names.join(', ')}`;
-  return text ? `${text}\n\n${label}` : label;
+  return payload.text.trim();
 }
 
 function readStoredSidebarWidth(): number {
@@ -2486,4 +2676,19 @@ function readStoredSidebarWidth(): number {
   } catch {
     return DEFAULT_SIDEBAR_WIDTH;
   }
+}
+
+function selectionKeyOf(selection: EditorSelectionPayload): string {
+  return [
+    selection.filePath,
+    selection.startLine,
+    selection.startColumn ?? 0,
+    selection.endLine,
+    selection.endColumn ?? 0,
+  ].join(':');
+}
+
+function normalizePathForCompare(value: string): string {
+  const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '');
+  return /^[a-zA-Z]:/.test(normalized) ? normalized.toLowerCase() : normalized;
 }

@@ -1,8 +1,10 @@
 .vscode/**
 .vscode-test/**
+.turbo/**
 out/**
 node_modules/**
 src/**
+scripts/**
 .gitignore
 .yarnrc
 esbuild.js
@@ -11,4 +13,5 @@ vsc-extension-quickstart.md
 **/eslint.config.mjs
 **/*.map
 **/*.ts
+**/*.vsix
 **/.vscode-test.*

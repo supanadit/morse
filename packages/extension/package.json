@@ -1,32 +1,161 @@
 {
   "name": "morse",
   "displayName": "Morse",
-  "description": "Morse VS Code Extension",
-  "version": "0.0.1",
+  "description": "Agent-agnostic GUI for coding agents (OpenCode, Antigravity, Pi) — chat inside VS Code, VSCodium, or Antigravity IDE.",
+  "version": "1.0.0",
+  "publisher": "supanadit",
+  "author": "Supan Adit Pratama",
+  "license": "MIT",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/supanadit/morse.git"
+  },
+  "homepage": "https://github.com/supanadit/morse#readme",
+  "bugs": {
+    "url": "https://github.com/supanadit/morse/issues"
+  },
   "engines": {
-    "vscode": "^1.146.0"
+    "vscode": "^1.96.0"
   },
   "categories": [
+    "AI",
+    "Chat",
     "Other"
   ],
-  "activationEvents": [],
+  "keywords": [
+    "morse",
+    "opencode",
+    "antigravity",
+    "pi",
+    "agent",
+    "acp",
+    "chat",
+    "ai"
+  ],
+  "activationEvents": [
+    "onView:morse.chat",
+    "onWebviewPanel:morse.sessionTab"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Morse stays inactive until the workspace is trusted, since it can spawn coding agents and run tools against your files."
+    }
+  },
   "main": "./dist/extension.js",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#0e639c",
+    "theme": "dark"
+  },
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "morse",
+          "title": "Morse",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "morse": [
+        {
+          "id": "morse.chat",
+          "name": "Chat",
+          "type": "webview",
+          "contextualTitle": "Morse"
+        }
+      ]
+    },
     "commands": [
       {
-        "command": "morse.helloWorld",
-        "title": "Hello World"
+        "command": "morse.openChat",
+        "title": "Morse: Open Chat",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "morse.newSession",
+        "title": "Morse: New Session",
+        "icon": "$(add)"
+      },
+      {
+        "command": "morse.openSessionTab",
+        "title": "Morse: Open Session in Editor Tab",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "morse.attachSelection",
+        "title": "Morse: Attach Selection to Next Prompt",
+        "icon": "$(selection)"
+      },
+      {
+        "command": "morse.showOutput",
+        "title": "Morse: Show Log"
       }
-    ]
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "morse.newSession",
+          "when": "view == morse.chat",
+          "group": "navigation"
+        },
+        {
+          "command": "morse.openSessionTab",
+          "when": "view == morse.chat",
+          "group": "navigation"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "morse.attachSelection",
+          "when": "editorHasSelection",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "morse.attachSelection",
+          "when": "editorHasSelection"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Morse",
+      "properties": {
+        "morse.engine": {
+          "type": "string",
+          "enum": [
+            "",
+            "opencode",
+            "agy",
+            "pi"
+          ],
+          "enumDescriptions": [
+            "Auto-select first available engine",
+            "OpenCode",
+            "Antigravity",
+            "Pi"
+          ],
+          "default": "",
+          "markdownDescription": "Preferred default coding engine for new Morse sessions. Leave empty to pick the first available engine."
+        }
+      }
+    }
   },
   "scripts": {
     "vscode:prepublish": "npm run package",
-    "build": "npm run compile",
+    "sync-webview": "node scripts/sync-webview.mjs",
+    "verify-webview": "node scripts/verify-webview.mjs",
+    "build": "npm run sync-webview && npm run compile",
     "compile": "npm run check-types && npm run lint && node esbuild.js",
     "watch": "npm-run-all -p watch:*",
     "watch:esbuild": "node esbuild.js --watch",
     "watch:tsc": "tsc --noEmit --watch --project tsconfig.json",
-    "package": "npm run check-types && npm run lint && node esbuild.js --production",
+    "package": "npm run sync-webview && npm run check-types && npm run lint && node esbuild.js --production",
+    "vsix": "npm run package && npm run verify-webview && node -e \"require('node:fs').mkdirSync('../../dist', { recursive: true })\" && vsce package --no-dependencies --out ../../dist/morse.vsix",
     "compile-tests": "tsc -p . --outDir out",
     "watch-tests": "tsc -p . -w --outDir out",
     "pretest": "npm run compile-tests && npm run compile && npm run lint",
@@ -37,19 +166,21 @@
   "dependencies": {
     "@morse/core": "*",
     "@morse/engines": "*",
-    "@morse/protocol": "*"
+    "@morse/protocol": "*",
+    "@morse/runtime": "*"
   },
   "devDependencies": {
-    "@types/vscode": "^1.146.0",
     "@types/mocha": "^10.0.10",
     "@types/node": "24.x",
-    "typescript-eslint": "^8.61.1",
-    "eslint": "^10.5.0",
+    "@types/vscode": "^1.96.0",
+    "@vscode/test-cli": "^0.0.15",
+    "@vscode/test-electron": "^3.0.0",
+    "@vscode/vsce": "^3.3.2",
     "esbuild": "^0.28.1",
+    "eslint": "^10.5.0",
     "npm-run-all": "^4.1.5",
     "typescript": "^6.0.3",
-    "@vscode/test-cli": "^0.0.15",
-    "@vscode/test-electron": "^3.0.0"
+    "typescript-eslint": "^8.61.1"
   },
   "overrides": {
     "diff": "^8.0.4",

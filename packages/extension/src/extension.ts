@@ -1,26 +1,173 @@
-// The module 'vscode' contains the VS Code extensibility API
-// Import the module and reference it with the alias vscode in your code below
 import * as vscode from 'vscode';
+import { MorseRuntime } from '@morse/runtime';
+import { readPrimaryWorkspaceCwd, readWorkspaceRoots } from './host/config';
+import { OutputChannelLogger } from './host/logger';
+import {
+  SelectionPreviewTracker,
+  captureActiveSelection,
+} from './host/selection';
+import {
+  CHAT_VIEW_ID,
+  ChatSidebarProvider,
+} from './views/chat-sidebar-provider';
+import {
+  SESSION_TAB_VIEW_TYPE,
+  SessionTabManager,
+} from './views/session-tab-manager';
 
-// This method is called when your extension is activated
-// Your extension is activated the very first time the command is executed
-export function activate(context: vscode.ExtensionContext) {
+let activeRuntime: MorseRuntime | undefined;
 
-	// Use the console to output diagnostic information (console.log) and errors (console.error)
-	// This line of code will only be executed once when your extension is activated
-	console.log('Congratulations, your extension "morse" is now active!');
+export async function activate(
+  context: vscode.ExtensionContext,
+): Promise<void> {
+  const logger = new OutputChannelLogger('Morse');
+  context.subscriptions.push(logger);
 
-	// The command has been defined in the package.json file
-	// Now provide the implementation of the command with registerCommand
-	// The commandId parameter must match the command field in package.json
-	const disposable = vscode.commands.registerCommand('morse.helloWorld', () => {
-		// The code you place here will be executed every time your command is executed
-		// Display a message box to the user
-		vscode.window.showInformationMessage('Hello World from Morse!');
-	});
+  context.subscriptions.push(
+    vscode.commands.registerCommand('morse.showOutput', () => {
+      logger.show();
+    }),
+  );
 
-	context.subscriptions.push(disposable);
+  if (!vscode.workspace.isTrusted) {
+    logger.info('Morse is waiting for workspace trust before starting.');
+    const trustListener = vscode.workspace.onDidGrantWorkspaceTrust(() => {
+      trustListener.dispose();
+      void startHost(context, logger);
+    });
+    context.subscriptions.push(trustListener);
+    return;
+  }
+
+  await startHost(context, logger);
 }
 
-// This method is called when your extension is deactivated
-export function deactivate() {}
+async function startHost(
+  context: vscode.ExtensionContext,
+  logger: OutputChannelLogger,
+): Promise<void> {
+  try {
+    const webviewRoot = vscode.Uri.joinPath(
+      context.extensionUri,
+      'media',
+      'webview',
+    );
+    const iconPath = vscode.Uri.joinPath(
+      context.extensionUri,
+      'media',
+      'icon.svg',
+    );
+
+    const runtime = new MorseRuntime({
+      logger,
+      defaultCwd: readPrimaryWorkspaceCwd,
+      workspaceRoots: readWorkspaceRoots,
+    });
+    activeRuntime = runtime;
+    runtime.init();
+
+    const tabManager = new SessionTabManager({
+      runtime,
+      logger,
+      webviewRoot,
+      iconPath,
+    });
+
+    const sidebar = new ChatSidebarProvider({
+      runtime,
+      logger,
+      webviewRoot,
+      onOpenSessionInTab: (sessionId, title) => {
+        void tabManager.openSessionTab(sessionId, title);
+      },
+    });
+
+    const selectionTracker = new SelectionPreviewTracker((selection) => {
+      sidebar.pushSelectionPreview(selection);
+      tabManager.pushSelectionPreview(selection);
+    });
+
+    context.subscriptions.push(
+      sidebar,
+      tabManager,
+      selectionTracker,
+      vscode.window.registerWebviewViewProvider(CHAT_VIEW_ID, sidebar, {
+        webviewOptions: { retainContextWhenHidden: true },
+      }),
+      vscode.window.registerWebviewPanelSerializer(
+        SESSION_TAB_VIEW_TYPE,
+        tabManager,
+      ),
+      vscode.workspace.onDidChangeWorkspaceFolders(() => {
+        sidebar.pushContextUpdate();
+        tabManager.pushContextUpdate();
+      }),
+      vscode.workspace.onDidChangeConfiguration((event) => {
+        if (event.affectsConfiguration('morse')) {
+          sidebar.pushContextUpdate();
+          tabManager.pushContextUpdate();
+        }
+      }),
+      vscode.commands.registerCommand('morse.openChat', async () => {
+        await sidebar.reveal();
+      }),
+      vscode.commands.registerCommand('morse.newSession', async () => {
+        await sidebar.startNewSession();
+      }),
+      vscode.commands.registerCommand(
+        'morse.openSessionTab',
+        async (sessionId?: string, title?: string) => {
+          const targetId = sessionId ?? sidebar.currentSession?.id;
+          const targetTitle = title ?? sidebar.currentSession?.title;
+          if (!targetId) {
+            void vscode.window.showInformationMessage(
+              'Open or select a Morse session first.',
+            );
+            return;
+          }
+          await tabManager.openSessionTab(targetId, targetTitle);
+        },
+      ),
+      vscode.commands.registerCommand('morse.attachSelection', async () => {
+        const selection = captureActiveSelection();
+        if (!selection) {
+          void vscode.window.showInformationMessage(
+            'Select text in an editor first to attach it to Morse.',
+          );
+          return;
+        }
+        if (tabManager.attachSelectionToActiveTab(selection)) {
+          return;
+        }
+        await sidebar.attachSelection(selection);
+      }),
+      {
+        dispose: () => {
+          if (activeRuntime === runtime) {
+            activeRuntime = undefined;
+          }
+          void runtime.dispose();
+        },
+      },
+    );
+
+    logger.info('Morse extension activated.');
+  } catch (error: unknown) {
+    logger.error('Morse failed to activate', error);
+    const action = await vscode.window.showErrorMessage(
+      `Morse could not start: ${error instanceof Error ? error.message : String(error)}`,
+      'Show log',
+    );
+    if (action === 'Show log') {
+      logger.show();
+    }
+  }
+}
+
+export async function deactivate(): Promise<void> {
+  const runtime = activeRuntime;
+  activeRuntime = undefined;
+  if (runtime) {
+    await runtime.dispose();
+  }
+}

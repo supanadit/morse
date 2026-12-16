@@ -9,6 +9,10 @@
       "dependsOn": ["^build", "server#build", "web#build"],
       "outputs": ["dist/**"]
     },
+    "morse#build": {
+      "dependsOn": ["^build", "web#build"],
+      "outputs": ["dist/**", "media/webview/**"]
+    },
     "lint": {
       "dependsOn": ["^build"]
     },

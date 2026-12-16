@@ -284,6 +284,36 @@
   color: var(--text-primary);
 }
 
+.chip-live-selection {
+  border: 1px dashed color-mix(in srgb, var(--success, #22c55e) 55%, transparent);
+  background: color-mix(in srgb, var(--success, #22c55e) 9%, transparent);
+  gap: 4px;
+}
+
+.chip-live-body {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.chip-live-icon {
+  color: var(--success, #22c55e);
+  flex-shrink: 0;
+}
+
+.chip-live-span {
+  font-family: var(--morse-font-mono);
+  font-size: 11px;
+  color: color-mix(in srgb, var(--success, #22c55e) 85%, var(--text-primary));
+  flex-shrink: 0;
+}
+
 .attachment-warnings {
   display: flex;
   flex-direction: column;

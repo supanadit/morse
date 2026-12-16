@@ -27,6 +27,7 @@ import type {
   SlashCommandOption,
 } from '@morse/protocol';
 import { firstValueFrom } from 'rxjs';
+import { VsCodeBridgeService } from './vscode-bridge.service';
 
 export type SessionStreamEvent =
   | { type: 'session/message'; message: SessionMessage }
@@ -47,18 +48,30 @@ export type GlobalSessionEvent =
 @Injectable({ providedIn: 'root' })
 export class MorseApiService {
   private readonly http = inject(HttpClient);
+  private readonly vscode = inject(VsCodeBridgeService);
 
   listEngines(): Promise<EngineInfo[]> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<EngineInfo[]>('engines/list');
+    }
     return firstValueFrom(this.http.get<EngineInfo[]>('/api/engines'));
   }
 
   getEngineModels(id: string): Promise<EngineModelsResponse> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<EngineModelsResponse>('engines/models', { id });
+    }
     return firstValueFrom(
       this.http.get<EngineModelsResponse>(`/api/engines/${id}/models`),
     );
   }
 
   browseDirectories(path?: string): Promise<DirectoryListing> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<DirectoryListing>('workspace/directories', {
+        path: path?.trim() || undefined,
+      });
+    }
     let params = new HttpParams();
     if (path?.trim()) {
       params = params.set('path', path.trim());
@@ -74,6 +87,9 @@ export class MorseApiService {
     engine?: string;
     includeSubagents?: boolean;
   }): Promise<SessionSummary[]> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<SessionSummary[]>('sessions/list', filter ?? {});
+    }
     let params = new HttpParams();
     if (filter?.q) params = params.set('q', filter.q);
     if (filter?.cwd) params = params.set('cwd', filter.cwd);
@@ -87,6 +103,9 @@ export class MorseApiService {
   }
 
   reconcileSessions(): Promise<ReconcileSessionsResponse> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<ReconcileSessionsResponse>('sessions/reconcile');
+    }
     return firstValueFrom(
       this.http.post<ReconcileSessionsResponse>('/api/sessions/reconcile', {}),
     );
@@ -96,6 +115,12 @@ export class MorseApiService {
     id: string,
     payload: RenameSessionRequest,
   ): Promise<SessionSummary> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<SessionSummary>('sessions/rename', {
+        id,
+        payload,
+      });
+    }
     return firstValueFrom(
       this.http.patch<SessionSummary>(`/api/sessions/${id}`, payload),
     );
@@ -105,6 +130,9 @@ export class MorseApiService {
     id: string,
     options?: { limit?: number; before?: number },
   ): Promise<SessionDetail> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<SessionDetail>('sessions/get', { id, options });
+    }
     let params = new HttpParams();
     if (options?.limit !== undefined) {
       params = params.set('limit', String(options.limit));
@@ -121,6 +149,12 @@ export class MorseApiService {
     id: string,
     options?: { limit?: number; before?: number },
   ): Promise<SessionMessagesPage> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<SessionMessagesPage>('sessions/messages', {
+        id,
+        options,
+      });
+    }
     let params = new HttpParams();
     if (options?.limit !== undefined) {
       params = params.set('limit', String(options.limit));
@@ -136,12 +170,21 @@ export class MorseApiService {
   }
 
   createSession(payload: CreateSessionRequest): Promise<SessionDetail> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<SessionDetail>('sessions/create', payload);
+    }
     return firstValueFrom(
       this.http.post<SessionDetail>('/api/sessions', payload),
     );
   }
 
   sendPrompt(id: string, payload: SendPromptRequest): Promise<SessionMessage> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<SessionMessage>('sessions/prompt', {
+        id,
+        payload,
+      });
+    }
     return firstValueFrom(
       this.http.post<SessionMessage>(`/api/sessions/${id}/prompt`, payload),
     );
@@ -151,6 +194,12 @@ export class MorseApiService {
     id: string,
     payload: ForkMessageRequest,
   ): Promise<ForkMessageResponse> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<ForkMessageResponse>('sessions/fork', {
+        id,
+        payload,
+      });
+    }
     return firstValueFrom(
       this.http.post<ForkMessageResponse>(`/api/sessions/${id}/fork`, payload),
     );
@@ -160,6 +209,12 @@ export class MorseApiService {
     id: string,
     payload: EditMessageRequest,
   ): Promise<EditMessageResponse> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<EditMessageResponse>('sessions/edit', {
+        id,
+        payload,
+      });
+    }
     return firstValueFrom(
       this.http.post<EditMessageResponse>(`/api/sessions/${id}/edit`, payload),
     );
@@ -169,6 +224,12 @@ export class MorseApiService {
     id: string,
     instructions?: string,
   ): Promise<{ started: boolean }> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<{ started: boolean }>('sessions/compact', {
+        id,
+        instructions,
+      });
+    }
     return firstValueFrom(
       this.http.post<{ started: boolean }>(`/api/sessions/${id}/compact`, {
         ...(instructions ? { instructions } : {}),
@@ -180,12 +241,24 @@ export class MorseApiService {
     id: string,
     payload: EnqueuePromptRequest,
   ): Promise<SessionQueueState> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<SessionQueueState>('sessions/queue/enqueue', {
+        id,
+        payload,
+      });
+    }
     return firstValueFrom(
       this.http.post<SessionQueueState>(`/api/sessions/${id}/queue`, payload),
     );
   }
 
   removeQueuedPrompt(id: string, itemId: string): Promise<SessionQueueState> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<SessionQueueState>('sessions/queue/remove', {
+        id,
+        itemId,
+      });
+    }
     return firstValueFrom(
       this.http.delete<SessionQueueState>(`/api/sessions/${id}/queue/${itemId}`),
     );
@@ -195,6 +268,12 @@ export class MorseApiService {
     id: string,
     payload: ReorderQueueRequest,
   ): Promise<SessionQueueState> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<SessionQueueState>('sessions/queue/reorder', {
+        id,
+        payload,
+      });
+    }
     return firstValueFrom(
       this.http.post<SessionQueueState>(
         `/api/sessions/${id}/queue/reorder`,
@@ -204,6 +283,12 @@ export class MorseApiService {
   }
 
   sendQueuedNow(id: string, itemId: string): Promise<SessionQueueState> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<SessionQueueState>('sessions/queue/sendNow', {
+        id,
+        itemId,
+      });
+    }
     return firstValueFrom(
       this.http.post<SessionQueueState>(
         `/api/sessions/${id}/queue/${itemId}/send`,
@@ -213,12 +298,23 @@ export class MorseApiService {
   }
 
   continueQueue(id: string): Promise<SessionQueueState> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<SessionQueueState>('sessions/queue/continue', {
+        id,
+      });
+    }
     return firstValueFrom(
       this.http.post<SessionQueueState>(`/api/sessions/${id}/queue/continue`, {}),
     );
   }
 
   continueInterruptedAnswer(id: string): Promise<SessionQueueState> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<SessionQueueState>(
+        'sessions/queue/continueAnswer',
+        { id },
+      );
+    }
     return firstValueFrom(
       this.http.post<SessionQueueState>(
         `/api/sessions/${id}/queue/continue-answer`,
@@ -231,6 +327,9 @@ export class MorseApiService {
     id: string,
     payload: SetSessionModelRequest,
   ): Promise<SessionDetail> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<SessionDetail>('sessions/model', { id, payload });
+    }
     return firstValueFrom(
       this.http.post<SessionDetail>(`/api/sessions/${id}/model`, payload),
     );
@@ -240,6 +339,9 @@ export class MorseApiService {
     id: string,
     payload: SetSessionModeRequest,
   ): Promise<SessionDetail> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<SessionDetail>('sessions/mode', { id, payload });
+    }
     return firstValueFrom(
       this.http.post<SessionDetail>(`/api/sessions/${id}/mode`, payload),
     );
@@ -249,24 +351,42 @@ export class MorseApiService {
     id: string,
     payload: SetSessionThinkingRequest,
   ): Promise<SessionDetail> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<SessionDetail>('sessions/thinking', {
+        id,
+        payload,
+      });
+    }
     return firstValueFrom(
       this.http.post<SessionDetail>(`/api/sessions/${id}/thinking`, payload),
     );
   }
 
   abortSession(id: string): Promise<void> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<void>('sessions/abort', { id });
+    }
     return firstValueFrom(
       this.http.post<void>(`/api/sessions/${id}/abort`, {}),
     );
   }
 
   deleteSession(id: string): Promise<void> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<void>('sessions/delete', { id });
+    }
     return firstValueFrom(this.http.delete<void>(`/api/sessions/${id}`));
   }
 
   deleteProject(
     cwd: string,
   ): Promise<{ deletedCount: number; deletedIds: string[] }> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<{ deletedCount: number; deletedIds: string[] }>(
+        'sessions/deleteProject',
+        { cwd },
+      );
+    }
     return firstValueFrom(
       this.http.delete<{ deletedCount: number; deletedIds: string[] }>(
         '/api/sessions/project',
@@ -279,6 +399,36 @@ export class MorseApiService {
     onEvent: (event: GlobalSessionEvent) => void,
     onReconnect?: () => void,
   ): () => void {
+    if (this.vscode.isVsCode) {
+      return this.vscode.subscribeStream('global', {
+        onEvent: (raw) => {
+          switch (raw.type) {
+            case 'session/upsert':
+              onEvent({
+                type: 'session/upsert',
+                session: raw.data as SessionSummary,
+              });
+              break;
+            case 'session/deleted':
+              onEvent({
+                type: 'session/deleted',
+                id: (raw.data as { id: string }).id,
+              });
+              break;
+            case 'session/queue':
+              onEvent({
+                type: 'session/queue',
+                state: raw.data as SessionQueueState,
+              });
+              break;
+            case 'sessions/reconciled':
+              onEvent({ type: 'sessions/reconciled' });
+              break;
+          }
+        },
+      });
+    }
+
     const source = new EventSource('/api/sessions/events');
     let openedOnce = false;
     source.addEventListener('open', () => {
@@ -325,6 +475,63 @@ export class MorseApiService {
     onReconnect?: () => void,
     onPing?: () => void,
   ): () => void {
+    if (this.vscode.isVsCode) {
+      return this.vscode.subscribeStream('session', {
+        sessionId: id,
+        onOpen,
+        onEvent: (raw) => {
+          switch (raw.type) {
+            case 'ping':
+              onPing?.();
+              break;
+            case 'session/message':
+              onEvent({
+                type: 'session/message',
+                message: raw.data as SessionMessage,
+              });
+              break;
+            case 'session/sync':
+              onEvent({ type: 'session/sync' });
+              break;
+            case 'session/activity':
+              onEvent({
+                type: 'session/activity',
+                activity: raw.data as SessionActivity,
+              });
+              break;
+            case 'session/usage':
+              onEvent({
+                type: 'session/usage',
+                usage: raw.data as SessionUsage,
+              });
+              break;
+            case 'session/queue':
+              onEvent({
+                type: 'session/queue',
+                state: raw.data as SessionQueueState,
+              });
+              break;
+            case 'commands': {
+              const data = raw.data as { commands?: SlashCommandOption[] };
+              onEvent({ type: 'commands', commands: data?.commands ?? [] });
+              break;
+            }
+            case 'turn/done':
+              onEvent({ type: 'turn/done' });
+              break;
+            case 'turn/error': {
+              const data = raw.data as { message?: string };
+              onEvent({
+                type: 'turn/error',
+                message: data?.message ?? 'Prompt failed',
+              });
+              break;
+            }
+          }
+        },
+      });
+    }
+
     const source = new EventSource(`/api/sessions/${id}/events`);
 
     let openedOnce = false;

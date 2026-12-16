@@ -141,13 +141,20 @@ export class SessionSidebar {
       return kids ? kids.some(subtreeMatches) : false;
     };
 
-    const groupedRoots = new Map<string, SessionSummary[]>();
+    const groupedRoots = new Map<
+      string,
+      { displayCwd: string; items: SessionSummary[] }
+    >();
     for (const root of roots) {
       if (!subtreeMatches(root)) continue;
-      const key = root.cwd || '(No workspace)';
+      const displayCwd = normalizeDisplayCwd(root.cwd) || '(No workspace)';
+      const key = canonicalCwdKey(root.cwd) || '(No workspace)';
       const bucket = groupedRoots.get(key);
-      if (bucket) bucket.push(root);
-      else groupedRoots.set(key, [root]);
+      if (bucket) {
+        bucket.items.push(root);
+      } else {
+        groupedRoots.set(key, { displayCwd, items: [root] });
+      }
     }
 
     const collapsed = this.collapsedProjects();
@@ -193,8 +200,8 @@ export class SessionSidebar {
       }
     };
 
-    return [...groupedRoots.entries()]
-      .map(([cwd, items]) => {
+    return [...groupedRoots.values()]
+      .map(({ displayCwd: cwd, items }) => {
         const limit = searching
           ? items.length
           : (limits.get(cwd) ?? DEFAULT_PAGE_SIZE);
@@ -436,6 +443,20 @@ export class SessionSidebar {
     const days = Math.floor(hours / 24);
     return `${days}d`;
   }
+}
+
+function normalizeDisplayCwd(cwd: string | undefined): string {
+  if (!cwd) return '';
+  const trimmed = cwd.trim().replace(/[\\/]+$/, '');
+  return /^[a-z]:[\\/]/.test(trimmed)
+    ? `${trimmed[0].toUpperCase()}${trimmed.slice(1)}`
+    : trimmed;
+}
+
+function canonicalCwdKey(cwd: string | undefined): string {
+  if (!cwd) return '';
+  const normalized = cwd.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  return /^[a-zA-Z]:/.test(normalized) ? normalized.toLowerCase() : normalized;
 }
 
 function projectBaseName(cwd: string): string {

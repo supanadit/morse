@@ -42,6 +42,10 @@ async function bundleServer() {
       'Build workspace packages first: npm run build',
     ),
     requireBuild(
+      join(packagesRoot, 'runtime', 'dist', 'index.js'),
+      'Build workspace packages first: npm run build',
+    ),
+    requireBuild(
       join(packagesRoot, 'server', 'dist', 'main.js'),
       'Build workspace packages first: npm run build',
     ),

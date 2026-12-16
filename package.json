@@ -12,7 +12,8 @@
     "lint": "turbo run lint",
     "check-types": "turbo run check-types",
     "dev:server": "turbo run dev --filter=server... --filter=web... --env-mode=loose",
-    "dev:ext": "turbo run watch --filter=morse --filter=web"
+    "dev:ext": "turbo run watch --filter=morse --filter=web",
+    "package:ext": "turbo run build --filter=morse... --filter=web && npm run vsix -w morse"
   },
   "devDependencies": {
     "turbo": "^2.11.14"

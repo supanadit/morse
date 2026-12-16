@@ -292,3 +292,140 @@ export interface EditMessageRequest {
 export interface EditMessageResponse {
   session: SessionDetail;
 }
+
+export type HostSurface = 'browser' | 'sidebar' | 'tab';
+
+export interface HostEnvironmentContext {
+  host: 'browser' | 'vscode';
+  surface: HostSurface;
+  /** When `surface === 'tab'`, the session id pinned to this editor tab. */
+  sessionId?: string;
+  /** Primary active workspace folder path, if any. */
+  workspaceCwd?: string;
+  /** All open workspace folder paths. */
+  workspaceRoots?: string[];
+  /** Preferred default engine id from host settings, if configured. */
+  defaultEngine?: string;
+}
+
+export interface EditorSelectionPayload {
+  filePath: string;
+  relativePath: string;
+  languageId?: string;
+  startLine: number;
+  endLine: number;
+  startColumn?: number;
+  endColumn?: number;
+  text?: string;
+}
+
+export type MorseRpcMethod =
+  | 'engines/list'
+  | 'engines/models'
+  | 'workspace/directories'
+  | 'sessions/list'
+  | 'sessions/reconcile'
+  | 'sessions/rename'
+  | 'sessions/get'
+  | 'sessions/messages'
+  | 'sessions/create'
+  | 'sessions/prompt'
+  | 'sessions/fork'
+  | 'sessions/edit'
+  | 'sessions/compact'
+  | 'sessions/queue/get'
+  | 'sessions/queue/enqueue'
+  | 'sessions/queue/remove'
+  | 'sessions/queue/reorder'
+  | 'sessions/queue/sendNow'
+  | 'sessions/queue/continue'
+  | 'sessions/queue/continueAnswer'
+  | 'sessions/queue/resume'
+  | 'sessions/model'
+  | 'sessions/mode'
+  | 'sessions/thinking'
+  | 'sessions/abort'
+  | 'sessions/delete'
+  | 'sessions/deleteProject';
+
+export type WebviewToHostMessage =
+  | {
+      type: 'rpc/request';
+      id: string;
+      method: MorseRpcMethod;
+      params?: unknown;
+    }
+  | {
+      type: 'stream/subscribe';
+      subscriptionId: string;
+      channel: 'global' | 'session';
+      sessionId?: string;
+    }
+  | {
+      type: 'stream/unsubscribe';
+      subscriptionId: string;
+    }
+  | {
+      type: 'host/ready';
+    }
+  | {
+      type: 'host/activeSessionChanged';
+      sessionId?: string;
+      title?: string;
+    }
+  | {
+      type: 'host/openSessionInTab';
+      sessionId: string;
+      title?: string;
+    }
+  | {
+      type: 'host/openExternal';
+      url: string;
+    };
+
+export type HostToWebviewMessage =
+  | {
+      type: 'rpc/response';
+      id: string;
+      ok: true;
+      result: unknown;
+    }
+  | {
+      type: 'rpc/response';
+      id: string;
+      ok: false;
+      error: string;
+      code?: string;
+    }
+  | {
+      type: 'stream/opened';
+      subscriptionId: string;
+    }
+  | {
+      type: 'stream/event';
+      subscriptionId: string;
+      event: { type: string; data?: unknown };
+    }
+  | {
+      type: 'stream/error';
+      subscriptionId: string;
+      error: string;
+    }
+  | {
+      type: 'host/context';
+      context: HostEnvironmentContext;
+    }
+  | {
+      type: 'host/command';
+      command: 'newSession' | 'openSession';
+      sessionId?: string;
+    }
+  | {
+      type: 'host/attachSelection';
+      selection: EditorSelectionPayload;
+    }
+  | {
+      type: 'host/selectionPreview';
+      selection: EditorSelectionPayload | null;
+    };
+

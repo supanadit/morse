@@ -15,6 +15,7 @@ import {
 import { FormsModule } from '@angular/forms';
 import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
 import type {
+  EditorSelectionPayload,
   EngineCapabilitiesDto,
   EngineInfo,
   PromptAttachment,
@@ -134,6 +135,7 @@ export class ChatComposer {
   readonly streaming = input<boolean>(false);
   readonly queue = input<QueuedPromptItem[]>([]);
   readonly queuePaused = input<QueuePauseReason | null>(null);
+  readonly liveSelection = input<EditorSelectionPayload | null>(null);
 
   private readonly tick = signal(0);
   protected readonly tokensPerSecond = signal<number | undefined>(undefined);
@@ -173,6 +175,7 @@ export class ChatComposer {
   readonly newSessionRequest = output<void>();
   readonly compactRequest = output<string | undefined>();
   readonly keysRequest = output<void>();
+  readonly dismissLiveSelection = output<void>();
 
   protected readonly draft = signal('');
   protected readonly attachments = signal<PromptAttachment[]>([]);
@@ -758,12 +761,18 @@ export class ChatComposer {
     const isStreaming = this.streaming();
     if (isStreaming ? !this.canQueue() : !this.canSend()) return;
     const text = this.draft().trim();
-    const files = this.attachments();
+    const live = this.liveSelection();
+    const files = live
+      ? [selectionToAttachment(live), ...this.attachments()]
+      : this.attachments();
     if (files.length === 0 && this.tryHandleBuiltinSubmit(text)) {
       return;
     }
     this.draft.set('');
     this.attachments.set([]);
+    if (live) {
+      this.dismissLiveSelection.emit();
+    }
     this.composerNotice.set(null);
     this.autoHeight.set(MIN_EDITOR_HEIGHT);
     if (this.maximized()) {
@@ -774,6 +783,25 @@ export class ChatComposer {
     } else {
       this.submitPrompt.emit({ text, attachments: files });
     }
+  }
+
+  protected pinLiveSelection(): void {
+    const live = this.liveSelection();
+    if (!live) return;
+    this.appendAttachment(selectionToAttachment(live));
+    this.dismissLiveSelection.emit();
+  }
+
+  protected formatSelectionPath(selection: EditorSelectionPayload): string {
+    const raw = selection.relativePath || selection.filePath;
+    if (raw.length <= 28) return raw;
+    const parts = raw.split(/[\\/]/);
+    const tail = parts.at(-1) ?? raw;
+    return tail.length <= 26 ? `…/${tail}` : `…${tail.slice(-24)}`;
+  }
+
+  protected formatSelectionSpan(selection: EditorSelectionPayload): string {
+    return formatEditorSelectionSpan(selection);
   }
 
   protected toggleQueue(): void {
@@ -798,6 +826,15 @@ export class ChatComposer {
         const end = ta.value.length;
         ta.setSelectionRange(end, end);
       }
+    });
+  }
+
+  appendAttachment(attachment: PromptAttachment): void {
+    this.attachments.update((prev) => [...prev, attachment]);
+    this.composerNotice.set(null);
+    queueMicrotask(() => {
+      this.recomputeAutoHeight();
+      this.textareaRef()?.nativeElement.focus();
     });
   }
 
@@ -966,4 +1003,32 @@ function formatContextLimit(tokens: number | undefined): string | undefined {
     return `${Math.round(tokens / 1_000)}k`;
   }
   return String(tokens);
+}
+
+function formatEditorSelectionSpan(selection: EditorSelectionPayload): string {
+  const sc = selection.startColumn;
+  const ec = selection.endColumn;
+  if (selection.startLine === selection.endLine) {
+    if (sc !== undefined && ec !== undefined) {
+      return `L${selection.startLine}:${sc}-${ec}`;
+    }
+    return `L${selection.startLine}`;
+  }
+  if (sc !== undefined && ec !== undefined) {
+    return `L${selection.startLine}:${sc}-L${selection.endLine}:${ec}`;
+  }
+  return `L${selection.startLine}-L${selection.endLine}`;
+}
+
+function selectionToAttachment(
+  selection: EditorSelectionPayload,
+): PromptAttachment {
+  const span = formatEditorSelectionSpan(selection);
+  const name = `${selection.relativePath}:${span}`;
+  return {
+    id: `sel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    mimeType: 'text/plain',
+    size: 0,
+  };
 }

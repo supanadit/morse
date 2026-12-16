@@ -1,245 +1,60 @@
-import {
-  BadGatewayException,
-  Injectable,
-  NotFoundException,
-  UnauthorizedException,
-  type OnModuleDestroy,
-} from '@nestjs/common';
+import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 import type {
   Engine,
   EngineReadHistoryOptions,
-  EngineRegistry,
   EngineSessionHistory,
 } from '@morse/core';
-import { CliEngineDiscoveryBatch, createDefaultEngines } from '@morse/engines';
 import type {
   EngineInfo,
   EngineModelsResponse,
   SlashCommandOption,
 } from '@morse/protocol';
-
-const ENGINE_ID_ALIASES: Record<string, string> = {
-  antigravity: 'agy',
-};
+import { EnginesRuntime } from '@morse/runtime';
+import { wrapRuntimeAsync } from '../runtime-errors.js';
 
 @Injectable()
 export class EnginesService implements OnModuleDestroy {
-  private readonly registry: EngineRegistry = createDefaultEngines();
-  private readonly discovery = new CliEngineDiscoveryBatch();
-  private readonly running = new Map<string, Engine>();
-  private readonly starting = new Map<string, Promise<Engine>>();
-  private readonly modelCache = new Map<
-    string,
-    { value: EngineModelsResponse; cachedAt: number }
-  >();
-  private readonly commandCache = new Map<string, SlashCommandOption[]>();
-  private readonly probingModels = new Map<
-    string,
-    Promise<EngineModelsResponse>
-  >();
-  private static readonly MODEL_CACHE_TTL_MS = 60_000;
+  readonly runtime = new EnginesRuntime();
 
-  async listEngines(): Promise<EngineInfo[]> {
-    const discovered = await this.discovery.resolve();
-    return discovered.map((entry) => ({
-      id: entry.engine.id,
-      name: entry.engine.name,
-      transport: entry.engine.transport,
-      available: entry.available,
-      ...(entry.executablePath ? { executablePath: entry.executablePath } : {}),
-      ...(entry.error ? { error: entry.error } : {}),
-      capabilities: { ...entry.engine.capabilities },
-    }));
+  listEngines(): Promise<EngineInfo[]> {
+    return wrapRuntimeAsync(() => this.runtime.listEngines());
   }
 
-  async getOrStartEngine(engineId: string): Promise<Engine> {
-    const resolvedId = ENGINE_ID_ALIASES[engineId] ?? engineId;
-    const existing = this.running.get(resolvedId);
-    if (existing) {
-      return existing;
-    }
-
-    const inflight = this.starting.get(resolvedId);
-    if (inflight) {
-      return inflight;
-    }
-
-    if (!this.registry.has(resolvedId)) {
-      throw new NotFoundException(`Unknown engine: ${engineId}`);
-    }
-
-    const task = (async () => {
-      try {
-        const engine = this.registry.create(resolvedId);
-        await engine.start();
-        this.running.set(resolvedId, engine);
-        return engine;
-      } catch (error: unknown) {
-        throw mapEngineError(error);
-      }
-    })().finally(() => {
-      this.starting.delete(resolvedId);
-    });
-
-    this.starting.set(resolvedId, task);
-    return task;
+  getOrStartEngine(engineId: string): Promise<Engine> {
+    return wrapRuntimeAsync(() => this.runtime.getOrStartEngine(engineId));
   }
 
-  async getEngineModels(
+  getEngineModels(
     engineId: string,
     refresh = false,
   ): Promise<EngineModelsResponse> {
-    const resolvedId = ENGINE_ID_ALIASES[engineId] ?? engineId;
-    if (!refresh) {
-      const cached = this.modelCache.get(resolvedId);
-      if (
-        cached &&
-        Date.now() - cached.cachedAt < EnginesService.MODEL_CACHE_TTL_MS
-      ) {
-        return cached.value;
-      }
-    }
-
-    const inflight = this.probingModels.get(resolvedId);
-    if (inflight) {
-      return inflight;
-    }
-
-    const task = (async () => {
-      try {
-        const engine = await this.getOrStartEngine(resolvedId);
-        const probeSession = await engine.createSession({ cwd: process.cwd() });
-        await waitForProbeCommands(probeSession);
-        const commands = [...probeSession.commands];
-        if (commands.length > 0) {
-          this.commandCache.set(resolvedId, commands);
-        }
-        const response: EngineModelsResponse = {
-          models: [...probeSession.models],
-          currentModelId: probeSession.currentModelId,
-          modes: [...probeSession.modes],
-          currentModeId: probeSession.currentModeId,
-          thinkingLevels: [...probeSession.thinkingLevels],
-          currentThinkingLevel: probeSession.currentThinkingLevel,
-          commands,
-        };
-
-        try {
-          await probeSession.close();
-        } catch {
-          // Ignore close errors on probe session
-        }
-
-        if (response.models.length > 0 || (response.modes?.length ?? 0) > 0) {
-          this.modelCache.set(resolvedId, {
-            value: response,
-            cachedAt: Date.now(),
-          });
-        }
-        return response;
-      } catch (error: unknown) {
-        throw mapEngineError(error);
-      }
-    })().finally(() => {
-      this.probingModels.delete(resolvedId);
-    });
-
-    this.probingModels.set(resolvedId, task);
-    return task;
+    return wrapRuntimeAsync(() =>
+      this.runtime.getEngineModels(engineId, refresh),
+    );
   }
 
   getCachedCommands(engineId: string): SlashCommandOption[] | undefined {
-    const resolvedId = ENGINE_ID_ALIASES[engineId] ?? engineId;
-    const cached = this.commandCache.get(resolvedId);
-    return cached ? [...cached] : undefined;
+    return this.runtime.getCachedCommands(engineId);
   }
 
   cacheEngineCommands(
     engineId: string,
     commands: readonly SlashCommandOption[],
   ): void {
-    if (commands.length === 0) return;
-    const resolvedId = ENGINE_ID_ALIASES[engineId] ?? engineId;
-    this.commandCache.set(resolvedId, [...commands]);
+    this.runtime.cacheEngineCommands(engineId, commands);
   }
 
-  async readSessionHistory(
+  readSessionHistory(
     engineId: string,
     sessionId: string,
     options?: EngineReadHistoryOptions,
   ): Promise<EngineSessionHistory | undefined> {
-    const resolvedId = ENGINE_ID_ALIASES[engineId] ?? engineId;
-    const engine =
-      this.running.get(resolvedId) ??
-      (this.registry.has(resolvedId) ? this.registry.create(resolvedId) : undefined);
-    if (!engine?.readHistory) {
-      return undefined;
-    }
-    try {
-      return await engine.readHistory(sessionId, options);
-    } catch {
-      return undefined;
-    }
-  }
-
-  async onModuleDestroy(): Promise<void> {
-    await Promise.all(
-      [...this.running.values()].map((engine) => engine.stop()),
+    return wrapRuntimeAsync(() =>
+      this.runtime.readSessionHistory(engineId, sessionId, options),
     );
-    this.running.clear();
   }
-}
 
-function mapEngineError(error: unknown): Error {
-  if (
-    error instanceof UnauthorizedException ||
-    error instanceof BadGatewayException ||
-    error instanceof NotFoundException
-  ) {
-    return error;
+  onModuleDestroy(): Promise<void> {
+    return this.runtime.dispose();
   }
-  const raw = error instanceof Error ? error.message : String(error);
-  const cleaned = raw.replace(/^ACP error \(-?\d+\):\s*/i, '').trim() || raw;
-  const lower = cleaned.toLowerCase();
-  if (
-    lower.includes('authentication required') ||
-    lower.includes('re-auth') ||
-    lower.includes('reauth') ||
-    lower.includes('--login') ||
-    lower.includes('no browser is available') ||
-    lower.includes('not logged in') ||
-    lower.includes('unauthorized')
-  ) {
-    return new UnauthorizedException(cleaned);
-  }
-  return new BadGatewayException(cleaned);
-}
-
-async function waitForProbeCommands(session: {
-  commands: readonly SlashCommandOption[];
-  onEvent: (fn: (event: { payload?: unknown }) => void) => () => void;
-}): Promise<void> {
-  if (session.commands.length > 0) {
-    return;
-  }
-  await new Promise<void>((resolve) => {
-    let settled = false;
-    let settleTimer: ReturnType<typeof setTimeout> | undefined;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      if (settleTimer) clearTimeout(settleTimer);
-      clearTimeout(maxTimer);
-      unsubscribe();
-      resolve();
-    };
-    const maxTimer = setTimeout(finish, 600);
-    const unsubscribe = session.onEvent((event) => {
-      const payload = event.payload as Record<string, unknown> | undefined;
-      if (payload?.['sessionUpdate'] === 'available_commands_update') {
-        if (settleTimer) clearTimeout(settleTimer);
-        settleTimer = setTimeout(finish, 150);
-      }
-    });
-  });
 }

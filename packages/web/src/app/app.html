@@ -15,66 +15,118 @@
       </div>
     </div>
   }
-  <header class="topbar">
-    <div class="topbar-left">
+  @if (showWebChrome()) {
+    <header class="topbar">
+      <div class="topbar-left">
+        <button
+          type="button"
+          class="chrome-btn"
+          title="Toggle sidebar"
+          (click)="toggleSidebar()"
+        >
+          ☰
+        </button>
+        <span class="brand-title">Morse</span>
+        <span
+          class="health-dot"
+          [class.ready]="availableEngineCount() > 0"
+          [title]="availableEngineCount() + ' engines ready'"
+        ></span>
+      </div>
+
       <button
         type="button"
-        class="chrome-btn"
-        title="Toggle sidebar"
+        class="command-trigger"
+        (click)="focusSearch()"
+      >
+        <span class="command-placeholder">Search sessions or projects...</span>
+        <kbd class="kbd">Ctrl+K</kbd>
+      </button>
+
+      <div class="topbar-right">
+        <button
+          type="button"
+          class="chrome-btn"
+          [class.spinning]="reconciling()"
+          [disabled]="reconciling()"
+          title="Reconcile sessions"
+          (click)="onReconcileSessions()"
+        >
+          ↻
+        </button>
+        <button
+          type="button"
+          class="chrome-btn"
+          title="New chat"
+          (click)="openProjectPicker()"
+        >
+          +
+        </button>
+      </div>
+    </header>
+  } @else if (showCompactSidebarBar()) {
+    <header class="vscode-bar">
+      <button
+        type="button"
+        class="vscode-bar-btn"
+        [class.active]="sidebarOpen()"
+        title="Sessions"
         (click)="toggleSidebar()"
       >
-        ☰
+        <span aria-hidden="true">☰</span>
+        <span class="vscode-bar-count">{{ sessions().length }}</span>
       </button>
-      <span class="brand-title">Morse</span>
       <span
-        class="health-dot"
-        [class.ready]="availableEngineCount() > 0"
-        [title]="availableEngineCount() + ' engines ready'"
-      ></span>
-    </div>
-
-    <button
-      type="button"
-      class="command-trigger"
-      (click)="focusSearch()"
-    >
-      <span class="command-placeholder">Search sessions or projects...</span>
-      <kbd class="kbd">Ctrl+K</kbd>
-    </button>
-
-    <div class="topbar-right">
-      <button
-        type="button"
-        class="chrome-btn"
-        [class.spinning]="reconciling()"
-        [disabled]="reconciling()"
-        title="Reconcile sessions"
-        (click)="onReconcileSessions()"
+        class="vscode-bar-title"
+        [title]="activeSession()?.title || 'New chat'"
       >
-        ↻
-      </button>
-      <button
-        type="button"
-        class="chrome-btn"
-        title="New chat"
-        (click)="openProjectPicker()"
-      >
-        +
-      </button>
-    </div>
-  </header>
+        {{ activeSession()?.title || 'New chat' }}
+      </span>
+      <div class="vscode-bar-actions">
+        @if (activeDisplaySessionId()) {
+          <button
+            type="button"
+            class="vscode-bar-btn"
+            title="Open session in editor tab"
+            (click)="openActiveSessionInTab()"
+          >
+            ↗
+          </button>
+        }
+        <button
+          type="button"
+          class="vscode-bar-btn"
+          [class.spinning]="reconciling()"
+          [disabled]="reconciling()"
+          title="Refresh sessions"
+          (click)="onReconcileSessions()"
+        >
+          ↻
+        </button>
+      </div>
+    </header>
+  }
 
   <div class="shell">
-    @if (sidebarOpen()) {
+    @if (sidebarOpen() && !isEmbeddedTab()) {
+      @if (isVsCode) {
+        <button
+          type="button"
+          class="sidebar-scrim"
+          aria-label="Close sessions drawer"
+          (click)="closeSidebarDrawer()"
+        ></button>
+      }
       <div
         class="sidebar-pane"
+        [class.drawer]="isVsCode"
         [class.resizing]="resizingSidebar()"
-        [style.width.px]="sidebarWidth()"
+        [style.width.px]="isVsCode ? null : sidebarWidth()"
       >
         <app-session-sidebar
           [sessions]="sessions()"
           [activeSessionId]="activeSession()?.id ?? null"
-          [openTabIds]="openTabIds()"
+          [openTabIds]="isVsCode ? [] : openTabIds()"
           [reconciling]="reconciling()"
           [deletingSessionIds]="deletingSessionIds()"
           [deletingProjectCwds]="deletingProjectCwds()"
@@ -86,28 +138,32 @@
           (renameSession)="onRenameSession($event)"
           (reconcile)="onReconcileSessions()"
         />
-        <div
-          class="sidebar-resize-handle"
-          title="Drag to resize sidebar · Double-click to reset"
-          (pointerdown)="onSidebarResizeStart($event)"
-          (dblclick)="resetSidebarWidth()"
-        ></div>
+        @if (!isVsCode) {
+          <div
+            class="sidebar-resize-handle"
+            title="Drag to resize sidebar · Double-click to reset"
+            (pointerdown)="onSidebarResizeStart($event)"
+            (dblclick)="resetSidebarWidth()"
+          ></div>
+        }
       </div>
     }
 
     <main class="workspace">
-      <app-session-tabs
-        [tabs]="openTabs()"
-        [activeTabId]="activeTabId()"
-        [isFreshSession]="false"
-        (selectTab)="onSelectTab($event)"
-        (closeTab)="onCloseTab($event)"
-        (closeOthers)="onCloseOtherTabs($event)"
-        (closeToRight)="onCloseTabsToRight($event)"
-        (closeAll)="onCloseAllTabs()"
-        (reorderTabs)="onReorderTabs($event)"
-        (newTab)="openProjectPicker()"
-      />
+      @if (showWebChrome()) {
+        <app-session-tabs
+          [tabs]="openTabs()"
+          [activeTabId]="activeTabId()"
+          [isFreshSession]="false"
+          (selectTab)="onSelectTab($event)"
+          (closeTab)="onCloseTab($event)"
+          (closeOthers)="onCloseOtherTabs($event)"
+          (closeToRight)="onCloseTabsToRight($event)"
+          (closeAll)="onCloseAllTabs()"
+          (reorderTabs)="onReorderTabs($event)"
+          (newTab)="openProjectPicker()"
+        />
+      }
 
       <div class="stage">
         @if (loadingSession()) {
@@ -223,15 +279,16 @@
                           [streaming]="streaming() && isLast"
                         />
                       }
-                      @if (message.role === 'user' && message.attachments?.length) {
-                        <div class="message-attachments">
-                          @for (att of message.attachments; track att.id) {
-                            @if (att.dataUrl && att.mimeType.startsWith('image/')) {
+                      @if (message.role === 'user') {
+                        @let parsedUser = parseUserMessageView(message);
+                        @if (parsedUser.images.length > 0 || parsedUser.files.length > 0) {
+                          <div class="message-attachments">
+                            @for (att of parsedUser.images; track att.id) {
                               <button
                                 type="button"
                                 class="msg-img-btn"
                                 [title]="'Preview ' + att.name"
-                                (click)="openImagePreview({ src: att.dataUrl, name: att.name })"
+                                (click)="openImagePreview({ src: att.dataUrl!, name: att.name })"
                               >
                                 <img
                                   [src]="att.dataUrl"
@@ -240,43 +297,69 @@
                                 />
                               </button>
                             }
-                          }
-                        </div>
-                      }
-                      @if (message.role === 'user' && editingMessageId() === message.id) {
-                        <div class="user-edit">
-                          <textarea
-                            class="user-edit-input"
-                            rows="3"
-                            [value]="editingMessageText()"
-                            (input)="onEditUserMessageInput($event)"
-                            (keydown)="onEditUserMessageKeydown($event, message)"
-                          ></textarea>
-                          <div class="user-edit-actions">
-                            <span class="user-edit-hint">
-                              Enter sends · Shift+Enter for a new line
-                            </span>
-                            <button
-                              type="button"
-                              class="user-edit-cancel"
-                              (click)="cancelEditUserMessage()"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="button"
-                              class="user-edit-send"
-                              [disabled]="
-                                (editingMessageText().trim().length === 0 &&
-                                  !message.attachments?.length) ||
-                                messageActionBusyId() === message.id
-                              "
-                              (click)="submitEditUserMessage(message)"
-                            >
-                              Send
-                            </button>
+                            @for (file of parsedUser.files; track file.id) {
+                              <div class="msg-file-chip-wrap">
+                                <button
+                                  type="button"
+                                  class="msg-file-chip"
+                                  [class.expandable]="!!file.textContent"
+                                  [class.expanded]="expandedFileChipId() === file.id"
+                                  [title]="file.textContent ? 'Click to toggle preview of ' + file.name : file.name"
+                                  (click)="toggleFileChip(file)"
+                                >
+                                  <span class="msg-file-icon" aria-hidden="true">📎</span>
+                                  <span class="msg-file-name">{{ file.name }}</span>
+                                </button>
+                                @if (expandedFileChipId() === file.id && file.textContent) {
+                                  <div
+                                    class="msg-file-preview md-content"
+                                    [innerHTML]="renderMessageHtml(file.textContent)"
+                                  ></div>
+                                }
+                              </div>
+                            }
                           </div>
-                        </div>
+                        }
+                        @if (editingMessageId() === message.id) {
+                          <div class="user-edit">
+                            <textarea
+                              class="user-edit-input"
+                              rows="3"
+                              [value]="editingMessageText()"
+                              (input)="onEditUserMessageInput($event)"
+                              (keydown)="onEditUserMessageKeydown($event, message)"
+                            ></textarea>
+                            <div class="user-edit-actions">
+                              <span class="user-edit-hint">
+                                Enter sends · Shift+Enter for a new line
+                              </span>
+                              <button
+                                type="button"
+                                class="user-edit-cancel"
+                                (click)="cancelEditUserMessage()"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                class="user-edit-send"
+                                [disabled]="
+                                  (editingMessageText().trim().length === 0 &&
+                                    !message.attachments?.length) ||
+                                  messageActionBusyId() === message.id
+                                "
+                                (click)="submitEditUserMessage(message)"
+                              >
+                                Send
+                              </button>
+                            </div>
+                          </div>
+                        } @else if (parsedUser.text) {
+                          <div
+                            class="message-text md-content"
+                            [innerHTML]="renderMessageHtml(parsedUser.text)"
+                          ></div>
+                        }
                       } @else {
                         <div
                           class="message-text md-content"
@@ -533,6 +616,8 @@
               [streaming]="streaming()"
               [queue]="activeQueue()"
               [queuePaused]="activeQueuePaused()"
+              [liveSelection]="liveSelection()"
+              (dismissLiveSelection)="dismissLiveSelection()"
               (engineChange)="onSelectEngine($event)"
               (modeChange)="onModeChange($event)"
               (modelChange)="onModelChange($event)"
@@ -556,22 +641,24 @@
     </main>
   </div>
 
-  <footer class="statusbar">
-    <div class="status-left">
-      <span class="status-item">
-        {{ activeEngineLabel() || 'No engine' }}
-      </span>
-      @if (activeSession()?.cwd || selectedCwd(); as cwd) {
+  @if (showWebChrome()) {
+    <footer class="statusbar">
+      <div class="status-left">
+        <span class="status-item">
+          {{ activeEngineLabel() || 'No engine' }}
+        </span>
+        @if (activeSession()?.cwd || selectedCwd(); as cwd) {
+          <span class="status-sep">·</span>
+          <span class="status-item mono" [title]="cwd">{{ cwd }}</span>
+        }
+      </div>
+      <div class="status-right">
+        <span class="status-item">{{ openTabs().length }} tabs</span>
         <span class="status-sep">·</span>
-        <span class="status-item mono" [title]="cwd">{{ cwd }}</span>
-      }
-    </div>
-    <div class="status-right">
-      <span class="status-item">{{ openTabs().length }} tabs</span>
-      <span class="status-sep">·</span>
-      <span class="status-item">{{ sessions().length }} sessions</span>
-    </div>
-  </footer>
+        <span class="status-item">{{ sessions().length }} sessions</span>
+      </div>
+    </footer>
+  }
 
   @if (previewingImage(); as img) {
     <div

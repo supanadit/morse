@@ -90,6 +90,61 @@
   object-fit: cover;
 }
 
+.msg-file-chip-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.msg-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  font-family: var(--morse-font-mono);
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: default;
+}
+
+.msg-file-chip.expandable {
+  cursor: pointer;
+}
+
+.msg-file-chip.expandable:hover,
+.msg-file-chip.expanded {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.msg-file-icon {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.msg-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msg-file-preview {
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-chrome);
+  font-size: 12px;
+  max-height: 260px;
+  overflow: auto;
+}
+
 .image-lightbox {
   position: fixed;
   inset: 0;
@@ -260,11 +315,76 @@
   color: var(--text-muted);
 }
 
+.vscode-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  background: var(--surface-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.vscode-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vscode-bar-btn:hover,
+.vscode-bar-btn.active {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.vscode-bar-count {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.vscode-bar-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.vscode-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
 .shell {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
   overflow: hidden;
+}
+
+.sidebar-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  border: 0;
+  padding: 0;
+  background: rgb(0 0 0 / 45%);
+  cursor: default;
 }
 
 .sidebar-pane {
@@ -273,6 +393,18 @@
   height: 100%;
   min-width: 200px;
   max-width: 480px;
+}
+
+.sidebar-pane.drawer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 40;
+  width: min(86%, 300px);
+  min-width: 0;
+  max-width: 320px;
+  box-shadow: 8px 0 28px rgb(0 0 0 / 45%);
 }
 
 .sidebar-resize-handle {
