@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import type {
   EngineCapabilities,
   EngineSession,
@@ -75,6 +76,68 @@ export class EngineOpenCode extends AcpEngine {
     sessionId: string,
   ): Promise<EngineSessionHistory | undefined> {
     return readOpenCodeSessionHistory(sessionId);
+  }
+
+  override async revertSession(
+    sessionId: string,
+    messageId: string,
+    cwd: string,
+  ): Promise<void> {
+    const encoded = encodeURIComponent(sessionId);
+    const body = JSON.stringify({ messageID: messageId });
+    const dataArg =
+      process.platform === 'win32'
+        ? `"${body.replace(/"/g, '\\"')}"`
+        : body;
+
+    await this.runOpenCodeApi(
+      ['api', 'POST', `/api/session/${encoded}/revert/stage`, '-d', dataArg],
+      cwd,
+    );
+    try {
+      await this.runOpenCodeApi(
+        ['api', 'POST', `/api/session/${encoded}/revert/commit`],
+        cwd,
+      );
+    } catch (error) {
+      await this.runOpenCodeApi(
+        ['api', 'DELETE', `/api/session/${encoded}/revert`],
+        cwd,
+      ).catch(() => {});
+      throw error;
+    }
+  }
+
+  private runOpenCodeApi(args: string[], cwd: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const child = spawn(this.executableCommand, args, {
+        cwd,
+        env: this.executableEnv ?? process.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        ...(process.platform === 'win32' ? { shell: true } : {}),
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout?.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString('utf8');
+      });
+      child.stderr?.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf8');
+      });
+      child.once('error', reject);
+      child.once('exit', (code) => {
+        if (code === 0) {
+          resolve(stdout);
+          return;
+        }
+        const detail = (stderr || stdout).trim();
+        reject(
+          new Error(
+            detail || `opencode ${args.join(' ')} exited with code ${code ?? 'null'}`,
+          ),
+        );
+      });
+    });
   }
 }
 

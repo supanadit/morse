@@ -1627,8 +1627,7 @@ export class App implements OnInit, OnDestroy {
     if (this.streaming() || this.messageActionBusyId() !== null) {
       return false;
     }
-    const caps = this.activeEngineCapabilities();
-    return caps?.messageEdit === true || caps?.messageFork === true;
+    return this.activeEngineCapabilities()?.messageEdit === true;
   }
 
   protected canForkUserMessage(): boolean {

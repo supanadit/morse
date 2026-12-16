@@ -857,8 +857,9 @@ describe('SessionsService', () => {
     expect(forked.session.messages.map((m) => m.id)).not.toContain(secondMsg.id);
   });
 
-  it('edits a user message by forking before it and sending the updated prompt', async () => {
-    class EditableForkEngine extends FakeEngine {
+  it('edits a user message in place by reverting at that message and replacing subsequent turns', async () => {
+    const reverted: Array<{ sessionId: string; messageId: string }> = [];
+    class InPlaceEditableEngine extends FakeEngine {
       override readonly capabilities = {
         streaming: true,
         modes: false,
@@ -869,16 +870,16 @@ describe('SessionsService', () => {
         multiPhase: false,
       };
 
-      override async forkSession(
-        _sessionId: string,
-        cwd: string,
-      ) {
-        return new FakeSession('sess-edited', cwd, this);
+      override async revertSession(
+        sessionId: string,
+        messageId: string,
+      ): Promise<void> {
+        reverted.push({ sessionId, messageId });
       }
     }
 
     const service = new SessionsService(
-      createFakeEnginesService(new EditableForkEngine()),
+      createFakeEnginesService(new InPlaceEditableEngine()),
       new InMemorySessionStore(),
     );
     const created = await service.createSession({
@@ -886,20 +887,63 @@ describe('SessionsService', () => {
       cwd: '/tmp/workspace',
     });
 
-    const firstMsg = await service.sendPrompt(created.id, { text: 'original prompt' });
+    const firstMsg = await service.sendPrompt(created.id, { text: 'first prompt' });
+    await new Promise((r) => setTimeout(r, 15));
+    const secondMsg = await service.sendPrompt(created.id, { text: 'second prompt' });
+    await new Promise((r) => setTimeout(r, 15));
+    await service.sendPrompt(created.id, { text: 'third prompt' });
     await new Promise((r) => setTimeout(r, 15));
 
     const edited = await service.editMessage(created.id, {
-      messageId: firstMsg.id,
-      text: 'edited prompt',
+      messageId: secondMsg.id,
+      text: 'edited second prompt',
     });
     await new Promise((r) => setTimeout(r, 15));
 
-    const detail = await service.getSession(edited.session.id);
-    expect(detail.parentId).toBe(created.id);
-    expect(detail.origin).toBe('edit');
-    expect(detail.messages[0]?.role).toBe('user');
-    expect(detail.messages[0]?.text).toBe('edited prompt');
+    expect(edited.session.id).toBe(created.id);
+    expect(reverted).toEqual([
+      { sessionId: created.engineSessionId, messageId: secondMsg.id },
+    ]);
+
+    const detail = await service.getSession(created.id);
+    expect(detail.parentId).toBeUndefined();
+    expect(detail.origin).toBeUndefined();
+    const userTexts = detail.messages
+      .filter((m) => m.role === 'user')
+      .map((m) => m.text);
+    expect(userTexts).toEqual([firstMsg.text, 'edited second prompt']);
+  });
+
+  it('rejects editMessage when the engine does not support in-place editing', async () => {
+    class ForkOnlyEngine extends FakeEngine {
+      override readonly capabilities = {
+        streaming: true,
+        modes: false,
+        models: true,
+        resume: true,
+        messageEdit: false,
+        messageFork: true,
+        multiPhase: false,
+      };
+    }
+
+    const service = new SessionsService(
+      createFakeEnginesService(new ForkOnlyEngine()),
+      new InMemorySessionStore(),
+    );
+    const created = await service.createSession({
+      engineId: 'fake',
+      cwd: '/tmp/workspace',
+    });
+    const firstMsg = await service.sendPrompt(created.id, { text: 'hello' });
+    await new Promise((r) => setTimeout(r, 15));
+
+    await expect(
+      service.editMessage(created.id, {
+        messageId: firstMsg.id,
+        text: 'updated',
+      }),
+    ).rejects.toThrow('does not support in-place message editing');
   });
 
   it('rejects sendPrompt on read-only subagent sessions', async () => {

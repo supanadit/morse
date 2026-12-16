@@ -38,6 +38,14 @@ export abstract class AcpEngine extends EngineCLI {
     super();
   }
 
+  protected get executableCommand(): string {
+    return this.options.executablePath ?? this.command;
+  }
+
+  protected get executableEnv(): NodeJS.ProcessEnv | undefined {
+    return this.options.env ?? this.buildEnv();
+  }
+
   override async start(): Promise<void> {
     if (this.client?.isRunning) {
       return;

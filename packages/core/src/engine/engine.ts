@@ -67,6 +67,12 @@ export abstract class Engine implements EngineDescriptor {
     options?: EngineSessionForkOptions,
   ): Promise<EngineSession>;
 
+  revertSession?(
+    sessionId: string,
+    messageId: string,
+    cwd: string,
+  ): Promise<void>;
+
   deleteSession?(sessionId: string): Promise<void>;
 
   /**

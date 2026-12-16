@@ -434,26 +434,96 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     const text = dto.text?.trim() ?? '';
 
     const managed = await this.ensureHotSession(id);
-    await this.refreshHotSessionFromDisk(managed);
-    const target = managed.messages.find(
+    if (managed.record.subagent === true) {
+      throw new BadRequestException('Subagent sessions are read-only.');
+    }
+    if (managed.streaming) {
+      throw new BadRequestException(
+        'A turn is already running in this session.',
+      );
+    }
+
+    const engine = await this.enginesService.getOrStartEngine(
+      managed.record.engineRef.engine,
+    );
+    if (
+      !engine.capabilities.messageEdit ||
+      typeof engine.revertSession !== 'function'
+    ) {
+      throw new BadRequestException(
+        `${engine.name} does not support in-place message editing.`,
+      );
+    }
+
+    const preRefreshIdx = managed.messages.findIndex(
       (msg) => msg.id === messageId && msg.role === 'user',
     );
-    if (!target) {
+    const userOrdinal =
+      preRefreshIdx >= 0
+        ? managed.messages
+            .slice(0, preRefreshIdx + 1)
+            .filter((m) => m.role === 'user').length - 1
+        : -1;
+
+    await this.refreshHotSessionFromDisk(managed);
+
+    let targetIndex = managed.messages.findIndex(
+      (msg) => msg.id === messageId && msg.role === 'user',
+    );
+    if (targetIndex === -1 && userOrdinal >= 0) {
+      let seenUsers = 0;
+      targetIndex = managed.messages.findIndex((msg) => {
+        if (msg.role !== 'user') return false;
+        const match = seenUsers === userOrdinal;
+        seenUsers += 1;
+        return match;
+      });
+    }
+    if (targetIndex === -1) {
       throw new NotFoundException(`User message not found: ${messageId}`);
     }
+
+    const target = managed.messages[targetIndex]!;
     if (!text && !(target.attachments?.length)) {
       throw new BadRequestException('text is required');
     }
 
-    const forked = await this.forkMessage(id, { messageId }, 'edit');
-    await this.sendPrompt(forked.session.id, {
+    const cwd = managed.record.cwd || process.cwd();
+    try {
+      await engine.revertSession(
+        managed.record.engineRef.sessionId,
+        target.id,
+        cwd,
+      );
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      throw new BadRequestException(`Failed to edit message: ${msg}`);
+    }
+
+    managed.messages.splice(targetIndex);
+    managed.record.messageCount = managed.messages.length;
+    managed.record.updatedAt = Date.now();
+    await this.store.write(managed.record);
+
+    if (engine.capabilities.resume) {
+      try {
+        managed.engineSession = await engine.loadSession(
+          managed.record.engineRef.sessionId,
+          cwd,
+        );
+      } catch {
+        // Ignore reload errors; sendPrompt will still run against the session.
+      }
+    }
+
+    await this.sendPrompt(id, {
       text,
-      ...(forked.seedAttachments
-        ? { attachments: forked.seedAttachments }
+      ...(target.attachments?.length
+        ? { attachments: structuredClone(target.attachments) }
         : {}),
     });
     return {
-      session: await this.getSession(forked.session.id),
+      session: await this.getSession(id),
     };
   }
 
