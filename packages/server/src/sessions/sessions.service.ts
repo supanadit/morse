@@ -535,15 +535,11 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     managed.record.updatedAt = Date.now();
     await this.store.write(managed.record);
 
-    if (engine.capabilities.resume) {
-      try {
-        managed.engineSession = await engine.loadSession(
-          managed.record.engineRef.sessionId,
-          cwd,
-        );
-      } catch {
-        // Ignore reload errors; sendPrompt will still run against the session.
-      }
+    managed.unsubscribe();
+    managed.unsubscribe = () => {};
+    if (managed.engineSession) {
+      await managed.engineSession.close().catch(() => {});
+      managed.engineSession = undefined;
     }
 
     await this.sendPrompt(id, {
