@@ -772,4 +772,64 @@ describe('App', () => {
     ) as HTMLTextAreaElement;
     expect(composerTa.value).toBe('Hello **world** with `code`');
   });
+
+  it('opens the keys dialog with the catalog and Ctrl+Alt+R opens the thinking picker', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('.session-item') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    // "?" opens the catalog-driven help
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: '?',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    fixture.detectChanges();
+
+    expect(el.querySelector('.keys-grid')).not.toBeNull();
+    const titles = Array.from(el.querySelectorAll('.keys-group-title')).map(
+      (n) => n.textContent,
+    );
+    expect(titles).toContain('Session');
+    expect(titles).toContain('Model');
+    const kbds = Array.from(el.querySelectorAll('.keys-grid kbd')).map(
+      (n) => n.textContent,
+    );
+    expect(kbds).toContain('Ctrl+Alt+R');
+    expect(kbds).not.toContain('Ctrl+Alt+T');
+
+    // Escape closes it
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    fixture.detectChanges();
+    expect(el.querySelector('.keys-grid')).toBeNull();
+
+    // Ctrl+Alt+R opens the thinking picker
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'r',
+        ctrlKey: true,
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    fixture.detectChanges();
+    expect(el.querySelectorAll('app-ui-dropdown')!.length).toBe(3);
+  });
 });

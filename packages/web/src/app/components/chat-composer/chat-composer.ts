@@ -101,6 +101,8 @@ export class ChatComposer {
   private readonly fileInputRef =
     viewChild<ElementRef<HTMLInputElement>>('fileInput');
   private readonly modelDropdownRef = viewChild<UiDropdown>('modelDropdown');
+  private readonly thinkingDropdownRef =
+    viewChild<UiDropdown>('thinkingDropdown');
 
   readonly engines = input<EngineInfo[]>([]);
   readonly selectedEngineId = input<string | null>(null);
@@ -505,7 +507,7 @@ export class ChatComposer {
         return;
       case 'model': {
         if (!arg) {
-          this.modelDropdownRef()?.openMenu();
+          this.openModelPicker();
           return;
         }
         const q = arg.toLowerCase();
@@ -536,6 +538,7 @@ export class ChatComposer {
           return;
         }
         if (!arg) {
+          this.openThinkingPicker();
           this.composerNotice.set(
             `Available thinking levels: ${levels.map((l) => l.label).join(', ')}. Use /thinking <level>.`,
           );
@@ -647,6 +650,16 @@ export class ChatComposer {
       event.preventDefault();
       this.send();
     }
+  }
+
+  /** Keyboard/shortcut entry: open (or close, if open) the model chooser. */
+  openModelPicker(): void {
+    this.modelDropdownRef()?.openMenu();
+  }
+
+  /** Keyboard/shortcut entry: open (or close, if open) the thinking chooser. */
+  openThinkingPicker(): void {
+    this.thinkingDropdownRef()?.openMenu();
   }
 
   protected toggleFolded(): void {

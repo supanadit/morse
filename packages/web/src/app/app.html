@@ -774,11 +774,22 @@
           </button>
         </div>
         <div class="modal-body keys-grid">
-          <div class="key-row"><kbd>Enter</kbd><span>Send prompt / pick slash command</span></div>
-          <div class="key-row"><kbd>Shift+Enter</kbd><span>New line in composer</span></div>
-          <div class="key-row"><kbd>Ctrl+K</kbd><span>Search sessions or projects</span></div>
-          <div class="key-row"><kbd>/</kbd><span>Open slash command palette</span></div>
-          <div class="key-row"><kbd>Esc</kbd><span>Close palette or modal</span></div>
+          @for (group of shortcutGroups(); track group.name) {
+            <div class="keys-group">
+              <span class="keys-group-title">{{ group.name }}</span>
+              @for (row of group.rows; track row.id) {
+                <div
+                  class="key-row"
+                  [class.key-unavailable]="row.available === false"
+                  [title]="row.detail"
+                >
+                  <span class="key-label">{{ row.label }}</span>
+                  <kbd>{{ row.keys }}</kbd>
+                </div>
+              }
+            </div>
+          }
+          <div class="keys-foot">Esc closes ·</div>
         </div>
       </div>
     </div>

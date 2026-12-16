@@ -122,11 +122,25 @@ export class UiDropdown {
   }
 
   openMenu(): void {
-    if (this.disabled() || this.open()) {
+    if (this.disabled()) {
+      return;
+    }
+    if (this.open()) {
+      this.closeMenu();
       return;
     }
     this.filter.set('');
     this.open.set(true);
+  }
+
+  /** Whether the menu is currently open. */
+  isOpen(): boolean {
+    return this.open();
+  }
+
+  /** Closes without emitting a value change. */
+  closeMenu(): void {
+    this.close();
   }
 
   protected toggle(): void {

@@ -501,6 +501,7 @@
 
           @if (thinkingOptions().length > 0) {
             <app-ui-dropdown
+              #thinkingDropdown
               prefix="✦"
               [options]="thinkingOptions()"
               [value]="selectedThinking()"

@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   HostListener,
   type ElementRef,
   OnDestroy,
@@ -54,6 +55,15 @@ import {
   MorseApiService,
   type GlobalSessionEvent,
 } from './services/morse-api.service';
+import { ShortcutService } from './services/shortcut.service';
+import { ShortcutKeys } from './services/shortcut-keys';
+import {
+  SHORTCUTS,
+  bindingLabel,
+  isManagedShortcut,
+  type ShortcutGroup,
+  type ShortcutId,
+} from './services/shortcuts.catalog';
 import { VsCodeBridgeService } from './services/vscode-bridge.service';
 import {
   formatTurnPreview,
@@ -106,6 +116,7 @@ export type OpenTab = SessionTabItem;
 export class App implements OnInit, OnDestroy {
   private readonly api = inject(MorseApiService);
   private readonly vscode = inject(VsCodeBridgeService);
+  private readonly shortcuts = inject(ShortcutService);
   private unsubscribeStream?: () => void;
   private unsubscribeGlobalEvents?: () => void;
   private readonly vscodeDisposables: Array<() => void> = [];
@@ -123,6 +134,52 @@ export class App implements OnInit, OnDestroy {
   protected readonly transcriptBottomPad = signal(216);
 
   constructor() {
+    inject(ShortcutKeys).setModalState({
+      modalOpen: () => this.anyModalOpen(),
+      shortcutsOpen: () => this.keysModalOpen(),
+    });
+    const unbind = [
+      this.shortcuts.bind(
+        'session.new',
+        () => this.openProjectPicker(),
+      ),
+      this.shortcuts.bind(
+        'session.search',
+        () => this.focusSearch(),
+      ),
+      this.shortcuts.bind(
+        'model.pick',
+        () => this.composerRef()?.openModelPicker(),
+        () =>
+          !this.composerDisabled() &&
+          !this.loadingEngines() &&
+          !this.loadingModels(),
+      ),
+      this.shortcuts.bind(
+        'thinking.pick',
+        () => this.composerRef()?.openThinkingPicker(),
+        () =>
+          !this.composerDisabled() &&
+          this.thinkingLevels().length > 0 &&
+          !this.loadingModels(),
+      ),
+      this.shortcuts.bind(
+        'context.compact',
+        () => this.onCompactRequest(),
+        () => this.activeSession() !== null,
+      ),
+      this.shortcuts.bind('help.shortcuts', () =>
+        this.keysModalOpen()
+          ? this.closeKeysModal()
+          : this.openKeysModal(),
+      ),
+    ];
+    inject(DestroyRef).onDestroy(() => {
+      for (const off of unbind) {
+        off();
+      }
+    });
+
     effect((onCleanup) => {
       const dockEl = this.floatingDockRef()?.nativeElement;
       if (!dockEl) return;
@@ -494,23 +551,71 @@ export class App implements OnInit, OnDestroy {
 
   @HostListener('window:keydown', ['$event'])
   protected onGlobalKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Escape') {
-      if (this.previewingImage()) {
-        event.preventDefault();
-        this.closeImagePreview();
-        return;
-      }
-      if (this.isVsCode && this.sidebarOpen()) {
-        event.preventDefault();
-        this.closeSidebarDrawer();
-        return;
-      }
+    if (event.key !== 'Escape') {
+      return;
     }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+    if (this.keysModalOpen()) {
       event.preventDefault();
-      this.focusSearch();
+      this.closeKeysModal();
+      return;
+    }
+    if (this.previewingImage()) {
+      event.preventDefault();
+      this.closeImagePreview();
+      return;
+    }
+    if (this.isVsCode && this.sidebarOpen()) {
+      event.preventDefault();
+      this.closeSidebarDrawer();
     }
   }
+
+  /** Any modal up? The registry stands down while one is open. */
+  protected anyModalOpen(): boolean {
+    return (
+      this.keysModalOpen() ||
+      this.projectPickerOpen() ||
+      this.previewingImage() !== null ||
+      this.compactConfirm() !== null
+    );
+  }
+
+  /** The keys help, grouped and labelled from the same catalog the keys use. */
+  protected readonly shortcutGroups = computed<
+    Array<{
+      name: ShortcutGroup;
+      rows: Array<{
+        id: ShortcutId;
+        label: string;
+        detail: string;
+        keys: string;
+        available: boolean | undefined;
+      }>;
+    }>
+  >(() => {
+    const availability = this.shortcuts.available();
+    const groups = new Map<ShortcutGroup, Array<{
+      id: ShortcutId;
+      label: string;
+      detail: string;
+      keys: string;
+      available: boolean | undefined;
+    }>>();
+    for (const spec of SHORTCUTS) {
+      const rows = groups.get(spec.group) ?? [];
+      rows.push({
+        id: spec.id,
+        label: spec.label,
+        detail: spec.detail,
+        keys: isManagedShortcut(spec) ? bindingLabel(spec.binding) : spec.keys,
+        available: isManagedShortcut(spec)
+          ? availability.get(spec.id) === true
+          : undefined,
+      });
+      groups.set(spec.group, rows);
+    }
+    return [...groups].map(([name, rows]) => ({ name, rows }));
+  });
 
   private lastStreamEventAt = 0;
   private streamWatchdogTimer: ReturnType<typeof setInterval> | null = null;
