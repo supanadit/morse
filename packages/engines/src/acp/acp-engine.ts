@@ -43,7 +43,8 @@ export abstract class AcpEngine extends EngineCLI {
   }
 
   protected get executableEnv(): NodeJS.ProcessEnv | undefined {
-    return this.options.env ?? this.buildEnv();
+    const baseEnv = this.options.env ?? process.env;
+    return this.buildEnv(baseEnv) ?? this.options.env;
   }
 
   override async start(): Promise<void> {
@@ -54,7 +55,7 @@ export abstract class AcpEngine extends EngineCLI {
     const client = new AcpClient({
       command: this.options.executablePath ?? this.command,
       args: this.args,
-      env: this.options.env ?? this.buildEnv(),
+      env: this.executableEnv,
     });
 
     this.unsubscribeUpdates = client.onNotification(
@@ -174,7 +175,9 @@ export abstract class AcpEngine extends EngineCLI {
     };
   }
 
-  protected buildEnv(): NodeJS.ProcessEnv | undefined {
+  protected buildEnv(
+    _baseEnv: NodeJS.ProcessEnv,
+  ): NodeJS.ProcessEnv | undefined {
     return undefined;
   }
 

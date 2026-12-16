@@ -22,10 +22,18 @@ export { EngineAntigravity } from './engines/antigravity.js';
 export { EngineOpenCode } from './engines/opencode.js';
 export { EnginePi } from './engines/pi.js';
 
-export function createDefaultEngines(): EngineRegistry {
+export interface DefaultEnginesOptions {
+  env?: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv | undefined);
+}
+
+export function createDefaultEngines(
+  options?: DefaultEnginesOptions,
+): EngineRegistry {
+  const resolveEnv = () =>
+    typeof options?.env === 'function' ? options.env() : options?.env;
   const registry = new EngineRegistry();
-  registry.register('opencode', () => new EngineOpenCode());
-  registry.register('agy', () => new EngineAntigravity());
-  registry.register('pi', () => new EnginePi());
+  registry.register('opencode', () => new EngineOpenCode({ env: resolveEnv() }));
+  registry.register('agy', () => new EngineAntigravity({ env: resolveEnv() }));
+  registry.register('pi', () => new EnginePi({ env: resolveEnv() }));
   return registry;
 }

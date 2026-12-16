@@ -24,6 +24,7 @@ export interface EnginesRuntimeOptions {
   registry?: EngineRegistry;
   discovery?: CliEngineDiscoveryBatch;
   defaultCwd?: () => string;
+  engineEnv?: () => NodeJS.ProcessEnv | undefined;
 }
 
 export class EnginesRuntime {
@@ -44,7 +45,11 @@ export class EnginesRuntime {
   private static readonly MODEL_CACHE_TTL_MS = 60_000;
 
   constructor(options?: EnginesRuntimeOptions) {
-    this.registry = options?.registry ?? createDefaultEngines();
+    this.registry =
+      options?.registry ??
+      createDefaultEngines(
+        options?.engineEnv ? { env: options.engineEnv } : undefined,
+      );
     this.discovery = options?.discovery ?? new CliEngineDiscoveryBatch();
     this.defaultCwd = options?.defaultCwd ?? (() => process.cwd());
   }

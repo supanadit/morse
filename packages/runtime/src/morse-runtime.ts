@@ -22,6 +22,7 @@ export interface MorseRuntimeOptions {
   logger?: RuntimeLogger;
   defaultCwd?: () => string;
   workspaceRoots?: () => readonly string[];
+  engineEnv?: () => NodeJS.ProcessEnv | undefined;
 }
 
 export class MorseRuntime {
@@ -37,6 +38,7 @@ export class MorseRuntime {
       registry: options?.registry,
       discovery: options?.discovery,
       defaultCwd: this.defaultCwd,
+      engineEnv: options?.engineEnv,
     });
     this.sessions = new SessionsRuntime(this.engines, {
       store: options?.store,

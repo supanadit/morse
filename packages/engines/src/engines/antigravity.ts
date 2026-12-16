@@ -21,15 +21,17 @@ export class EngineAntigravity extends AcpEngine {
     promptMedia: { image: true, audio: true, video: false },
   };
 
-  protected override buildEnv(): NodeJS.ProcessEnv | undefined {
+  protected override buildEnv(
+    baseEnv: NodeJS.ProcessEnv,
+  ): NodeJS.ProcessEnv | undefined {
     if (
-      !process.env['SSH_CONNECTION'] &&
-      !process.env['SSH_CLIENT'] &&
-      !process.env['SSH_TTY']
+      !baseEnv['SSH_CONNECTION'] &&
+      !baseEnv['SSH_CLIENT'] &&
+      !baseEnv['SSH_TTY']
     ) {
       return undefined;
     }
-    const env = { ...process.env };
+    const env = { ...baseEnv };
     delete env['SSH_CONNECTION'];
     delete env['SSH_CLIENT'];
     delete env['SSH_TTY'];

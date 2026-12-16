@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { MorseRuntime } from '@morse/runtime';
 import { readPrimaryWorkspaceCwd, readWorkspaceRoots } from './host/config';
+import { resolveEngineEnv } from './host/env';
 import { OutputChannelLogger } from './host/logger';
 import {
   SelectionPreviewTracker,
@@ -62,6 +63,7 @@ async function startHost(
       logger,
       defaultCwd: readPrimaryWorkspaceCwd,
       workspaceRoots: readWorkspaceRoots,
+      engineEnv: () => resolveEngineEnv(logger),
     });
     activeRuntime = runtime;
     runtime.init();

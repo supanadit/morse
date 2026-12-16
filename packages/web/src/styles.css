@@ -135,6 +135,9 @@ body {
   background: rgb(255 255 255 / 8%);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 .md-code-block {
@@ -275,7 +278,6 @@ body {
   border: 1px solid var(--border-subtle);
   overflow-x: auto;
   background: rgb(255 255 255 / 1.5%);
-  scrollbar-gutter: stable;
 }
 
 .md-table {
@@ -294,7 +296,7 @@ body {
   text-align: left;
   vertical-align: top;
   word-break: normal;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   border-right: 1px solid var(--border-subtle);
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -320,23 +322,74 @@ body {
 }
 
 .md-table .md-inline-code {
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.md-table .md-file-chip {
+  max-width: 100%;
+}
+
+.md-table .md-file-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Override VS Code webview's injected `html { scrollbar-color }` so Chromium
+   keeps using our thin custom ::-webkit-scrollbar instead of native OS bars. */
+html,
+body,
+* {
+  scrollbar-width: auto !important;
+  scrollbar-color: auto !important;
 }
 
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 ::-webkit-scrollbar-thumb {
-  background: rgb(255 255 255 / 12%);
-  border-radius: 3px;
+  background: transparent;
+  border-radius: 999px;
+}
+
+.is-scrolling::-webkit-scrollbar-thumb {
+  background: var(--vscode-scrollbarSlider-background, rgb(255 255 255 / 16%));
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgb(255 255 255 / 22%);
+  background: var(--vscode-scrollbarSlider-hoverBackground, rgb(255 255 255 / 28%));
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: var(--vscode-scrollbarSlider-activeBackground, rgb(255 255 255 / 38%));
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  html,
+  body,
+  * {
+    scrollbar-width: thin !important;
+    scrollbar-color: transparent transparent !important;
+  }
+
+  .is-scrolling {
+    scrollbar-color: rgb(255 255 255 / 18%) transparent !important;
+  }
 }
