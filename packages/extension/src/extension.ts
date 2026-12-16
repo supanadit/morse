@@ -7,6 +7,7 @@ import {
   SelectionPreviewTracker,
   captureActiveSelection,
 } from './host/selection';
+import { registerSelectionActions } from './host/selection-actions';
 import {
   CHAT_VIEW_ID,
   ChatSidebarProvider,
@@ -93,6 +94,7 @@ async function startHost(
       sidebar,
       tabManager,
       selectionTracker,
+      registerSelectionActions(),
       vscode.window.registerWebviewViewProvider(CHAT_VIEW_ID, sidebar, {
         webviewOptions: { retainContextWhenHidden: true },
       }),

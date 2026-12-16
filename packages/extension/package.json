@@ -34,6 +34,7 @@
     "ai"
   ],
   "activationEvents": [
+    "onStartupFinished",
     "onView:morse.chat",
     "onWebviewPanel:morse.sessionTab"
   ],
@@ -122,6 +123,14 @@
         }
       ]
     },
+    "keybindings": [
+      {
+        "command": "morse.attachSelection",
+        "key": "ctrl+alt+m",
+        "mac": "cmd+alt+m",
+        "when": "editorTextFocus && editorHasSelection"
+      }
+    ],
     "configuration": {
       "title": "Morse",
       "properties": {
