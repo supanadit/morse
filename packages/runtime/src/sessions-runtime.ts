@@ -1705,7 +1705,7 @@ export class SessionsRuntime {
       if (msg.role === 'user') {
         turns.push({
           id: msg.id,
-          text: msg.text.slice(0, 160),
+          text: formatTurnPreview(msg.text, msg.attachments),
           messageIndex: idx,
         });
       }
@@ -2901,6 +2901,86 @@ function extractToolLabel(payload: unknown): string | undefined {
   const record = payload as Record<string, unknown>;
   const label = record['title'] ?? record['name'] ?? record['kind'];
   return typeof label === 'string' && label.trim() ? label.trim() : undefined;
+}
+
+const TURN_ATTACHED_TAG_RE =
+  /<attached_[a-z_]+\b([^>]*?)(?:\/>|>([\s\S]*?)<\/attached_[a-z_]+>)/gi;
+const TURN_TRUNCATED_ATTACHED_TAG_RE = /<attached_[a-z_]+\b[^>]*$/i;
+const TURN_DISPLAY_BADGE_RE = /`📎\s+([^`]+)`/g;
+const TURN_LEADING_BADGES_RE = /^(?:`📎\s+[^`]+`\s*)+/;
+
+function shortAttachmentLabel(name: string): string {
+  const normalized = name.replace(/\\/g, '/').trim();
+  const slash = normalized.lastIndexOf('/');
+  return slash >= 0 ? normalized.slice(slash + 1) : normalized;
+}
+
+function formatTurnPreview(
+  rawText: string,
+  attachments?: readonly PromptAttachment[],
+): string {
+  const fileNames: string[] = [];
+  const seenFiles = new Set<string>();
+  let imageCount = 0;
+
+  for (const att of attachments ?? []) {
+    if (att.mimeType.startsWith('image/')) {
+      imageCount += 1;
+    } else if (att.name && !seenFiles.has(att.name)) {
+      seenFiles.add(att.name);
+      fileNames.push(att.name);
+    }
+  }
+
+  let cleaned = (rawText ?? '').replace(
+    TURN_ATTACHED_TAG_RE,
+    (_full, rawAttrs: string) => {
+      const nameMatch = /name="([^"]*)"/i.exec(rawAttrs);
+      const name = nameMatch?.[1]?.trim();
+      if (name && !seenFiles.has(name)) {
+        seenFiles.add(name);
+        fileNames.push(name);
+      }
+      return ' ';
+    },
+  );
+
+  cleaned = cleaned.replace(TURN_TRUNCATED_ATTACHED_TAG_RE, ' ');
+
+  const leadingBadges = TURN_LEADING_BADGES_RE.exec(cleaned.trimStart());
+  if (leadingBadges) {
+    for (const match of leadingBadges[0].matchAll(TURN_DISPLAY_BADGE_RE)) {
+      const name = match[1]?.trim();
+      if (name && !seenFiles.has(name)) {
+        seenFiles.add(name);
+        fileNames.push(name);
+      }
+    }
+    cleaned = cleaned.trimStart().slice(leadingBadges[0].length);
+  }
+
+  cleaned = cleaned.replace(/\s+/g, ' ').trim();
+  if (cleaned) {
+    return cleaned.slice(0, 160);
+  }
+
+  const parts: string[] = [];
+  if (imageCount > 0) {
+    parts.push(imageCount === 1 ? '1 image' : `${imageCount} images`);
+  }
+  if (fileNames.length === 1 && imageCount === 0) {
+    parts.push(shortAttachmentLabel(fileNames[0]!));
+  } else if (fileNames.length > 1 && imageCount === 0) {
+    parts.push(
+      `${shortAttachmentLabel(fileNames[0]!)} +${fileNames.length - 1}`,
+    );
+  } else if (fileNames.length > 0) {
+    parts.push(
+      fileNames.length === 1 ? '1 file' : `${fileNames.length} files`,
+    );
+  }
+
+  return parts.join(', ').slice(0, 160);
 }
 
 function formatDisplayPrompt(

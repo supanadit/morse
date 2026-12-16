@@ -52,6 +52,7 @@ import {
 } from './services/morse-api.service';
 import { VsCodeBridgeService } from './services/vscode-bridge.service';
 import {
+  formatTurnPreview,
   parseUserMessage,
   type ParsedFileChip,
   type ParsedUserMessage,
@@ -232,11 +233,23 @@ export class App implements OnInit, OnDestroy {
     const session = this.activeSession();
     if (!session) return [];
     if (session.turns && session.turns.length > 0) {
-      return session.turns.map((t) => ({ id: t.id, text: t.text }));
+      const msgById = new Map(session.messages.map((m) => [m.id, m]));
+      return session.turns.map((t) => {
+        const msg = msgById.get(t.id);
+        return {
+          id: t.id,
+          text: msg
+            ? formatTurnPreview(msg.text, msg.attachments)
+            : formatTurnPreview(t.text),
+        };
+      });
     }
     return session.messages
       .filter((m) => m.role === 'user')
-      .map((m) => ({ id: m.id, text: m.text }));
+      .map((m) => ({
+        id: m.id,
+        text: formatTurnPreview(m.text, m.attachments),
+      }));
   });
 
   protected readonly availableEngineCount = computed(
@@ -1069,7 +1082,7 @@ export class App implements OnInit, OnDestroy {
           turns: [
             {
               id: optimisticUserMessage.id,
-              text: optimisticText.slice(0, 160),
+              text: formatTurnPreview(optimisticText, payload.attachments),
               messageIndex: 0,
             },
           ],
@@ -1113,7 +1126,7 @@ export class App implements OnInit, OnDestroy {
           turns: [
             {
               id: optimisticUserMessage.id,
-              text: optimisticText.slice(0, 160),
+              text: formatTurnPreview(optimisticText, payload.attachments),
               messageIndex: 0,
             },
           ],
@@ -2597,16 +2610,20 @@ export class App implements OnInit, OnDestroy {
           : (session.totalMessages ?? session.messages.length) + 1;
 
       let turns = session.turns;
+      const turnPreview =
+        message.role === 'user'
+          ? formatTurnPreview(message.text, message.attachments)
+          : '';
       if (replacedOptimisticId && turns) {
         turns = turns.map((t) =>
           t.id === replacedOptimisticId
-            ? { ...t, id: message.id, text: message.text.slice(0, 160) }
+            ? { ...t, id: message.id, text: turnPreview }
             : t,
         );
       } else if (existingIndex < 0 && message.role === 'user') {
         const nextTurn = {
           id: message.id,
-          text: message.text.slice(0, 160),
+          text: turnPreview,
           messageIndex: (totalMessages ?? messages.length) - 1,
         };
         turns = turns ? [...turns, nextTurn] : [nextTurn];
@@ -2619,7 +2636,7 @@ export class App implements OnInit, OnDestroy {
           (session.title === 'Untitled session' ||
             session.title === 'New Session') &&
           message.role === 'user'
-            ? message.text.slice(0, 64)
+            ? turnPreview.slice(0, 64) || session.title
             : session.title,
         messages,
         totalMessages,

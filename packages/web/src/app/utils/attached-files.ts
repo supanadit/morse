@@ -69,3 +69,88 @@ export function parseUserMessage(message: SessionMessage): ParsedUserMessage {
 
   return { text: cleaned, images, files };
 }
+
+const TURN_ATTACHED_TAG_RE =
+  /<attached_[a-z_]+\b([^>]*?)(?:\/>|>([\s\S]*?)<\/attached_[a-z_]+>)/gi;
+const TURN_TRUNCATED_ATTACHED_TAG_RE = /<attached_[a-z_]+\b[^>]*$/i;
+const TURN_DISPLAY_BADGE_RE = /`📎\s+([^`]+)`/g;
+const TURN_LEADING_BADGES_RE = /^(?:`📎\s+[^`]+`\s*)+/;
+
+function shortAttachmentLabel(name: string): string {
+  const normalized = name.replace(/\\/g, '/').trim();
+  const slash = normalized.lastIndexOf('/');
+  return slash >= 0 ? normalized.slice(slash + 1) : normalized;
+}
+
+/**
+ * Produces a clean, human-readable single-line preview for the turn minimap
+ * and session titles, stripping `<attached_*>` XML tags and leading `📎`
+ * display badges while providing a concise fallback for attachment-only turns.
+ */
+export function formatTurnPreview(
+  rawText: string,
+  attachments?: readonly PromptAttachment[],
+): string {
+  const fileNames: string[] = [];
+  const seenFiles = new Set<string>();
+  let imageCount = 0;
+
+  for (const att of attachments ?? []) {
+    if (att.mimeType.startsWith('image/')) {
+      imageCount += 1;
+    } else if (att.name && !seenFiles.has(att.name)) {
+      seenFiles.add(att.name);
+      fileNames.push(att.name);
+    }
+  }
+
+  let cleaned = (rawText ?? '').replace(
+    TURN_ATTACHED_TAG_RE,
+    (_full, rawAttrs: string) => {
+      const name = readAttr(rawAttrs, 'name')?.trim();
+      if (name && !seenFiles.has(name)) {
+        seenFiles.add(name);
+        fileNames.push(name);
+      }
+      return ' ';
+    },
+  );
+
+  cleaned = cleaned.replace(TURN_TRUNCATED_ATTACHED_TAG_RE, ' ');
+
+  const trimmedStart = cleaned.trimStart();
+  const leadingBadges = TURN_LEADING_BADGES_RE.exec(trimmedStart);
+  if (leadingBadges) {
+    for (const match of leadingBadges[0].matchAll(TURN_DISPLAY_BADGE_RE)) {
+      const name = match[1]?.trim();
+      if (name && !seenFiles.has(name)) {
+        seenFiles.add(name);
+        fileNames.push(name);
+      }
+    }
+    cleaned = trimmedStart.slice(leadingBadges[0].length);
+  }
+
+  cleaned = cleaned.replace(/\s+/g, ' ').trim();
+  if (cleaned) {
+    return cleaned.slice(0, 160);
+  }
+
+  const parts: string[] = [];
+  if (imageCount > 0) {
+    parts.push(imageCount === 1 ? '1 image' : `${imageCount} images`);
+  }
+  if (fileNames.length === 1 && imageCount === 0) {
+    parts.push(shortAttachmentLabel(fileNames[0]!));
+  } else if (fileNames.length > 1 && imageCount === 0) {
+    parts.push(
+      `${shortAttachmentLabel(fileNames[0]!)} +${fileNames.length - 1}`,
+    );
+  } else if (fileNames.length > 0) {
+    parts.push(
+      fileNames.length === 1 ? '1 file' : `${fileNames.length} files`,
+    );
+  }
+
+  return parts.join(', ').slice(0, 160);
+}
