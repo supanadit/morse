@@ -1220,6 +1220,7 @@ export class SessionsRuntime {
     }
 
     await this.store.remove(id);
+    await this.store.markDeleted(id);
     await this.removeSavedUserAttachments(id);
     this.forgetQueue(id);
     this.globalEvents$.next({
@@ -1253,6 +1254,7 @@ export class SessionsRuntime {
         // Best-effort engine delete; always remove from Morse index.
       }
       await this.store.remove(record.id);
+      await this.store.markDeleted(record.id);
       await this.removeSavedUserAttachments(record.id);
       this.forgetQueue(record.id);
       deletedIds.push(record.id);
@@ -1343,6 +1345,7 @@ export class SessionsRuntime {
           store: this.store,
           running: runningIds,
           pruneMissing: false,
+          tombstones: await this.store.tombstones(),
         });
         results.push({
           engineId: info.id,

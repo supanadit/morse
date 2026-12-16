@@ -359,6 +359,13 @@ export interface EditMessageResponse {
   session: SessionDetail;
 }
 
+export interface HostConfirmRequest {
+  message: string;
+  title?: string;
+  confirmLabel?: string;
+  danger?: boolean;
+}
+
 export type HostSurface = 'browser' | 'sidebar' | 'tab';
 
 export interface HostEnvironmentContext {
@@ -386,6 +393,7 @@ export interface EditorSelectionPayload {
 }
 
 export type MorseRpcMethod =
+  | 'host/confirm'
   | 'engines/list'
   | 'engines/models'
   | 'workspace/directories'

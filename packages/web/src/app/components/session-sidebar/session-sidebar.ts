@@ -4,12 +4,14 @@ import {
   HostListener,
   type ElementRef,
   computed,
+  inject,
   input,
   output,
   signal,
   viewChild,
 } from '@angular/core';
 import type { SessionSummary } from '@morse/protocol';
+import { MorseApiService } from '../../services/morse-api.service';
 import {
   canonicalCwdKey,
   normalizeDisplayCwd,
@@ -61,6 +63,8 @@ type SidebarContextMenu =
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class SessionSidebar {
+  private readonly api = inject(MorseApiService);
+
   readonly sessions = input.required<SessionSummary[]>();
   readonly activeSessionId = input<string | null>(null);
   readonly openTabIds = input<string[]>([]);
@@ -368,26 +372,32 @@ export class SessionSidebar {
     this.closeSession.emit(menu.session.id);
   }
 
-  protected onMenuDeleteSession(): void {
+  protected async onMenuDeleteSession(): Promise<void> {
     const menu = this.contextMenu();
     this.contextMenu.set(null);
     if (!menu || menu.kind !== 'session') return;
-    const ok = globalThis.confirm?.(
-      `Delete session "${menu.session.title}"? This cannot be undone.`,
-    );
-    if (ok === false) return;
+    const ok = await this.api.confirmAction({
+      title: 'Delete session',
+      message: `Delete session "${menu.session.title}"? This cannot be undone.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
     this.deleteSession.emit(menu.session.id);
   }
 
-  protected onMenuDeleteProject(): void {
+  protected async onMenuDeleteProject(): Promise<void> {
     const menu = this.contextMenu();
     this.contextMenu.set(null);
     if (!menu || menu.kind !== 'project') return;
     const noun = menu.sessionCount === 1 ? 'session' : 'sessions';
-    const ok = globalThis.confirm?.(
-      `Delete project "${menu.name}" and all ${menu.sessionCount} ${noun}? This cannot be undone.`,
-    );
-    if (ok === false) return;
+    const ok = await this.api.confirmAction({
+      title: 'Delete project',
+      message: `Delete project "${menu.name}" and all ${menu.sessionCount} ${noun}? This cannot be undone.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
     this.deleteProject.emit(menu.cwd === '(No workspace)' ? '' : menu.cwd);
   }
 

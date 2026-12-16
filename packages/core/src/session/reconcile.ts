@@ -18,6 +18,8 @@ export interface ReconcilePlanOptions {
    * `~/.morse/sessions` history.
    */
   pruneMissing?: boolean;
+  /** Ids the user explicitly deleted; engine reports for these are ignored. */
+  tombstones?: ReadonlySet<string>;
   /** Clock override for deterministic tests. */
   nowMs?: number;
 }
@@ -75,6 +77,13 @@ export function planReconcile(
         ? legacyPiByUuid.get(info.sessionId.toLowerCase())
         : undefined);
 
+    if (
+      options.tombstones?.has(directId) === true ||
+      (existing !== undefined && options.tombstones?.has(existing.id) === true)
+    ) {
+      continue;
+    }
+
     const next = toSessionRecord(engineId, info, existing, nowMs);
     present.add(next.id);
 
@@ -114,6 +123,7 @@ export async function reconcileSessions(deps: {
   store: SessionStore;
   running?: ReadonlySet<string>;
   pruneMissing?: boolean;
+  tombstones?: ReadonlySet<string>;
   onProgress?: (done: number, total: number) => void;
 }): Promise<ReconcileResult> {
   const reported = await deps.scan();
@@ -122,6 +132,7 @@ export async function reconcileSessions(deps: {
   const plan = planReconcile(deps.engineId, reported, records, tokens, {
     running: deps.running,
     pruneMissing: deps.pruneMissing,
+    tombstones: deps.tombstones,
   });
 
   const total = plan.upserts.length + plan.removals.length;

@@ -111,6 +111,29 @@ describe('FileSessionStore', () => {
     const afterRemove = new FileSessionStore(dir);
     expect(await afterRemove.list()).toEqual([]);
   });
+
+  it('persists user-deletion tombstones and clears them when the id is written again', async () => {
+    const dir = createTempDir();
+    const store = new FileSessionStore(dir);
+    const id = deriveSessionId({ engine: 'opencode', sessionId: 'ses_gone' });
+
+    await store.markDeleted(id);
+    const reloaded = new FileSessionStore(dir);
+    expect([...(await reloaded.tombstones())]).toEqual([id]);
+
+    const record: MorseSessionRecord = {
+      version: 2,
+      id,
+      title: 'Resurrected',
+      cwd: '/work/a',
+      engineRef: { engine: 'opencode', sessionId: 'ses_gone' },
+      createdAt: 1000,
+      updatedAt: 1000,
+      messageCount: 0,
+    };
+    await reloaded.write(record);
+    expect([...(await new FileSessionStore(dir).tombstones())]).toEqual([]);
+  });
 });
 
 describe('reconcileSessions', () => {
@@ -262,5 +285,42 @@ describe('reconcileSessions', () => {
       subagent: true,
       origin: 'subagent',
     });
+  });
+
+  it('skips engine reports for sessions the user explicitly deleted', async () => {
+    const store = new InMemorySessionStore();
+    const deletedId = deriveSessionId({
+      engine: 'opencode',
+      sessionId: 'ses_deleted',
+    });
+    const keptId = deriveSessionId({
+      engine: 'opencode',
+      sessionId: 'ses_kept',
+    });
+    await store.markDeleted(deletedId);
+
+    const result = await reconcileSessions({
+      engineId: 'opencode',
+      store,
+      tombstones: await store.tombstones(),
+      scan: async () => [
+        {
+          sessionId: 'ses_deleted',
+          cwd: '/work/a',
+          title: 'Deleted',
+          updatedAt: '2026-12-10T10:00:00.000Z',
+        },
+        {
+          sessionId: 'ses_kept',
+          cwd: '/work/a',
+          title: 'Kept',
+          updatedAt: '2026-12-10T10:00:00.000Z',
+        },
+      ],
+    });
+
+    expect(result.reported).toBe(2);
+    expect(result.upserts.map((record) => record.id)).toEqual([keptId]);
+    expect((await store.list()).map((record) => record.id)).toEqual([keptId]);
   });
 });

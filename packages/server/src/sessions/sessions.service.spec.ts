@@ -1104,4 +1104,32 @@ describe('SessionsService', () => {
     const remaining = await store.list();
     expect(remaining.map((r) => r.id)).toEqual(['unrelated-1']);
   });
+
+  it('does not resurrect deleted sessions when reconcile runs', async () => {
+    const fakeEngine = new FakeEngine();
+    fakeEngine.listedSessions = [
+      {
+        sessionId: 'gone-1',
+        cwd: '/work/alpha',
+        title: 'Will be deleted',
+        updatedAt: '2026-12-10T12:00:00.000Z',
+      },
+    ];
+    const store = new InMemorySessionStore();
+    const service = new SessionsService(
+      createFakeEnginesService(fakeEngine),
+      store,
+    );
+
+    await service.reconcileAllSessions();
+    const id = deriveSessionId({ engine: 'fake', sessionId: 'gone-1' });
+    expect((await service.listSessions()).map((s) => s.id)).toEqual([id]);
+
+    await service.deleteSession(id);
+    expect(await service.listSessions()).toEqual([]);
+
+    // The engine still reports the session; reconcile must respect the deletion.
+    await service.reconcileAllSessions();
+    expect(await service.listSessions()).toEqual([]);
+  });
 });

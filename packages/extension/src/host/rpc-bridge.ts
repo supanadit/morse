@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import type {
   CreateSessionRequest,
   EditMessageRequest,
+  HostConfirmRequest,
   EnqueuePromptRequest,
   ForkMessageRequest,
   HostToWebviewMessage,
@@ -137,6 +138,25 @@ export class WebviewRpcBridge implements vscode.Disposable {
   ): Promise<unknown> {
     const p = (params ?? {}) as Record<string, unknown>;
     switch (method) {
+      case 'host/confirm': {
+        const request = p as unknown as HostConfirmRequest;
+        const label = request.confirmLabel?.trim() || 'OK';
+        const message = request.title?.trim()
+          ? `${request.title}\n\n${request.message}`
+          : request.message;
+        const choice = request.danger
+          ? await vscode.window.showWarningMessage(
+              message,
+              { modal: true },
+              label,
+            )
+          : await vscode.window.showInformationMessage(
+              message,
+              { modal: true },
+              label,
+            );
+        return choice === label;
+      }
       case 'engines/list':
         return this.runtime.engines.listEngines();
       case 'engines/models':

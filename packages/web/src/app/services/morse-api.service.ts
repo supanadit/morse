@@ -10,6 +10,7 @@ import type {
   EnqueuePromptRequest,
   ForkMessageRequest,
   ForkMessageResponse,
+  HostConfirmRequest,
   PendingInteraction,
   ReconcileSessionsResponse,
   RenameSessionRequest,
@@ -393,6 +394,14 @@ export class MorseApiService {
         payload,
       ),
     );
+  }
+
+  /** Confirm a destructive action using the host's native dialog when available. */
+  confirmAction(request: HostConfirmRequest): Promise<boolean> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<boolean>('host/confirm', request);
+    }
+    return Promise.resolve(globalThis.confirm?.(request.message) ?? true);
   }
 
   deleteSession(id: string): Promise<void> {

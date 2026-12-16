@@ -1,11 +1,14 @@
+import { provideHttpClient } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import type { SessionSummary } from '@morse/protocol';
+import { MorseApiService } from '../../services/morse-api.service';
 import { SessionSidebar } from './session-sidebar';
 
 describe('SessionSidebar', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [SessionSidebar],
+      providers: [provideHttpClient()],
     }).compileComponents();
   });
 
@@ -96,5 +99,82 @@ describe('SessionSidebar', () => {
     fixture.detectChanges();
 
     expect(el.querySelectorAll('.project-sessions .session-item').length).toBe(2);
+  });
+
+  const openSessionDeleteMenu = async (
+    fixture: ReturnType<typeof TestBed.createComponent<SessionSidebar>>,
+  ): Promise<void> => {
+    const el = fixture.nativeElement as HTMLElement;
+    const row = el.querySelector('.project-sessions .session-item') as HTMLElement;
+    row.dispatchEvent(
+      new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        clientX: 10,
+        clientY: 10,
+      }),
+    );
+    fixture.detectChanges();
+  };
+
+  const clickDeleteMenuItem = (
+    fixture: ReturnType<typeof TestBed.createComponent<SessionSidebar>>,
+  ): void => {
+    const el = fixture.nativeElement as HTMLElement;
+    const item = Array.from(el.querySelectorAll('.ctx-item')).find((button) =>
+      button.textContent?.includes('Delete session'),
+    ) as HTMLButtonElement | undefined;
+    expect(item).toBeDefined();
+    item!.click();
+  };
+
+  it('does not emit delete when the host confirmation is declined', async () => {
+    const api = TestBed.inject(MorseApiService);
+    let confirmed = false;
+    api.confirmAction = () => {
+      confirmed = true;
+      return Promise.resolve(false);
+    };
+
+    const fixture = TestBed.createComponent(SessionSidebar);
+    fixture.componentRef.setInput('sessions', [
+      makeSession({ id: 'parent', title: 'Parent chat' }),
+    ]);
+    fixture.detectChanges();
+
+    const emitted: string[] = [];
+    fixture.componentInstance.deleteSession.subscribe((id) => emitted.push(id));
+
+    await openSessionDeleteMenu(fixture);
+    clickDeleteMenuItem(fixture);
+    await fixture.whenStable();
+
+    expect(confirmed).toBe(true);
+    expect(emitted).toEqual([]);
+  });
+
+  it('emits delete after the host confirmation is accepted', async () => {
+    const api = TestBed.inject(MorseApiService);
+    let message = '';
+    api.confirmAction = (request) => {
+      message = request.message;
+      return Promise.resolve(true);
+    };
+
+    const fixture = TestBed.createComponent(SessionSidebar);
+    fixture.componentRef.setInput('sessions', [
+      makeSession({ id: 'parent', title: 'Parent chat' }),
+    ]);
+    fixture.detectChanges();
+
+    const emitted: string[] = [];
+    fixture.componentInstance.deleteSession.subscribe((id) => emitted.push(id));
+
+    await openSessionDeleteMenu(fixture);
+    clickDeleteMenuItem(fixture);
+    await fixture.whenStable();
+
+    expect(message).toContain('Parent chat');
+    expect(emitted).toEqual(['parent']);
   });
 });

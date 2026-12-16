@@ -7,7 +7,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { MorseSessionRecord } from './record.js';
 
 export interface SessionStore {
@@ -16,11 +16,15 @@ export interface SessionStore {
   write(record: MorseSessionRecord, token?: string): Promise<void>;
   remove(id: string): Promise<void>;
   tokens(): Promise<ReadonlyMap<string, string>>;
+  /** Ids the user explicitly deleted; reconcile must never re-add them. */
+  tombstones(): Promise<ReadonlySet<string>>;
+  markDeleted(id: string): Promise<void>;
   reload?(): Promise<void>;
 }
 
 const RECORDS_DIR = 'records';
 const INDEX_FILE = 'index.jsonl';
+const TOMBSTONES_FILE = 'deleted.json';
 const COMPACT_LINES = 2_048;
 
 interface IndexLine {
@@ -36,17 +40,21 @@ interface IndexLine {
 export class FileSessionStore implements SessionStore {
   private records: Map<string, MorseSessionRecord>;
   private tokenByMorseId: Map<string, string>;
+  private deletedIds: Set<string>;
   private indexLines = 0;
   private readonly recordsDir: string;
   private readonly indexFile: string;
+  private readonly tombstonesFile: string;
 
   constructor(rootDir: string) {
     this.recordsDir = join(rootDir, RECORDS_DIR);
     this.indexFile = join(rootDir, INDEX_FILE);
+    this.tombstonesFile = join(rootDir, TOMBSTONES_FILE);
     const loaded = this.load();
     this.records = loaded.records;
     this.tokenByMorseId = loaded.tokens;
     this.indexLines = loaded.indexLines;
+    this.deletedIds = this.loadTombstones();
   }
 
   async list(): Promise<MorseSessionRecord[]> {
@@ -73,6 +81,11 @@ export class FileSessionStore implements SessionStore {
       record,
     });
     this.records.set(id, record);
+    const tombstones = this.loadTombstones();
+    if (tombstones.delete(id)) {
+      this.deletedIds = tombstones;
+      this.writeTombstones();
+    }
   }
 
   async remove(id: string): Promise<void> {
@@ -93,11 +106,58 @@ export class FileSessionStore implements SessionStore {
     return this.tokenByMorseId;
   }
 
+  async tombstones(): Promise<ReadonlySet<string>> {
+    // Re-read so deletions made by another Morse process are honoured too.
+    this.deletedIds = this.loadTombstones();
+    return this.deletedIds;
+  }
+
+  async markDeleted(id: string): Promise<void> {
+    if (!id) return;
+    const tombstones = this.loadTombstones();
+    if (tombstones.has(id)) return;
+    tombstones.add(id);
+    this.deletedIds = tombstones;
+    this.writeTombstones();
+  }
+
   async reload(): Promise<void> {
     const loaded = this.load();
     this.records = loaded.records;
     this.tokenByMorseId = loaded.tokens;
     this.indexLines = loaded.indexLines;
+    this.deletedIds = this.loadTombstones();
+  }
+
+  private loadTombstones(): Set<string> {
+    try {
+      const parsed: unknown = JSON.parse(
+        readFileSync(this.tombstonesFile, 'utf8'),
+      );
+      if (Array.isArray(parsed)) {
+        return new Set(
+          parsed.filter((value): value is string => typeof value === 'string'),
+        );
+      }
+    } catch {
+      // No tombstone file yet, or it is unreadable.
+    }
+    return new Set<string>();
+  }
+
+  private writeTombstones(): void {
+    const temp = `${this.tombstonesFile}.${process.pid}.tmp`;
+    try {
+      mkdirSync(dirname(this.tombstonesFile), { recursive: true });
+      writeFileSync(temp, JSON.stringify([...this.deletedIds]));
+      renameSync(temp, this.tombstonesFile);
+    } catch {
+      try {
+        rmSync(temp, { force: true });
+      } catch {
+        // Ignore cleanup errors.
+      }
+    }
   }
 
   private recordPath(id: string): string {
@@ -272,6 +332,7 @@ export class FileSessionStore implements SessionStore {
 export class InMemorySessionStore implements SessionStore {
   private readonly records = new Map<string, MorseSessionRecord>();
   private readonly tokenMap = new Map<string, string>();
+  private readonly deletedIds = new Set<string>();
 
   async list(): Promise<MorseSessionRecord[]> {
     return [...this.records.values()];
@@ -283,6 +344,7 @@ export class InMemorySessionStore implements SessionStore {
 
   async write(record: MorseSessionRecord, token?: string): Promise<void> {
     this.records.set(record.id, { ...record, engineRef: { ...record.engineRef } });
+    this.deletedIds.delete(record.id);
     if (token !== undefined) {
       this.tokenMap.set(record.id, token);
     }
@@ -295,5 +357,13 @@ export class InMemorySessionStore implements SessionStore {
 
   async tokens(): Promise<ReadonlyMap<string, string>> {
     return this.tokenMap;
+  }
+
+  async tombstones(): Promise<ReadonlySet<string>> {
+    return this.deletedIds;
+  }
+
+  async markDeleted(id: string): Promise<void> {
+    if (id) this.deletedIds.add(id);
   }
 }
