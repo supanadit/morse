@@ -97,6 +97,7 @@ export class App implements OnInit, OnDestroy {
   private readonly floatingDockRef =
     viewChild<ElementRef<HTMLElement>>('floatingDockEl');
   private readonly sidebarRef = viewChild(SessionSidebar);
+  private readonly composerRef = viewChild(ChatComposer);
   protected readonly transcriptBottomPad = signal(216);
 
   constructor() {
@@ -183,6 +184,9 @@ export class App implements OnInit, OnDestroy {
   protected readonly errorMessage = signal<string | null>(null);
   protected readonly activeTurnId = signal<string | null>(null);
   protected readonly copiedMessageId = signal<string | null>(null);
+  protected readonly editingMessageId = signal<string | null>(null);
+  protected readonly editingMessageText = signal('');
+  protected readonly messageActionBusyId = signal<string | null>(null);
 
   protected readonly userTurns = computed<TurnMinimapItem[]>(() => {
     const session = this.activeSession();
@@ -634,6 +638,7 @@ export class App implements OnInit, OnDestroy {
     if (!force && this.activeSession()?.id === id && !this.loadingSession()) {
       return;
     }
+    this.cancelEditUserMessage();
     this.errorMessage.set(null);
     this.unsubscribeStream?.();
     this.streaming.set(false);
@@ -1618,7 +1623,125 @@ export class App implements OnInit, OnDestroy {
     });
   }
 
+  protected canEditUserMessage(): boolean {
+    if (this.streaming() || this.messageActionBusyId() !== null) {
+      return false;
+    }
+    const caps = this.activeEngineCapabilities();
+    return caps?.messageEdit === true || caps?.messageFork === true;
+  }
+
+  protected canForkUserMessage(): boolean {
+    if (this.streaming() || this.messageActionBusyId() !== null) {
+      return false;
+    }
+    return this.activeEngineCapabilities()?.messageFork === true;
+  }
+
+  protected startEditUserMessage(message: SessionMessage): void {
+    if (!this.canEditUserMessage()) return;
+    this.editingMessageId.set(message.id);
+    this.editingMessageText.set(message.text);
+    setTimeout(() => {
+      const box = this.transcriptRef()?.nativeElement.querySelector<HTMLTextAreaElement>(
+        '.user-edit-input',
+      );
+      if (box) {
+        box.focus();
+        const end = box.value.length;
+        box.setSelectionRange(end, end);
+      }
+    }, 0);
+  }
+
+  protected cancelEditUserMessage(): void {
+    this.editingMessageId.set(null);
+    this.editingMessageText.set('');
+  }
+
+  protected onEditUserMessageInput(event: Event): void {
+    this.editingMessageText.set((event.target as HTMLTextAreaElement).value);
+  }
+
+  protected onEditUserMessageKeydown(
+    event: KeyboardEvent,
+    message: SessionMessage,
+  ): void {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      void this.submitEditUserMessage(message);
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      this.cancelEditUserMessage();
+    }
+  }
+
+  protected async submitEditUserMessage(
+    message: SessionMessage,
+  ): Promise<void> {
+    const session = this.activeSession();
+    if (!session || this.messageActionBusyId() !== null) return;
+    const text = this.editingMessageText().trim();
+    if (!text && !(message.attachments?.length)) {
+      return;
+    }
+
+    this.errorMessage.set(null);
+    this.messageActionBusyId.set(message.id);
+    try {
+      const result = await this.api.editSessionMessage(session.id, {
+        messageId: message.id,
+        text,
+      });
+      this.cancelEditUserMessage();
+      this.upsertSessionSummary(result.session);
+      await this.onSelectSession(result.session.id, true);
+    } catch (error) {
+      this.errorMessage.set(
+        extractApiErrorMessage(error, 'Failed to edit message'),
+      );
+    } finally {
+      this.messageActionBusyId.set(null);
+    }
+  }
+
+  protected async forkUserMessage(message: SessionMessage): Promise<void> {
+    const session = this.activeSession();
+    if (!session || !this.canForkUserMessage()) return;
+
+    this.cancelEditUserMessage();
+    this.errorMessage.set(null);
+    this.messageActionBusyId.set(message.id);
+    try {
+      const result = await this.api.forkSessionMessage(session.id, {
+        messageId: message.id,
+      });
+      this.upsertSessionSummary(result.session);
+      await this.onSelectSession(result.session.id, true);
+      this.composerRef()?.seedDraft(result.seedText, result.seedAttachments);
+    } catch (error) {
+      this.errorMessage.set(
+        extractApiErrorMessage(error, 'Failed to fork from message'),
+      );
+    } finally {
+      this.messageActionBusyId.set(null);
+    }
+  }
+
+  private upsertSessionSummary(session: SessionSummary): void {
+    this.sessions.update((list) => {
+      const exists = list.some((s) => s.id === session.id);
+      const next = exists
+        ? list.map((s) => (s.id === session.id ? session : s))
+        : [session, ...list];
+      return [...next].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    });
+  }
+
   private activateDraftTab(draftId: string): void {
+    this.cancelEditUserMessage();
     const meta = this.draftTabs()[draftId];
     this.unsubscribeStream?.();
     this.unsubscribeStream = undefined;

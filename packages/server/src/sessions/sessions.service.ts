@@ -28,7 +28,11 @@ import {
 } from '@morse/core';
 import type {
   CreateSessionRequest,
+  EditMessageRequest,
+  EditMessageResponse,
   EnqueuePromptRequest,
+  ForkMessageRequest,
+  ForkMessageResponse,
   PromptAttachment,
   QueuePauseReason,
   QueuedPromptItem,
@@ -293,6 +297,166 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     return summary;
   }
 
+  async forkMessage(
+    id: string,
+    dto: ForkMessageRequest,
+    origin: 'fork' | 'edit' = 'fork',
+  ): Promise<ForkMessageResponse> {
+    const messageId = dto.messageId?.trim();
+    if (!messageId) {
+      throw new BadRequestException('messageId is required');
+    }
+
+    const managed = await this.ensureHotSession(id);
+    await this.refreshHotSessionFromDisk(managed);
+    if (managed.streaming || managed.externalStreaming) {
+      throw new BadRequestException(
+        'Cannot fork while a turn is running in this session.',
+      );
+    }
+
+    const targetIndex = managed.messages.findIndex(
+      (msg) => msg.id === messageId && msg.role === 'user',
+    );
+    if (targetIndex === -1) {
+      throw new NotFoundException(`User message not found: ${messageId}`);
+    }
+
+    const target = managed.messages[targetIndex]!;
+    const prefixMessages = managed.messages.slice(0, targetIndex);
+    const engine = await this.enginesService.getOrStartEngine(
+      managed.record.engineRef.engine,
+    );
+    const cwd = managed.record.cwd || process.cwd();
+
+    let forkedEngineSession: EngineSession;
+    if (targetIndex === 0) {
+      forkedEngineSession = await engine.createSession({ cwd });
+    } else {
+      if (
+        !engine.capabilities.messageFork ||
+        typeof engine.forkSession !== 'function'
+      ) {
+        throw new BadRequestException(
+          `${engine.name} does not support forking messages.`,
+        );
+      }
+      try {
+        forkedEngineSession = await engine.forkSession(
+          managed.record.engineRef.sessionId,
+          cwd,
+          { messageId },
+        );
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : String(error);
+        throw new BadRequestException(`Failed to fork session: ${msg}`);
+      }
+    }
+
+    const desiredModel = managed.currentModelId;
+    if (
+      desiredModel &&
+      desiredModel !== 'default' &&
+      forkedEngineSession.setModel &&
+      (forkedEngineSession.models.length === 0 ||
+        forkedEngineSession.models.some((m) => m.id === desiredModel))
+    ) {
+      await forkedEngineSession.setModel(desiredModel).catch(() => {});
+    }
+
+    const desiredMode = managed.currentModeId;
+    if (
+      desiredMode &&
+      forkedEngineSession.setMode &&
+      forkedEngineSession.modes.some((m) => m.id === desiredMode)
+    ) {
+      await forkedEngineSession.setMode(desiredMode).catch(() => {});
+    }
+
+    const desiredThinking = managed.currentThinkingLevel;
+    if (
+      desiredThinking &&
+      forkedEngineSession.setThinkingLevel &&
+      forkedEngineSession.thinkingLevels.some((t) => t.id === desiredThinking)
+    ) {
+      await forkedEngineSession
+        .setThinkingLevel(desiredThinking)
+        .catch(() => {});
+    }
+
+    const nowMs = Date.now();
+    const engineRef = {
+      engine: engine.id,
+      sessionId: forkedEngineSession.id,
+    };
+    const forkedId = deriveSessionId(engineRef);
+    const record: MorseSessionRecord = {
+      version: 2,
+      id: forkedId,
+      title: managed.record.title,
+      ...(managed.record.titlePinned ? { titlePinned: true as const } : {}),
+      cwd,
+      parentId: managed.record.id,
+      origin,
+      engineRef,
+      createdAt: nowMs,
+      updatedAt: nowMs,
+      messageCount: prefixMessages.length,
+    };
+
+    await this.store.write(record);
+    const forkedManaged = this.attachHotSession(record, forkedEngineSession);
+    forkedManaged.messages.push(...structuredClone(prefixMessages));
+    if (desiredModel) forkedManaged.currentModelId = desiredModel;
+    if (desiredMode) forkedManaged.currentModeId = desiredMode;
+    if (desiredThinking) {
+      forkedManaged.currentThinkingLevel = desiredThinking;
+    }
+    this.emitSessionUpsert(forkedManaged);
+
+    return {
+      session: this.toDetail(forkedManaged),
+      seedText: target.text,
+      ...(target.attachments?.length
+        ? { seedAttachments: structuredClone(target.attachments) }
+        : {}),
+    };
+  }
+
+  async editMessage(
+    id: string,
+    dto: EditMessageRequest,
+  ): Promise<EditMessageResponse> {
+    const messageId = dto.messageId?.trim();
+    if (!messageId) {
+      throw new BadRequestException('messageId is required');
+    }
+    const text = dto.text?.trim() ?? '';
+
+    const managed = await this.ensureHotSession(id);
+    await this.refreshHotSessionFromDisk(managed);
+    const target = managed.messages.find(
+      (msg) => msg.id === messageId && msg.role === 'user',
+    );
+    if (!target) {
+      throw new NotFoundException(`User message not found: ${messageId}`);
+    }
+    if (!text && !(target.attachments?.length)) {
+      throw new BadRequestException('text is required');
+    }
+
+    const forked = await this.forkMessage(id, { messageId }, 'edit');
+    await this.sendPrompt(forked.session.id, {
+      text,
+      ...(forked.seedAttachments
+        ? { attachments: forked.seedAttachments }
+        : {}),
+    });
+    return {
+      session: await this.getSession(forked.session.id),
+    };
+  }
+
   async reconcileAllSessions(): Promise<ReconcileSessionsResponse> {
     if (this.reconcileInFlight) {
       return this.reconcileInFlight;
@@ -371,6 +535,9 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     const enginePromptText = formatEnginePrompt(rawText, attachments);
 
     const managed = await this.ensureHotSession(id);
+    if (managed.record.subagent === true) {
+      throw new BadRequestException('Subagent sessions are read-only.');
+    }
     if (managed.streaming) {
       throw new BadRequestException(
         'A turn is already running in this session.',
@@ -1290,6 +1457,7 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
         : record.messageCount,
       ...(record.parentId ? { parentId: record.parentId } : {}),
       ...(record.subagent !== undefined ? { subagent: record.subagent } : {}),
+      ...(record.origin ? { origin: record.origin } : {}),
       ...(managed
         ? {
             active: true,
@@ -1858,6 +2026,9 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     this.persistQueues();
 
     const managed = await this.ensureHotSession(id);
+    if (managed.record.subagent === true) {
+      throw new BadRequestException('Subagent sessions are read-only.');
+    }
     if (managed.streaming) {
       this.queueStopRequested.delete(id);
       managed.turnSeq = (managed.turnSeq ?? 0) + 1;

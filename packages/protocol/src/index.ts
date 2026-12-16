@@ -48,6 +48,7 @@ export interface SessionSummary {
   messageCount?: number;
   parentId?: string;
   subagent?: boolean;
+  origin?: 'fork' | 'edit' | 'subagent';
   active?: boolean;
   streaming?: boolean;
   createdAt: string;
@@ -271,4 +272,23 @@ export interface DirectoryListing {
   directories: DirectoryEntry[];
   isGitRepo: boolean;
   roots: DirectoryEntry[];
+}
+
+export interface ForkMessageRequest {
+  messageId: string;
+}
+
+export interface ForkMessageResponse {
+  session: SessionDetail;
+  seedText: string;
+  seedAttachments?: PromptAttachment[];
+}
+
+export interface EditMessageRequest {
+  messageId: string;
+  text: string;
+}
+
+export interface EditMessageResponse {
+  session: SessionDetail;
 }

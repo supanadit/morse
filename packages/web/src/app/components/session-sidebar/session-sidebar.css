@@ -312,8 +312,12 @@
   color: #f87171;
 }
 
+.edit-icon {
+  color: #fbbf24;
+}
+
 .fork-icon {
-  color: #93c5fd;
+  color: #4ade80;
 }
 
 .session-spinner {

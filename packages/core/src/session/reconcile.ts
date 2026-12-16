@@ -148,7 +148,7 @@ export async function reconcileSessions(deps: {
 }
 
 function computeReportToken(record: MorseSessionRecord): string {
-  return `${record.updatedAt}:${record.title}:${record.cwd}`;
+  return `${record.updatedAt}:${record.title}:${record.cwd}:${record.parentId ?? ''}:${record.subagent ? '1' : '0'}:${record.origin ?? ''}`;
 }
 
 function recordsEquivalent(
@@ -161,6 +161,7 @@ function recordsEquivalent(
     a.updatedAt === b.updatedAt &&
     a.titlePinned === b.titlePinned &&
     a.parentId === b.parentId &&
-    a.subagent === b.subagent
+    a.subagent === b.subagent &&
+    a.origin === b.origin
   );
 }

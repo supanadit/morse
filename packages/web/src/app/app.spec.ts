@@ -126,6 +126,24 @@ describe('App', () => {
               reconciledAt: '2026-12-10T00:00:00.000Z',
             }),
             sendPrompt: async () => mockDetail.messages[0]!,
+            forkSessionMessage: async () => ({
+              session: { ...mockDetail, id: 'sess-forked', messages: [] },
+              seedText: 'Hello **world** with `code`',
+            }),
+            editSessionMessage: async (_id: string, dto: { text: string }) => ({
+              session: {
+                ...mockDetail,
+                id: 'sess-edited',
+                messages: [
+                  {
+                    id: 'm1-edited',
+                    role: 'user',
+                    text: dto.text,
+                    createdAt: '2026-12-10T00:00:01.000Z',
+                  },
+                ],
+              },
+            }),
             setSessionModel: async () => mockDetail,
             setSessionMode: async () => mockDetail,
             setSessionThinking: async () => mockDetail,
@@ -183,6 +201,13 @@ describe('App', () => {
 
     const newBtn = el.querySelector('.new-session-btn') as HTMLElement;
     newBtn.click();
+    fixture.detectChanges();
+
+    const pickerProject = el.querySelector(
+      'app-project-picker .project-row',
+    ) as HTMLElement;
+    expect(pickerProject).not.toBeNull();
+    pickerProject.click();
     fixture.detectChanges();
 
     expect(el.querySelector('.welcome-empty')).not.toBeNull();
@@ -555,5 +580,115 @@ describe('App', () => {
     fixture.detectChanges();
 
     expect(el.querySelector('.project-sessions .session-item')).toBeNull();
+  });
+
+  it('renders edit, fork, and copy buttons on user messages and supports inline edit and fork', async () => {
+    const api = TestBed.inject(MorseApiService);
+    const editCalls: Array<{ id: string; messageId: string; text: string }> =
+      [];
+    const forkCalls: Array<{ id: string; messageId: string }> = [];
+
+    const forkedDetail: SessionDetail = {
+      ...mockDetail,
+      id: 'sess-forked',
+      parentId: mockDetail.id,
+      messages: [],
+    };
+    const editedDetail: SessionDetail = {
+      ...mockDetail,
+      id: 'sess-edited',
+      parentId: mockDetail.id,
+      messages: [
+        {
+          id: 'm1-edited',
+          role: 'user',
+          text: 'updated prompt',
+          createdAt: '2026-12-10T00:00:02.000Z',
+        },
+      ],
+    };
+
+    const origGetSession = api.getSession.bind(api);
+    api.getSession = async (id: string) => {
+      if (id === 'sess-forked') return forkedDetail;
+      if (id === 'sess-edited') return editedDetail;
+      return origGetSession(id);
+    };
+    api.forkSessionMessage = async (id, dto) => {
+      forkCalls.push({ id, messageId: dto.messageId });
+      return {
+        session: forkedDetail,
+        seedText: 'Hello **world** with `code`',
+      };
+    };
+    api.editSessionMessage = async (id, dto) => {
+      editCalls.push({ id, messageId: dto.messageId, text: dto.text });
+      return { session: editedDetail };
+    };
+
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('.session-item') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const userHead = el.querySelector('.message.user .user-head') as HTMLElement;
+    expect(userHead).not.toBeNull();
+    const editBtn = userHead.querySelector(
+      'button[title="Edit message"]',
+    ) as HTMLButtonElement;
+    const forkBtn = userHead.querySelector(
+      'button[title="Fork from here"]',
+    ) as HTMLButtonElement;
+    const copyBtn = userHead.querySelector(
+      'button[title="Copy message"]',
+    ) as HTMLButtonElement;
+    expect(editBtn).not.toBeNull();
+    expect(forkBtn).not.toBeNull();
+    expect(copyBtn).not.toBeNull();
+
+    // Test inline edit
+    editBtn.click();
+    fixture.detectChanges();
+    const editInput = el.querySelector(
+      '.user-edit-input',
+    ) as HTMLTextAreaElement;
+    expect(editInput).not.toBeNull();
+    editInput.value = 'updated prompt';
+    editInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    (el.querySelector('.user-edit-send') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(editCalls).toEqual([
+      { id: 'sess-1', messageId: 'm1', text: 'updated prompt' },
+    ]);
+    expect(el.querySelector('.message.user .message-text')?.textContent).toContain(
+      'updated prompt',
+    );
+
+    // Test fork from user message seeds composer draft
+    (
+      el.querySelector(
+        '.message.user button[title="Fork from here"]',
+      ) as HTMLButtonElement
+    ).click();
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(forkCalls).toEqual([{ id: 'sess-edited', messageId: 'm1-edited' }]);
+    const composerTa = el.querySelector(
+      'app-chat-composer textarea',
+    ) as HTMLTextAreaElement;
+    expect(composerTa.value).toBe('Hello **world** with `code`');
   });
 });

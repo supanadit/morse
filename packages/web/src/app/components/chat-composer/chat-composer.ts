@@ -785,6 +785,22 @@ export class ChatComposer {
     return this.models().find((m) => m.id === item.model)?.label ?? item.model;
   }
 
+  seedDraft(text: string, attachments?: PromptAttachment[]): void {
+    this.draft.set(text);
+    this.attachments.set(attachments ? [...attachments] : []);
+    this.slashDismissed.set(true);
+    this.composerNotice.set(null);
+    queueMicrotask(() => {
+      this.recomputeAutoHeight();
+      const ta = this.textareaRef()?.nativeElement;
+      if (ta) {
+        ta.focus();
+        const end = ta.value.length;
+        ta.setSelectionRange(end, end);
+      }
+    });
+  }
+
   protected editQueued(item: QueuedPromptItem): void {
     this.queueRemove.emit(item.id);
     this.draft.set(item.text);

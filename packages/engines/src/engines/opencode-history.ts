@@ -23,6 +23,61 @@ function getOpenCodeDb(): DatabaseSync | undefined {
   return cachedDb;
 }
 
+export interface OpenCodeSessionLineage {
+  parentSessionId: string;
+  subagent?: boolean;
+  origin: 'subagent' | 'fork';
+}
+
+export function readOpenCodeSessionLineage(): Map<
+  string,
+  OpenCodeSessionLineage
+> {
+  const db = getOpenCodeDb();
+  if (!db) {
+    return new Map();
+  }
+  return readOpenCodeSessionLineageFromDb(db);
+}
+
+export function readOpenCodeSessionLineageFromDb(
+  db: DatabaseSync,
+): Map<string, OpenCodeSessionLineage> {
+  const result = new Map<string, OpenCodeSessionLineage>();
+  try {
+    const rows = db
+      .prepare(
+        `SELECT id, parent_id, fork_session_id
+         FROM session_v2
+         WHERE (parent_id IS NOT NULL AND parent_id != '')
+            OR (fork_session_id IS NOT NULL AND fork_session_id != '')`,
+      )
+      .all() as Array<{
+      id: string;
+      parent_id: string | null;
+      fork_session_id: string | null;
+    }>;
+
+    for (const row of rows) {
+      if (row.parent_id) {
+        result.set(row.id, {
+          parentSessionId: row.parent_id,
+          subagent: true,
+          origin: 'subagent',
+        });
+      } else if (row.fork_session_id) {
+        result.set(row.id, {
+          parentSessionId: row.fork_session_id,
+          origin: 'fork',
+        });
+      }
+    }
+  } catch {
+    // Older OpenCode schemas may not have session_v2.
+  }
+  return result;
+}
+
 export function readOpenCodeSessionHistory(
   sessionId: string,
 ): EngineSessionHistory | undefined {

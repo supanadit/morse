@@ -3,9 +3,13 @@ import { Injectable, inject } from '@angular/core';
 import type {
   CreateSessionRequest,
   DirectoryListing,
+  EditMessageRequest,
+  EditMessageResponse,
   EngineInfo,
   EngineModelsResponse,
   EnqueuePromptRequest,
+  ForkMessageRequest,
+  ForkMessageResponse,
   ReconcileSessionsResponse,
   RenameSessionRequest,
   ReorderQueueRequest,
@@ -140,6 +144,24 @@ export class MorseApiService {
   sendPrompt(id: string, payload: SendPromptRequest): Promise<SessionMessage> {
     return firstValueFrom(
       this.http.post<SessionMessage>(`/api/sessions/${id}/prompt`, payload),
+    );
+  }
+
+  forkSessionMessage(
+    id: string,
+    payload: ForkMessageRequest,
+  ): Promise<ForkMessageResponse> {
+    return firstValueFrom(
+      this.http.post<ForkMessageResponse>(`/api/sessions/${id}/fork`, payload),
+    );
+  }
+
+  editSessionMessage(
+    id: string,
+    payload: EditMessageRequest,
+  ): Promise<EditMessageResponse> {
+    return firstValueFrom(
+      this.http.post<EditMessageResponse>(`/api/sessions/${id}/edit`, payload),
     );
   }
 

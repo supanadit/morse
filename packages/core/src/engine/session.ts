@@ -12,6 +12,9 @@ export interface EngineSessionSummary {
   cwd: string;
   title?: string;
   updatedAt?: string;
+  parentSessionId?: string;
+  subagent?: boolean;
+  origin?: 'fork' | 'edit' | 'subagent';
 }
 
 export interface EngineSessionListOptions {

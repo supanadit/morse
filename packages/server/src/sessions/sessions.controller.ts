@@ -14,7 +14,11 @@ import {
 } from '@nestjs/common';
 import type {
   CreateSessionRequest,
+  EditMessageRequest,
+  EditMessageResponse,
   EnqueuePromptRequest,
+  ForkMessageRequest,
+  ForkMessageResponse,
   ReconcileSessionsResponse,
   RenameSessionRequest,
   ReorderQueueRequest,
@@ -103,6 +107,22 @@ export class SessionsController {
     @Body() dto: SendPromptRequest,
   ): Promise<SessionMessage> {
     return this.sessionsService.sendPrompt(id, dto);
+  }
+
+  @Post(':id/fork')
+  forkMessage(
+    @Param('id') id: string,
+    @Body() dto: ForkMessageRequest,
+  ): Promise<ForkMessageResponse> {
+    return this.sessionsService.forkMessage(id, dto);
+  }
+
+  @Post(':id/edit')
+  editMessage(
+    @Param('id') id: string,
+    @Body() dto: EditMessageRequest,
+  ): Promise<EditMessageResponse> {
+    return this.sessionsService.editMessage(id, dto);
   }
 
   @Post(':id/compact')

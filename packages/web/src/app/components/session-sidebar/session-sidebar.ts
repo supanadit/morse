@@ -19,7 +19,7 @@ export interface SessionTreeRow {
   hasChildren: boolean;
   childCount: number;
   expanded: boolean;
-  kind: 'session' | 'subagent' | 'fork';
+  kind: 'session' | 'subagent' | 'fork' | 'edit';
 }
 
 export interface ProjectGroup {
@@ -154,22 +154,28 @@ export class SessionSidebar {
     const expandedSet = this.expandedParents();
     const limits = this.pageLimits();
 
+    const visited = new Set<string>();
     const flattenNode = (
       node: SessionSummary,
       depth: number,
       out: SessionTreeRow[],
     ): void => {
+      if (visited.has(node.id)) return;
+      visited.add(node.id);
       const rawChildren = childrenByParent.get(node.id) ?? [];
       const kids = searching ? rawChildren.filter(subtreeMatches) : rawChildren;
       const hasChildren = kids.length > 0;
       const expanded =
         hasChildren &&
         (searching || expandedSet.has(node.id) || activeAncestors.has(node.id));
-      const kind: SessionTreeRow['kind'] = node.subagent
-        ? 'subagent'
-        : depth > 0
-          ? 'fork'
-          : 'session';
+      const kind: SessionTreeRow['kind'] =
+        node.subagent || node.origin === 'subagent'
+          ? 'subagent'
+          : node.origin === 'edit'
+            ? 'edit'
+            : node.origin === 'fork' || depth > 0
+              ? 'fork'
+              : 'session';
 
       out.push({
         session: node,
@@ -182,7 +188,7 @@ export class SessionSidebar {
 
       if (expanded) {
         for (const child of kids) {
-          flattenNode(child, Math.min(depth + 1, 4), out);
+          flattenNode(child, depth + 1, out);
         }
       }
     };
@@ -229,6 +235,10 @@ export class SessionSidebar {
       }
       return next;
     });
+  }
+
+  protected rowIndentPx(depth: number): number {
+    return 6 + Math.min(depth, 8) * 14;
   }
 
   protected toggleParent(event: Event, id: string): void {

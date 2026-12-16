@@ -2,11 +2,14 @@ import type {
   EngineCapabilities,
   EngineSession,
   EngineSessionHistory,
+  EngineSessionListOptions,
   EngineSessionOptions,
+  EngineSessionSummary,
 } from '@morse/core';
 import { AcpEngine } from '../acp/acp-engine.js';
 import {
   readOpenCodeSessionHistory,
+  readOpenCodeSessionLineage,
   resolveOpenCodeModelLimits,
 } from './opencode-history.js';
 
@@ -44,6 +47,28 @@ export class EngineOpenCode extends AcpEngine {
     const session = await super.loadSession(sessionId, cwd);
     enrichModels(session);
     return session;
+  }
+
+  override async listSessions(
+    options?: EngineSessionListOptions,
+  ): Promise<EngineSessionSummary[]> {
+    const sessions = await super.listSessions(options);
+    const lineage = readOpenCodeSessionLineage();
+    if (lineage.size === 0) {
+      return sessions;
+    }
+    return sessions.map((session) => {
+      const info = lineage.get(session.sessionId);
+      if (!info) {
+        return session;
+      }
+      return {
+        ...session,
+        parentSessionId: info.parentSessionId,
+        ...(info.subagent ? { subagent: true } : {}),
+        origin: info.origin,
+      };
+    });
   }
 
   override async readHistory(

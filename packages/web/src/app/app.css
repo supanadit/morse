@@ -420,11 +420,123 @@
   border: 1px solid var(--border-subtle);
 }
 
-.user-time {
+.user-head {
   margin-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0;
+  min-height: 16px;
+}
+
+.user-time {
   text-align: right;
   font-size: 10px;
   color: var(--text-muted);
+}
+
+.user-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.message.user:hover .user-action-btn,
+.message.user .user-action-btn:focus-visible,
+.message.user .user-action-btn.copied {
+  width: auto;
+  padding: 2px 4px;
+  margin-left: 5px;
+  overflow: visible;
+  opacity: 1;
+}
+
+.user-action-btn:hover,
+.user-action-btn.copied {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.user-action-btn.copied {
+  color: var(--success);
+}
+
+.user-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: min(420px, 60vw);
+}
+
+.user-edit-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 60px;
+  padding: 7px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-main);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.user-edit-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.user-edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.user-edit-hint {
+  margin-right: auto;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.user-edit-cancel,
+.user-edit-send {
+  padding: 3px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.user-edit-cancel:hover {
+  background: var(--surface-hover);
+}
+
+.user-edit-send {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.user-edit-send:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .thinking-check {

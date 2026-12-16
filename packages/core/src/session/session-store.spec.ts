@@ -220,4 +220,47 @@ describe('reconcileSessions', () => {
     );
     expect(pruning.removals).toEqual([existing[1].id]);
   });
+
+  it('populates subagent parentId and origin on new and existing records during reconcile', () => {
+    const parentId = deriveSessionId({ engine: 'opencode', sessionId: 'ses_parent' });
+    const childId = deriveSessionId({ engine: 'opencode', sessionId: 'ses_child' });
+    const existing: MorseSessionRecord[] = [
+      {
+        version: 2,
+        id: childId,
+        title: 'Subagent 1',
+        cwd: '/work/a',
+        engineRef: { engine: 'opencode', sessionId: 'ses_child' },
+        createdAt: 1000,
+        updatedAt: 1000,
+        messageCount: 0,
+      },
+    ];
+    const staleTokens = new Map([[childId, '1000:Subagent 1:/work/a']]);
+
+    const plan = planReconcile(
+      'opencode',
+      [
+        {
+          sessionId: 'ses_child',
+          cwd: '/work/a',
+          title: 'Subagent 1',
+          updatedAt: new Date(1000).toISOString(),
+          parentSessionId: 'ses_parent',
+          subagent: true,
+          origin: 'subagent',
+        },
+      ],
+      existing,
+      staleTokens,
+    );
+
+    expect(plan.upserts).toHaveLength(1);
+    expect(plan.upserts[0]).toMatchObject({
+      id: childId,
+      parentId,
+      subagent: true,
+      origin: 'subagent',
+    });
+  });
 });

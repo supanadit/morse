@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { readOpenCodeSessionHistoryFromDb } from './opencode-history.js';
+import {
+  readOpenCodeSessionHistoryFromDb,
+  readOpenCodeSessionLineageFromDb,
+} from './opencode-history.js';
 import { readPiSessionHistory } from './pi-history.js';
 
 describe('engine history readers', () => {
@@ -172,5 +175,32 @@ describe('engine history readers', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('reads OpenCode session_v2 subagent and fork lineage', () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec(`
+      CREATE TABLE session_v2 (
+        id TEXT PRIMARY KEY,
+        parent_id TEXT,
+        fork_session_id TEXT
+      );
+      INSERT INTO session_v2 (id, parent_id, fork_session_id) VALUES
+        ('ses_root', NULL, NULL),
+        ('ses_sub', 'ses_root', NULL),
+        ('ses_fork', NULL, 'ses_root');
+    `);
+
+    const lineage = readOpenCodeSessionLineageFromDb(db);
+    expect(lineage.get('ses_root')).toBeUndefined();
+    expect(lineage.get('ses_sub')).toEqual({
+      parentSessionId: 'ses_root',
+      subagent: true,
+      origin: 'subagent',
+    });
+    expect(lineage.get('ses_fork')).toEqual({
+      parentSessionId: 'ses_root',
+      origin: 'fork',
+    });
   });
 });

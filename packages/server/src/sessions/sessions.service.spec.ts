@@ -805,4 +805,126 @@ describe('SessionsService', () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it('forks before a past user message and seeds the prompt text', async () => {
+    class ForkableEngine extends FakeEngine {
+      override readonly capabilities = {
+        streaming: true,
+        modes: false,
+        models: true,
+        resume: true,
+        messageEdit: false,
+        messageFork: true,
+        multiPhase: false,
+      };
+      forkCalls: Array<{ sessionId: string; messageId?: string }> = [];
+
+      override async forkSession(
+        sessionId: string,
+        cwd: string,
+        options?: { messageId?: string },
+      ) {
+        this.forkCalls.push({ sessionId, messageId: options?.messageId });
+        return new FakeSession('sess-forked', cwd, this);
+      }
+    }
+
+    const engine = new ForkableEngine();
+    const service = new SessionsService(
+      createFakeEnginesService(engine),
+      new InMemorySessionStore(),
+    );
+    const created = await service.createSession({
+      engineId: 'fake',
+      cwd: '/tmp/workspace',
+    });
+
+    const firstMsg = await service.sendPrompt(created.id, { text: 'first prompt' });
+    await new Promise((r) => setTimeout(r, 15));
+    const secondMsg = await service.sendPrompt(created.id, { text: 'second prompt' });
+    await new Promise((r) => setTimeout(r, 15));
+
+    const forked = await service.forkMessage(created.id, {
+      messageId: secondMsg.id,
+    });
+    expect(engine.forkCalls).toEqual([
+      { sessionId: 'sess-1', messageId: secondMsg.id },
+    ]);
+    expect(forked.seedText).toBe('second prompt');
+    expect(forked.session.parentId).toBe(created.id);
+    expect(forked.session.origin).toBe('fork');
+    expect(forked.session.messages.map((m) => m.id)).toContain(firstMsg.id);
+    expect(forked.session.messages.map((m) => m.id)).not.toContain(secondMsg.id);
+  });
+
+  it('edits a user message by forking before it and sending the updated prompt', async () => {
+    class EditableForkEngine extends FakeEngine {
+      override readonly capabilities = {
+        streaming: true,
+        modes: false,
+        models: true,
+        resume: true,
+        messageEdit: true,
+        messageFork: true,
+        multiPhase: false,
+      };
+
+      override async forkSession(
+        _sessionId: string,
+        cwd: string,
+      ) {
+        return new FakeSession('sess-edited', cwd, this);
+      }
+    }
+
+    const service = new SessionsService(
+      createFakeEnginesService(new EditableForkEngine()),
+      new InMemorySessionStore(),
+    );
+    const created = await service.createSession({
+      engineId: 'fake',
+      cwd: '/tmp/workspace',
+    });
+
+    const firstMsg = await service.sendPrompt(created.id, { text: 'original prompt' });
+    await new Promise((r) => setTimeout(r, 15));
+
+    const edited = await service.editMessage(created.id, {
+      messageId: firstMsg.id,
+      text: 'edited prompt',
+    });
+    await new Promise((r) => setTimeout(r, 15));
+
+    const detail = await service.getSession(edited.session.id);
+    expect(detail.parentId).toBe(created.id);
+    expect(detail.origin).toBe('edit');
+    expect(detail.messages[0]?.role).toBe('user');
+    expect(detail.messages[0]?.text).toBe('edited prompt');
+  });
+
+  it('rejects sendPrompt on read-only subagent sessions', async () => {
+    const store = new InMemorySessionStore();
+    await store.write({
+      version: 2,
+      id: 'sub-readonly-1',
+      title: 'Subagent',
+      cwd: '/tmp/workspace',
+      engineRef: { engine: 'fake', sessionId: 'fake-sub-1' },
+      parentId: 'parent-1',
+      subagent: true,
+      origin: 'subagent',
+      createdAt: 1000,
+      updatedAt: 1000,
+      messageCount: 0,
+    });
+
+    const service = new SessionsService(
+      createFakeEnginesService(new FakeEngine()),
+      store,
+    );
+
+    await expect(
+      service.sendPrompt('sub-readonly-1', { text: 'hello' }),
+    ).rejects.toThrow('Subagent sessions are read-only.');
+  });
 });

@@ -27,6 +27,7 @@ export interface MorseSessionRecord {
   messageCount: number;
   parentId?: string;
   subagent?: boolean;
+  origin?: 'fork' | 'edit' | 'subagent';
 }
 
 export const UNTITLED_SESSION = 'Untitled session';
@@ -106,14 +107,28 @@ export function toSessionRecord(
     messageCount: existing?.messageCount ?? 0,
   };
 
+  const derivedParentId =
+    existing?.parentId ??
+    (info.parentSessionId
+      ? deriveSessionId({ engine: engineId, sessionId: info.parentSessionId })
+      : undefined);
+  const subagent = existing?.subagent ?? info.subagent;
+  const origin =
+    existing?.origin ??
+    info.origin ??
+    (subagent === true ? 'subagent' : undefined);
+
   if (existing?.titlePinned === true) {
     record.titlePinned = true;
   }
-  if (existing?.parentId !== undefined) {
-    record.parentId = existing.parentId;
+  if (derivedParentId !== undefined) {
+    record.parentId = derivedParentId;
   }
-  if (existing?.subagent !== undefined) {
-    record.subagent = existing.subagent;
+  if (subagent !== undefined) {
+    record.subagent = subagent;
+  }
+  if (origin !== undefined) {
+    record.origin = origin;
   }
 
   return record;

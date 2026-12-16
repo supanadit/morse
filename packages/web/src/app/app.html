@@ -243,10 +243,46 @@
                           }
                         </div>
                       }
-                      <div
-                        class="message-text md-content"
-                        [innerHTML]="renderMessageHtml(message.text)"
-                      ></div>
+                      @if (message.role === 'user' && editingMessageId() === message.id) {
+                        <div class="user-edit">
+                          <textarea
+                            class="user-edit-input"
+                            rows="3"
+                            [value]="editingMessageText()"
+                            (input)="onEditUserMessageInput($event)"
+                            (keydown)="onEditUserMessageKeydown($event, message)"
+                          ></textarea>
+                          <div class="user-edit-actions">
+                            <span class="user-edit-hint">
+                              Enter sends · Shift+Enter for a new line
+                            </span>
+                            <button
+                              type="button"
+                              class="user-edit-cancel"
+                              (click)="cancelEditUserMessage()"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              class="user-edit-send"
+                              [disabled]="
+                                (editingMessageText().trim().length === 0 &&
+                                  !message.attachments?.length) ||
+                                messageActionBusyId() === message.id
+                              "
+                              (click)="submitEditUserMessage(message)"
+                            >
+                              Send
+                            </button>
+                          </div>
+                        </div>
+                      } @else {
+                        <div
+                          class="message-text md-content"
+                          [innerHTML]="renderMessageHtml(message.text)"
+                        ></div>
+                      }
                       @if (
                         streaming() &&
                         isLast &&
@@ -257,7 +293,90 @@
                       }
                     }
                     @if (message.role === 'user') {
-                      <div class="user-time">{{ formatMessageTime(message.createdAt) }}</div>
+                      <div class="user-head">
+                        <span class="user-time">{{ formatMessageTime(message.createdAt) }}</span>
+                        @if (canEditUserMessage()) {
+                          <button
+                            type="button"
+                            class="user-action-btn"
+                            title="Edit message"
+                            aria-label="Edit message"
+                            (click)="startEditUserMessage(message)"
+                          >
+                            <svg
+                              viewBox="0 0 16 16"
+                              width="12"
+                              height="12"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="1.4"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                              aria-hidden="true"
+                            >
+                              <path d="M11.5 2.5a1.5 1.5 0 0 1 2.12 2.12L5.5 12.75l-3 .75.75-3z" />
+                            </svg>
+                          </button>
+                        }
+                        @if (canForkUserMessage()) {
+                          <button
+                            type="button"
+                            class="user-action-btn"
+                            title="Fork from here"
+                            aria-label="Fork from here"
+                            (click)="forkUserMessage(message)"
+                          >
+                            <svg
+                              viewBox="0 0 16 16"
+                              width="12"
+                              height="12"
+                              fill="currentColor"
+                              aria-hidden="true"
+                            >
+                              <path
+                                d="M5 3.25a1.75 1.75 0 1 0-1 1.58v6.34a1.75 1.75 0 1 0 1.5 0V9.5h3.25A2.75 2.75 0 0 0 11.5 6.75V4.83a1.75 1.75 0 1 0-1.5 0v1.92c0 .69-.56 1.25-1.25 1.25H5.5V4.83A1.75 1.75 0 0 0 5 3.25Zm-1 0a.75.75 0 1 1 1.5 0 .75.75 0 0 1-1.5 0Zm0 9.5a.75.75 0 1 1 1.5 0 .75.75 0 0 1-1.5 0Zm6.75-9.5a.75.75 0 1 1 1.5 0 .75.75 0 0 1-1.5 0Z"
+                              />
+                            </svg>
+                          </button>
+                        }
+                        <button
+                          type="button"
+                          class="user-action-btn"
+                          [class.copied]="copiedMessageId() === message.id"
+                          [title]="copiedMessageId() === message.id ? 'Copied' : 'Copy message'"
+                          aria-label="Copy message"
+                          (click)="copyMessage(message)"
+                        >
+                          @if (copiedMessageId() === message.id) {
+                            <svg
+                              viewBox="0 0 16 16"
+                              width="12"
+                              height="12"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="1.6"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                              aria-hidden="true"
+                            >
+                              <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
+                            </svg>
+                          } @else {
+                            <svg
+                              viewBox="0 0 16 16"
+                              width="12"
+                              height="12"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="1.4"
+                              aria-hidden="true"
+                            >
+                              <rect x="5" y="5" width="8" height="8" rx="1.5" />
+                              <path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11" />
+                            </svg>
+                          }
+                        </button>
+                      </div>
                     } @else if (!(streaming() && isLast)) {
                       <div class="message-footer">
                         <span
