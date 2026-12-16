@@ -2,6 +2,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type {
   CreateSessionRequest,
+  DirectoryListing,
   EngineInfo,
   EngineModelsResponse,
   EnqueuePromptRequest,
@@ -50,6 +51,16 @@ export class MorseApiService {
   getEngineModels(id: string): Promise<EngineModelsResponse> {
     return firstValueFrom(
       this.http.get<EngineModelsResponse>(`/api/engines/${id}/models`),
+    );
+  }
+
+  browseDirectories(path?: string): Promise<DirectoryListing> {
+    let params = new HttpParams();
+    if (path?.trim()) {
+      params = params.set('path', path.trim());
+    }
+    return firstValueFrom(
+      this.http.get<DirectoryListing>('/api/workspace/directories', { params }),
     );
   }
 

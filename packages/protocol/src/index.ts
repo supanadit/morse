@@ -259,3 +259,16 @@ export interface ReconcileSessionsResponse {
   engines: ReconcileEngineSummary[];
   reconciledAt: string;
 }
+
+export interface DirectoryEntry {
+  name: string;
+  path: string;
+}
+
+export interface DirectoryListing {
+  path: string;
+  parent?: string;
+  directories: DirectoryEntry[];
+  isGitRepo: boolean;
+  roots: DirectoryEntry[];
+}

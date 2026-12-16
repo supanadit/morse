@@ -57,7 +57,7 @@
         type="button"
         class="chrome-btn"
         title="New chat"
-        (click)="onNewSession(selectedCwd())"
+        (click)="openProjectPicker()"
       >
         +
       </button>
@@ -78,7 +78,7 @@
           [reconciling]="reconciling()"
           [deletingSessionIds]="deletingSessionIds()"
           [deletingProjectCwds]="deletingProjectCwds()"
-          (newSession)="onNewSession($event)"
+          (newSession)="onSidebarNewSession($event)"
           (selectSession)="onSelectSession($event)"
           (closeSession)="onCloseTab($event)"
           (deleteSession)="onDeleteSession($event)"
@@ -106,7 +106,7 @@
         (closeToRight)="onCloseTabsToRight($event)"
         (closeAll)="onCloseAllTabs()"
         (reorderTabs)="onReorderTabs($event)"
-        (newTab)="onNewSession(selectedCwd())"
+        (newTab)="openProjectPicker()"
       />
 
       <div class="stage">
@@ -427,7 +427,7 @@
               (queueContinueAnswer)="onContinueInterruptedAnswer()"
               (abortTurn)="onAbortTurn()"
               (previewImage)="openImagePreview($event)"
-              (newSessionRequest)="onNewSession(selectedCwd())"
+              (newSessionRequest)="openProjectPicker()"
               (compactRequest)="onCompactRequest($event)"
               (keysRequest)="openKeysModal()"
             />
@@ -567,5 +567,14 @@
         </div>
       </div>
     </div>
+  }
+
+  @if (projectPickerOpen()) {
+    <app-project-picker
+      [projects]="projectPickerOptions()"
+      [initialPath]="activeSession()?.cwd ?? selectedCwd()"
+      (chooseDirectory)="onChooseProjectDirectory($event)"
+      (dismiss)="closeProjectPicker()"
+    />
   }
 </div>

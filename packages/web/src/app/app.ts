@@ -28,6 +28,10 @@ import {
   type ComposerSubmitEvent,
   type ModelOption,
 } from './components/chat-composer/chat-composer';
+import {
+  ProjectPicker,
+  type ProjectPickerOption,
+} from './components/project-picker/project-picker';
 import { SessionSidebar } from './components/session-sidebar/session-sidebar';
 import {
   SessionTabs,
@@ -67,7 +71,14 @@ export type OpenTab = SessionTabItem;
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [SessionSidebar, SessionTabs, ChatComposer, TurnMinimap, TurnTrace],
+  imports: [
+    SessionSidebar,
+    SessionTabs,
+    ChatComposer,
+    TurnMinimap,
+    TurnTrace,
+    ProjectPicker,
+  ],
   templateUrl: './app.html',
   styleUrl: './app.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -284,6 +295,43 @@ export class App implements OnInit, OnDestroy {
     supported: boolean;
   } | null>(null);
   protected readonly keysModalOpen = signal(false);
+  protected readonly projectPickerOpen = signal(false);
+  protected readonly projectPickerOptions = computed<ProjectPickerOption[]>(
+    () => {
+      const all = this.sessions();
+      const ids = new Set(all.map((s) => s.id));
+      const byCwd = new Map<
+        string,
+        { count: number; latestUpdatedAt: string }
+      >();
+      for (const s of all) {
+        if (!s.cwd || (s.parentId && ids.has(s.parentId))) {
+          continue;
+        }
+        const existing = byCwd.get(s.cwd);
+        if (existing) {
+          existing.count += 1;
+          if (s.updatedAt > existing.latestUpdatedAt) {
+            existing.latestUpdatedAt = s.updatedAt;
+          }
+        } else {
+          byCwd.set(s.cwd, { count: 1, latestUpdatedAt: s.updatedAt });
+        }
+      }
+      return Array.from(byCwd.entries())
+        .sort((a, b) =>
+          b[1].latestUpdatedAt.localeCompare(a[1].latestUpdatedAt),
+        )
+        .map(([path, info]) => {
+          const parts = path.split(/[\\/]/).filter(Boolean);
+          return {
+            name: parts.at(-1) ?? path,
+            path,
+            sessionCount: info.count,
+          };
+        });
+    },
+  );
   protected readonly expandedCompactionId = signal<string | null>(null);
   private readonly runStartedAtBySession = signal<Record<string, number>>({});
   private readonly runBaselineCharsBySession = signal<Record<string, number>>(
@@ -1294,6 +1342,27 @@ export class App implements OnInit, OnDestroy {
 
   protected closeKeysModal(): void {
     this.keysModalOpen.set(false);
+  }
+
+  protected openProjectPicker(): void {
+    this.projectPickerOpen.set(true);
+  }
+
+  protected closeProjectPicker(): void {
+    this.projectPickerOpen.set(false);
+  }
+
+  protected onChooseProjectDirectory(cwd: string): void {
+    this.projectPickerOpen.set(false);
+    this.onNewSession(cwd);
+  }
+
+  protected onSidebarNewSession(cwd?: string): void {
+    if (cwd) {
+      this.onNewSession(cwd);
+      return;
+    }
+    this.openProjectPicker();
   }
 
   protected toggleCompaction(id: string): void {
