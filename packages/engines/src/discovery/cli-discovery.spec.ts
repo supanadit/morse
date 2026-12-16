@@ -7,6 +7,7 @@ import {
   createDefaultEngines,
   EngineAntigravity,
   EngineCommandCode,
+  EngineOmp,
   EngineOpenCode,
   EnginePi,
 } from '../index.js';
@@ -135,6 +136,7 @@ describe('CliEngineDiscoveryBatch', () => {
       ['opencode', true],
       ['agy', false],
       ['pi', false],
+      ['omp', false],
       ['command-code', false],
     ]);
     expect(all[0]?.executablePath).toBe(opencodePath);
@@ -143,6 +145,7 @@ describe('CliEngineDiscoveryBatch', () => {
       'opencode',
       'agy',
       'pi',
+      'omp',
       'command-code',
     ]);
 
@@ -151,7 +154,12 @@ describe('CliEngineDiscoveryBatch', () => {
     expect(available[0]?.engine.id).toBe('opencode');
 
     const missing = await discovery.missing();
-    expect(missing.map((e) => e.engine.id)).toEqual(['agy', 'pi', 'command-code']);
+    expect(missing.map((e) => e.engine.id)).toEqual([
+      'agy',
+      'pi',
+      'omp',
+      'command-code',
+    ]);
   });
 
   it('supports extraDirs when listing available engines', async () => {
@@ -174,6 +182,7 @@ describe('CliEngineDiscoveryBatch', () => {
     const customPi = await createExecutable(dir, 'custom-pi-acp');
     const customOpenCode = await createExecutable(dir, 'custom-opencode');
     const customAgy = await createExecutable(dir, 'custom-agy');
+    const customOmp = await createExecutable(dir, 'custom-omp');
     const customCommandCode = await createExecutable(dir, 'custom-command-code');
 
     const discovery = new CliEngineDiscoveryBatch({
@@ -182,6 +191,7 @@ describe('CliEngineDiscoveryBatch', () => {
         BINARY_PATH_ACP_PI: customPi,
         BINARY_PATH_ACP_OPENCODE: customOpenCode,
         BINARY_PATH_ACP_ANTIGRAVITY: customAgy,
+        BINARY_PATH_ACP_OMP: customOmp,
         BINARY_PATH_ACP_COMMAND_CODE: customCommandCode,
       },
       includeCommonDirs: false,
@@ -192,6 +202,7 @@ describe('CliEngineDiscoveryBatch', () => {
       ['opencode', customOpenCode],
       ['agy', customAgy],
       ['pi', customPi],
+      ['omp', customOmp],
       ['command-code', customCommandCode],
     ]);
   });
@@ -237,7 +248,7 @@ describe('CliEngineDiscoveryBatch', () => {
   });
 
   it('uses Engine subclasses for default engines and registry', () => {
-    expect(DEFAULT_CLI_ENGINES).toHaveLength(4);
+    expect(DEFAULT_CLI_ENGINES).toHaveLength(5);
     for (const engine of DEFAULT_CLI_ENGINES) {
       expect(engine).toBeInstanceOf(Engine);
     }
@@ -245,6 +256,7 @@ describe('CliEngineDiscoveryBatch', () => {
       'opencode',
       'agy',
       'pi',
+      'omp',
       'command-code',
     ]);
 
@@ -252,12 +264,17 @@ describe('CliEngineDiscoveryBatch', () => {
     const opencode = registry.create('opencode');
     const agy = registry.create('agy');
     const pi = registry.create('pi');
+    const omp = registry.create('omp');
     const commandCode = registry.create('command-code');
 
     expect(opencode).toBeInstanceOf(EngineOpenCode);
     expect(agy).toBeInstanceOf(EngineAntigravity);
     expect(pi).toBeInstanceOf(EnginePi);
+    expect(omp).toBeInstanceOf(EngineOmp);
     expect(commandCode).toBeInstanceOf(EngineCommandCode);
+
+    expect(omp.command).toBe('omp');
+    expect(omp.args).toEqual(['acp']);
 
     expect(opencode.capabilities.messageFork).toBe(true);
     expect(opencode.capabilities.messageEdit).toBe(true);
@@ -268,6 +285,14 @@ describe('CliEngineDiscoveryBatch', () => {
     expect(pi.capabilities.messageFork).toBe(true);
     expect(pi.capabilities.messageEdit).toBe(false);
     expect(pi.capabilities.multiPhase).toBe(false);
+    expect(omp.capabilities.messageFork).toBe(true);
+    expect(omp.capabilities.messageEdit).toBe(false);
+    expect(omp.capabilities.multiPhase).toBe(true);
+    expect(omp.capabilities.promptMedia).toEqual({
+      image: true,
+      audio: false,
+      video: false,
+    });
     expect(commandCode.capabilities.messageFork).toBe(false);
     expect(commandCode.capabilities.messageEdit).toBe(false);
     expect(commandCode.capabilities.multiPhase).toBe(true);

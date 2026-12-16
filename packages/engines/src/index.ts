@@ -1,6 +1,7 @@
 import { EngineRegistry } from '@morse/core';
 import { EngineAntigravity } from './engines/antigravity.js';
 import { EngineCommandCode } from './engines/command-code.js';
+import { EngineOmp } from './engines/omp.js';
 import { EngineOpenCode } from './engines/opencode.js';
 import { EnginePi } from './engines/pi.js';
 
@@ -21,6 +22,7 @@ export {
 } from './discovery/cli-probe.js';
 export { EngineAntigravity } from './engines/antigravity.js';
 export { EngineCommandCode } from './engines/command-code.js';
+export { EngineOmp } from './engines/omp.js';
 export { EngineOpenCode } from './engines/opencode.js';
 export { EnginePi } from './engines/pi.js';
 
@@ -37,6 +39,7 @@ export function createDefaultEngines(
   registry.register('opencode', () => new EngineOpenCode({ env: resolveEnv() }));
   registry.register('agy', () => new EngineAntigravity({ env: resolveEnv() }));
   registry.register('pi', () => new EnginePi({ env: resolveEnv() }));
+  registry.register('omp', () => new EngineOmp({ env: resolveEnv() }));
   registry.register(
     'command-code',
     () => new EngineCommandCode({ env: resolveEnv() }),

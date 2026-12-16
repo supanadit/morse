@@ -7,6 +7,7 @@ import {
 } from '@morse/core';
 import { EngineAntigravity } from '../engines/antigravity.js';
 import { EngineCommandCode } from '../engines/command-code.js';
+import { EngineOmp } from '../engines/omp.js';
 import { EngineOpenCode } from '../engines/opencode.js';
 import { EnginePi } from '../engines/pi.js';
 import { CliProbe, type CliProbeOptions } from './cli-probe.js';
@@ -15,6 +16,7 @@ export const DEFAULT_CLI_ENGINES: readonly Engine[] = [
   new EngineOpenCode(),
   new EngineAntigravity(),
   new EnginePi(),
+  new EngineOmp(),
   new EngineCommandCode(),
 ];
 
