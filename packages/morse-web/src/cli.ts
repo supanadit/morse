@@ -319,7 +319,11 @@ function openBrowser(url: string): void {
         : 'xdg-open';
   const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
   try {
-    const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+    const child = spawn(cmd, args, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
     child.unref();
   } catch {
     // non-fatal
@@ -454,6 +458,7 @@ async function start(options: Options): Promise<number> {
     env: childEnv,
     detached: true,
     stdio: ['ignore', logFd, logFd],
+    windowsHide: true,
   });
   child.unref();
 

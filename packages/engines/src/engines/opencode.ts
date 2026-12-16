@@ -114,7 +114,7 @@ export class EngineOpenCode extends AcpEngine {
         cwd,
         env: this.executableEnv ?? process.env,
         stdio: ['ignore', 'pipe', 'pipe'],
-        ...(process.platform === 'win32' ? { shell: true } : {}),
+        ...(process.platform === 'win32' ? { shell: true, windowsHide: true } : {}),
       });
       let stdout = '';
       let stderr = '';

@@ -78,7 +78,7 @@ export class AcpClient {
       cwd: this.options.cwd,
       env: this.options.env ?? process.env,
       stdio: ['pipe', 'pipe', 'pipe'],
-      ...(process.platform === 'win32' ? { shell: true } : {}),
+      ...(process.platform === 'win32' ? { shell: true, windowsHide: true } : {}),
     });
     this.child = child;
     child.stderr.resume();
