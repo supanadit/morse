@@ -251,40 +251,106 @@ export class AcpClient {
       return;
     }
 
-    let message: JsonRpcResponse | JsonRpcNotification;
+    let raw: unknown;
     try {
-      message = JSON.parse(trimmed) as JsonRpcResponse | JsonRpcNotification;
+      raw = JSON.parse(trimmed);
     } catch {
       return;
     }
 
-    if ('id' in message && typeof message.id === 'number') {
-      const pending = this.pending.get(message.id);
+    if (!raw || typeof raw !== 'object') {
+      return;
+    }
+
+    const message = raw as Record<string, unknown>;
+    const msgId = message['id'];
+    const msgMethod = message['method'];
+    const hasId = typeof msgId === 'number' || typeof msgId === 'string';
+    const hasMethod = typeof msgMethod === 'string';
+
+    // Server-to-client JSON-RPC request (e.g. session/request_permission).
+    if (hasId && hasMethod) {
+      this.handleIncomingRequest(msgId, msgMethod, message['params']);
+      return;
+    }
+
+    if (typeof msgId === 'number') {
+      const pending = this.pending.get(msgId);
       if (!pending) {
         return;
       }
-      this.pending.delete(message.id);
+      this.pending.delete(msgId);
 
-      if (message.error) {
+      const response = raw as JsonRpcResponse;
+      if (response.error) {
         pending.reject(
-          new Error(`ACP error (${message.error.code}): ${message.error.message}`),
+          new Error(`ACP error (${response.error.code}): ${response.error.message}`),
         );
         return;
       }
 
-      pending.resolve(message.result);
+      pending.resolve(response.result);
       return;
     }
 
-    if ('method' in message && typeof message.method === 'string') {
-      const handlers = this.notificationHandlers.get(message.method);
+    if (hasMethod) {
+      const handlers = this.notificationHandlers.get(msgMethod);
       if (!handlers) {
         return;
       }
       for (const handler of [...handlers]) {
-        handler(message.params);
+        handler(message['params']);
       }
     }
+  }
+
+  private handleIncomingRequest(
+    id: string | number,
+    method: string,
+    params: unknown,
+  ): void {
+    if (method === 'session/request_permission') {
+      const options = Array.isArray((params as { options?: unknown })?.options)
+        ? ((params as {
+            options: Array<{ optionId?: string; kind?: string }>;
+          }).options)
+        : [];
+      const chosen =
+        options.find((opt) => opt.kind === 'allow_always' && opt.optionId) ??
+        options.find((opt) => opt.kind === 'allow_once' && opt.optionId) ??
+        options.find((opt) => Boolean(opt.optionId));
+
+      this.writeResponse(id, {
+        outcome: chosen?.optionId
+          ? { outcome: 'selected', optionId: chosen.optionId }
+          : { outcome: 'cancelled' },
+      });
+      return;
+    }
+
+    this.writeErrorResponse(id, -32601, `Method not found: ${method}`);
+  }
+
+  private writeResponse(id: string | number, result: unknown): void {
+    const child = this.child;
+    if (!child || !child.stdin.writable) {
+      return;
+    }
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`);
+  }
+
+  private writeErrorResponse(
+    id: string | number,
+    code: number,
+    message: string,
+  ): void {
+    const child = this.child;
+    if (!child || !child.stdin.writable) {
+      return;
+    }
+    child.stdin.write(
+      `${JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } })}\n`,
+    );
   }
 
   private rejectAll(error: Error): void {
