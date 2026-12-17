@@ -2029,6 +2029,22 @@ describe('HostSessionController chat/branch', () => {
     );
   }
 
+  it('rejects edits, forks and dependent answer branches at a joined prompt', async () => {
+    const h = harness({ userMessages: [
+      { entryId: 'entry-1', text: 'first' }, { entryId: 'entry-2', text: 'second' },
+    ] });
+    const items = transcript();
+    items[2] = { kind: 'user', id: 'morse-user-2', at: 3, text: 'second', canBranchBefore: false };
+    await openWith(h, items);
+    const fork = vi.spyOn(h.registry, 'forkActive');
+    const edit = vi.spyOn(h.registry, 'rewriteActive');
+    await h.controller.handleClientMessage({ type: 'chat/branch', payload: { itemId: 'morse-assistant-1' } });
+    await h.controller.handleClientMessage({ type: 'chat/fork', payload: { itemId: 'morse-user-2' } });
+    await h.controller.handleClientMessage({ type: 'chat/edit', payload: { itemId: 'morse-user-2', text: 'changed' } });
+    expect(fork).not.toHaveBeenCalled();
+    expect(edit).not.toHaveBeenCalled();
+  });
+
   it('branches before the next prompt, keeping the answer', async () => {
     const h = harness({
       userMessages: [

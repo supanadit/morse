@@ -50,6 +50,8 @@ export interface StatusLine {
 }
 
 export interface SessionViewState {
+  /** When absent, the host's branch capabilities apply without further restrictions. */
+  readonly branchSupport?: { readonly beforeEntry: boolean; readonly atTip: boolean };
   sessionId?: string;
   /**
    * What the engine calls this session — OpenCode's `ses_…`, pi's own id — when

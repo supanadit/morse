@@ -12,7 +12,8 @@ Settings live under `morse.*`:
 | `morse.pi.noSession` | Run without persisting a session (`pi --no-session`) |
 | `morse.pi.extraArgs` | Extra arguments for the pi process |
 | `morse.pi.requestTimeoutMs` | Per-request RPC timeout |
-| `morse.engine` | Engine new sessions start in: `pi` (default) or `opencode`. An engine that cannot be reached falls back to pi |
+| `morse.engine` | Preferred engine for new sessions. Choose `pi` (default), `opencode` or `codex` |
+| `morse.codex.path` | Path to the Codex executable, overriding `MORSE_CODEX_PATH` and `PATH` |
 | `morse.opencode.path` | Path to the `opencode` executable. Empty = `opencode` from `PATH` |
 | `morse.opencode.url` | Attach to a running OpenCode server instead of spawning one |
 | `morse.opencode.password` | The password that server printed on startup (prefer `MORSE_OPENCODE_PASSWORD` in the environment) |
@@ -42,7 +43,8 @@ The NestJS host and the `morse` CLI are configured through the environment:
 | `MORSE_OIDC_SCOPES` | `openid profile email` | Scopes requested at login |
 | `MORSE_OIDC_ALLOW_SIGNUP` | enabled | First SSO login creates the account (`0`/`false`/`off` restricts SSO to existing members). Linked by provider subject first, email otherwise — enabling SSO never strands a local account. SSO-created members hold a random password until they set one on Settings → Access → Password, which is also what unlocks SSH. |
 | `MORSE_OIDC_ALLOW_PASSWORD` | enabled | Show the username/password form beside SSO. Off means SSO only — the server refuses password login and setup too, so the local form never appears. With sign-up also off and no users yet, the host refuses the combination rather than bricking itself |
-| `MORSE_ENGINE` | `pi` | Engine new sessions start in: `pi` or `opencode` (an unreachable engine falls back to pi) |
+| `MORSE_ENGINE` | `pi` | Preferred engine for new sessions. Choose `pi`, `opencode` or `codex` |
+| `MORSE_CODEX_PATH` | unset | Path to the Codex executable. Otherwise Morse searches `PATH` |
 | `MORSE_OPENCODE_URL` | unset | Attach to a running OpenCode server instead of spawning one |
 | `MORSE_OPENCODE_PASSWORD` | unset | The password that server printed; required with a URL |
 | `MORSE_OPENCODE_BIN` | unset | Path to the `opencode` binary (otherwise `opencode` from `PATH`) |
@@ -60,6 +62,14 @@ The NestJS host and the `morse` CLI are configured through the environment:
 `MORSE_PROJECTS` is the security boundary: when set, the agent may only work inside those roots. When unset,
 any absolute path is accepted — fine for a host bound to `127.0.0.1`, not for one you expose.
 
+### Codex
+
+Install the Codex CLI with `npm install -g @openai/codex` and sign in through the CLI.
+On Windows, point Morse at the native `codex.exe`. Each host shares one `codex app-server`
+across Code Mode sessions. The browser host can also run a separate process for each bot.
+Morse enables editing and forking for CLI 0.178.0, whose thread history behavior was verified.
+Other versions keep those controls disabled. Editing creates a branch and leaves workspace files in place.
+
 ### OpenCode
 
 OpenCode is optional: Morse registers its engine only when the binary is on `PATH` or a server is configured.
@@ -76,15 +86,13 @@ OpenCode is optional: Morse registers its engine only when the binary is on `PAT
   names) directly, so detection and spawn agree and no console window is involved; a shim it cannot read is
   run through `cmd.exe`, and a `.ps1` install through `powershell`. Extensions are probed in `PATHEXT` order.
 - **Which engine a new session uses** is `MORSE_ENGINE` / `morse.engine`. Morse only registers the engines it can
-  actually run — pi when its binary resolves, OpenCode when a server is configured or its binary is on `PATH` — so
+  actually run. Pi and Codex need a local executable. OpenCode can also use a configured server. As a result,
   a machine with a single engine reports that one alone, offers no picker at all, and starts every new session
   in it. When more than one engine is installed, the empty composer also offers an engine picker; choosing one
   re-reads that engine's catalogs and the first prompt creates the session there. The choice is remembered for
   later new sessions in the same host, while the configured default still decides where a fresh host starts.
   Existing sessions always reopen through the engine recorded for them, whatever the default or draft choice
-  is. A machine where neither engine resolves registers none: the panel shows a full-screen setup card
-  offering both installs (`engineSetup` on the wire), each with its install command and this host's own
-  setting — pi's `MORSE_PI_PATH` / `morse.pi.path`, OpenCode's `MORSE_OPENCODE_URL` / `morse.opencode.url`.
+  is. When no engines resolve, the setup card lists all three installation commands and host settings.
 - **Modes** are OpenCode's primary agents. `plan`, `build` and any primary agent you define are offered; hidden
   and subagent-only agents are not. The current mode can be changed while a conversation runs (OpenCode's Tab
   behaviour), and the mode picker re-reads the catalog when it opens.
@@ -240,7 +248,12 @@ A bot keeps its MCP servers in its **own** tree — never in your global `~/.pi/
   it: `local` with a `command` array plus `environment`/`cwd`, or `remote` with `url` and `headers`;
   `enabled: false` switches one off.
 
-The bot wizard writes them for you: the optional **MCP** step sits between **Persona** and
+Codex bots use `CODEX_HOME=<bot>/config` and a bot-local home directory. The optional global
+import copies file-based authentication and simple model and reasoning defaults when missing.
+The managed `morse_bus` entry in `config.toml` provides `bot_list` and `bot_send`.
+Custom MCP servers, tool selection and subagents are unavailable for Codex bots.
+
+For Pi and OpenCode, the bot wizard writes the MCP configuration for you. The optional **MCP** step sits between **Persona** and
 **Advanced**, and the list it shows is what the next edit reads back out of the engine's file. Morse
 writes the files directly — no `pi` or `opencode` CLI runs for this — and a bot inherits no MCP
 servers from your own configuration.

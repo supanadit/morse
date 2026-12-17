@@ -1,3 +1,4 @@
+import { CODEX_INSTALL_COMMAND } from '@morse/integration-codex';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { Inject, Injectable, Optional } from '@nestjs/common';
@@ -533,6 +534,7 @@ export class MorseSessionFactory {
       // engine at all sees. Morse is only the interface, so it offers every
       // agent it can drive instead of blaming one of them.
       engineSetup: [
+        { kind: 'codex', label: 'Codex', install: CODEX_INSTALL_COMMAND, hint: 'Set MORSE_CODEX_PATH or install Codex on PATH and restart Morse.' },
         {
           kind: 'pi',
           label: 'pi',

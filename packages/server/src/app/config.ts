@@ -22,6 +22,7 @@ export interface MorseServerConfig {
    * whichever engine this machine can actually run.
    */
   engine?: string;
+  codexPath?: string;
   /** Attach to a running OpenCode server instead of starting one. */
   opencodeUrl?: string;
   /** The password that OpenCode server asks for (it prints one on startup). */
@@ -186,6 +187,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): MorseServerCon
     nodeEntryPath: env.MORSE_PI_ENTRY,
     sessionDir: env.MORSE_SESSION_DIR,
     engine: env.MORSE_ENGINE?.trim() || undefined,
+    codexPath: env.MORSE_CODEX_PATH?.trim() || undefined,
     opencodeUrl: env.MORSE_OPENCODE_URL?.trim() || undefined,
     opencodePassword: env.MORSE_OPENCODE_PASSWORD?.trim() || undefined,
     opencodeBin: env.MORSE_OPENCODE_BIN?.trim() || undefined,

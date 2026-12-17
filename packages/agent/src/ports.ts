@@ -23,7 +23,8 @@ export type { PromptImage };
 
 export type PromptMode = 'new' | 'steer' | 'followUp';
 
-export type PromptDisposition = 'started' | 'queued' | 'handled';
+/** A joined prompt shares its turn's branch point and cannot be cut independently. */
+export type PromptDisposition = 'joined' | 'started' | 'queued' | 'handled';
 
 export type AgentEventListener = (event: AgentEvent) => void;
 

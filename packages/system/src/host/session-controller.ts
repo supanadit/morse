@@ -42,7 +42,7 @@ import {
 import type { HostCommandHandler, NativeDialogs } from './native-dialogs.js';
 import type { ComposerHub } from './composer-hub.js';
 import type { DraftCardStore } from './draft-cards.js';
-import { describeError } from '../errors.js';
+import { describeError, UnsupportedByHostError } from '../errors.js';
 import { BotWire, type Guarded } from './bot-wire.js';
 
 /**
@@ -1433,7 +1433,7 @@ export class HostSessionController {
     if (key) {
       // The transcript shows the message with its attachments: the pins and
       // images stay chips on the user item, whatever a later reload replays.
-      this.options.transcripts.userPrompt(key, text, images, pins);
+      this.options.transcripts.userPrompt(key, text, images, pins, result.value.disposition);
       // A nameless session takes its title from the first message (an engine may
       // name it, or the catalog derives it from the text), so refresh the
       // navigator right away instead of leaving it on "New session" until the
@@ -1462,7 +1462,7 @@ export class HostSessionController {
     }
     // The transcript of that session gets the user item; its own events keep it
     // warm through `onTaggedEvent`, and switching to it later replays them.
-    this.options.transcripts.userPrompt(sessionKey, text, images, pins);
+    this.options.transcripts.userPrompt(sessionKey, text, images, pins, result.value.disposition);
     // The first message names the session, so the navigator may need the title.
     void this.publishSessions();
   }
@@ -1567,6 +1567,11 @@ export class HostSessionController {
     // The branch ends right after the chosen answer: fork before the next
     // prompt when there is one, otherwise copy the conversation at its tip.
     const nextUser = items.slice(index + 1).find((item) => item.kind === 'user');
+    const support = this.options.services.registry.stateOf(key)?.branchSupport;
+    if (nextUser?.canBranchBefore === false || (support && !(nextUser ? support.beforeEntry : support.atTip))) {
+      await this.guard(async () => { throw new UnsupportedByHostError('This answer cannot be branched.'); });
+      return;
+    }
     let branch: ForkedSession;
     if (nextUser) {
       const messages = await this.guard(() => gateway.userMessages());
@@ -1661,6 +1666,12 @@ export class HostSessionController {
       return undefined;
     }
 
+    if (target.canBranchBefore === false) {
+      await this.guard(async () => {
+        throw new UnsupportedByHostError('This prompt shares a turn and cannot be branched separately.');
+      });
+      return undefined;
+    }
     const refusal = refuse?.(target);
     if (refusal !== undefined) {
       this.options.emit(noticeMessage('warn', refusal, Date.now()));
@@ -1750,6 +1761,10 @@ export class HostSessionController {
     const gateway = this.addressedGateway();
     if (key === undefined || !gateway) {
       this.options.emit(noticeMessage('warn', `No session to ${action}.`, Date.now()));
+      return undefined;
+    }
+    if (action !== 'branch' && this.options.services.registry.stateOf(key)?.branchSupport?.beforeEntry === false) {
+      await this.guard(async () => { throw new UnsupportedByHostError('This session cannot branch before a prompt.'); });
       return undefined;
     }
     return { key, gateway, items: this.options.transcripts.items(key) };

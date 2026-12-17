@@ -286,5 +286,10 @@ describe('MarkdownView', () => {
 
     const bands = root.querySelectorAll('.selection-band');
     expect(bands.length).toBeGreaterThanOrEqual(1);
+
+    area.dispatchEvent(new Event('blur'));
+    fixture.detectChanges();
+    expect(root.querySelector('.selection-band')).toBeNull();
+    expect(root.querySelector('.caret-bar')).toBeNull();
   });
 });

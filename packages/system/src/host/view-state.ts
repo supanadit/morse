@@ -83,6 +83,7 @@ export function draftSessionViewState(
   // while the model and thinking lists stay empty.
   const base: SessionViewState = {
     ...empty,
+    ...(catalog?.branchSupport && { branchSupport: catalog.branchSupport }),
     ...(picks.engine === undefined ? {} : { engine: picks.engine }),
     ...(mode === undefined ? {} : { mode }),
     availableModes: modes.map(toModeOption),
@@ -125,6 +126,7 @@ export function toSessionViewState(
 ): SessionViewState {
   return {
     sessionId: state.sessionId,
+    ...(state?.branchSupport && { branchSupport: state.branchSupport }),
     ...(engine === undefined ? {} : { engine }),
     ...(state.engineSessionId === undefined ? {} : { engineSessionId: state.engineSessionId }),
     sessionTitle: state.sessionTitle,

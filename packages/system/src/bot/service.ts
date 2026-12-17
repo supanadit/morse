@@ -126,6 +126,8 @@ export interface BotEngineAdapter {
   /** Stable engine kind, the value `BotRecord.engineKind` carries. */
   kind: string;
   capabilities: BotEngineCapabilities;
+  /** Only inherit these host variables in addition to the bot's explicit choices. */
+  inheritEnv?: readonly string[];
   /**
    * A factory confined to one bot's directory. Built once per bot and cached:
    * an integration may start a long-lived engine server in here, so a second
@@ -630,7 +632,7 @@ export class BotService {
       mkdirSync(join(botRoot, 'workspace'), { recursive: true, mode: 0o700 });
       factory = adapter.createFactory(
         botRoot,
-        this.engineEnv(record.credentialEnv, record.username, record.env),
+        this.engineEnv(adapter, record.credentialEnv, record.username, record.env),
       );
       writeBotIdentity(botRoot, record);
       this.writeEngineConfig(botRoot, adapter, input, input.credentials);
@@ -1215,7 +1217,7 @@ export class BotService {
       // keys: probe with that same snapshot, or the picker lists an empty bot
       // while the bot it creates would have models.
       await this.importGlobalConfig(adapter, probeRoot, useGlobalConfig);
-      factory = adapter.createFactory(probeRoot, this.engineEnv(envVars, undefined, extraEnv));
+      factory = adapter.createFactory(probeRoot, this.engineEnv(adapter, envVars, undefined, extraEnv));
       return await this.readModels(factory, workspace);
     } finally {
       await this.disposeFactory(factory, 'Failed to dispose a bot probe factory');
@@ -3513,11 +3515,14 @@ export class BotService {
    * bot directory to read a token from.
    */
   private engineEnv(
+    adapter: BotEngineAdapter,
     envVars: readonly string[],
     username?: string,
     extra?: Record<string, string>,
   ): NodeJS.ProcessEnv {
-    const env: NodeJS.ProcessEnv = { ...process.env };
+    const env: NodeJS.ProcessEnv = adapter.inheritEnv
+      ? Object.fromEntries(adapter.inheritEnv.map((name) => [name, process.env[name]]))
+      : { ...process.env };
     for (const name of envVars) {
       const value = process.env[name];
       if (value !== undefined) {
@@ -3547,7 +3552,7 @@ export class BotService {
     }
     const created = adapter.createFactory(
       this.botRoot(bot.username),
-      this.engineEnv(bot.credentialEnv, bot.username, bot.env),
+      this.engineEnv(adapter, bot.credentialEnv, bot.username, bot.env),
     );
     this.factories.set(bot.username, created);
     return created;

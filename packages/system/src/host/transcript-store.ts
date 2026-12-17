@@ -1,4 +1,4 @@
-import type { AgentEvent, ModelRef, NoticeLevel } from '@morse/agent';
+import type { PromptDisposition, AgentEvent, ModelRef, NoticeLevel } from '@morse/agent';
 import type { ChatPin, HostToClientMessage, PromptImage, TranscriptItem } from '@morse/protocol';
 import { TranscriptProjector } from './transcript-projector.js';
 
@@ -147,8 +147,8 @@ export class SessionTranscriptStore {
     this.projectorFor(toKey).replace(items);
   }
 
-  userPrompt(sessionKey: string, text: string, images?: PromptImage[], pins?: ChatPin[]): void {
-    this.projectorFor(sessionKey).userPrompt(text, images, pins);
+  userPrompt(sessionKey: string, text: string, images?: PromptImage[], pins?: ChatPin[], disposition?: PromptDisposition): void {
+    this.projectorFor(sessionKey).userPrompt(text, images, pins, disposition);
   }
 
   notice(sessionKey: string, level: NoticeLevel, text: string): void {
