@@ -64,6 +64,8 @@ export type JsonValue =
 export type ToolResultDetails = { [key: string]: JsonValue };
 
 export interface AgentSessionState {
+  /** When absent, the host's branch capabilities apply without further restrictions. */
+  readonly branchSupport?: { readonly beforeEntry: boolean; readonly atTip: boolean };
   sessionId?: string;
   /**
    * What the engine calls this session (OpenCode's `ses_…`, pi's UUID), so a

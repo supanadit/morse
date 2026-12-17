@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AgentEvent, ModelRef, ThinkingLevel } from '@morse/agent';
+import type { PromptDisposition, AgentEvent, ModelRef, ThinkingLevel } from '@morse/agent';
 import type {
   ChatPin,
   ComposerPauseReason,
@@ -12,6 +12,7 @@ import type {
   SharedComposerPrompt,
   SharedComposerState,
 } from '@morse/protocol';
+import type { PromptOutcome } from '../chat/ports.js';
 import type { MorseLogger } from '../logger.js';
 import { AgentUnavailableError } from '../errors.js';
 import { readComposer, saveComposer } from './workbench-store.js';
@@ -24,7 +25,7 @@ export interface ComposerChat {
     images?: PromptImage[],
     pins?: ChatPin[],
     sessionKey?: string,
-  ): Promise<{ accepted: boolean; reason?: string }>;
+  ): Promise<PromptOutcome>;
   compact(instructions?: string, sessionKey?: string): Promise<void>;
   setModel(model: ModelRef, sessionKey?: string): Promise<void>;
   setThinkingLevel(level: ThinkingLevel, sessionKey?: string): Promise<void>;
@@ -37,6 +38,7 @@ export interface ComposerTranscripts {
     text: string,
     images?: PromptImage[],
     pins?: ChatPin[],
+    disposition?: PromptDisposition,
   ): void;
 }
 
@@ -483,7 +485,7 @@ export class ComposerHub {
         sessionKey,
       );
       if (outcome.accepted) {
-        this.options.transcripts.userPrompt(sessionKey, item.text, item.images, item.pins);
+        this.options.transcripts.userPrompt(sessionKey, item.text, item.images, item.pins, outcome.disposition);
         return 'sent';
       }
       // The session is not open yet: keep the item for its opening, exactly

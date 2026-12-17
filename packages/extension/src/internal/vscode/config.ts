@@ -61,3 +61,7 @@ export function readWorkspaceRef(): WorkspaceRef {
   }
   return { cwd: folder.uri.fsPath, name: folder.name };
 }
+
+export function readCodexPath(): string | undefined {
+  return vscode.workspace.getConfiguration('morse').get<string>('codex.path', '').trim() || undefined;
+}

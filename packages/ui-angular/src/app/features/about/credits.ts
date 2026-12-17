@@ -184,6 +184,14 @@ export const CREDITS: readonly CreditGroup[] = [
         by: 'Kamil Myśliwiec',
       },
       {
+        name: 'smol-toml',
+        packages: ['smol-toml'],
+        license: 'BSD-3-Clause',
+        url: 'https://github.com/squirrelchat/smol-toml',
+        role: 'Reads and validates Codex bot settings.',
+        by: 'Squirrel Chat',
+      },
+      {
         name: 'ws',
         packages: ['ws'],
         license: 'MIT',

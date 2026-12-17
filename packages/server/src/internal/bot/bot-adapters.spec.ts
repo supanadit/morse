@@ -125,3 +125,10 @@ describe('createBotAdapters', () => {
     });
   });
 });
+
+it('offers Codex bots only with a resolved executable', () => {
+  expect(createBotAdapters({ logger: silentLogger, codexPath: '/missing/codex' }).codex).toBeUndefined();
+  const adapter = createBotAdapters({ logger: silentLogger, codexPath: process.execPath }).codex;
+  expect(adapter?.capabilities.credentials).toBe('stored');
+  expect(adapter?.capabilities.supportsSubagents).toBe(false);
+});

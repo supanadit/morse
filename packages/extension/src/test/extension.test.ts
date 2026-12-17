@@ -13,6 +13,11 @@ const COMMANDS = [
 ];
 
 suite('Morse extension', () => {
+  test('offers Codex and a machine-scoped executable path', () => {
+    const settings = vscode.extensions.getExtension(EXTENSION_ID)?.packageJSON.contributes.configuration.properties;
+    assert.ok(settings['morse.engine'].enum.includes('codex'));
+    assert.strictEqual(settings['morse.codex.path'].scope, 'machine');
+  });
   test('activates and registers its commands', async () => {
     const extension = vscode.extensions.getExtension(EXTENSION_ID);
     assert.ok(extension, `extension ${EXTENSION_ID} should be installed in the test host`);

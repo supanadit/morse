@@ -6,6 +6,7 @@
  * the helpers that need both, so a caller keeps importing one path.
  */
 
+import type { TranscriptItem } from './dto/transcript.js';
 import type { ClientToHostMessage } from './wire/client.js';
 import type { HostToClientMessage } from './wire/host.js';
 
@@ -108,8 +109,25 @@ export function encodeWireMessage(message: WireMessage): string {
   return JSON.stringify(message);
 }
 
+function validBranchPoint(item: TranscriptItem): boolean {
+  return item?.kind !== 'user' || item.canBranchBefore === undefined ||
+    typeof item.canBranchBefore === 'boolean';
+}
+
 export function isHostToClientMessage(value: unknown): value is HostToClientMessage {
-  return hasKnownType(value, HOST_MESSAGE_TYPES);
+  if (!hasKnownType(value, HOST_MESSAGE_TYPES)) return false;
+  const frame = value as HostToClientMessage;
+  if (frame.type === 'transcript/append' || frame.type === 'transcript/update') {
+    return validBranchPoint(frame.payload);
+  }
+  if (frame.type === 'transcript/replace' || frame.type === 'transcript/prepend') {
+    return Array.isArray(frame.payload?.items) && frame.payload.items.every(validBranchPoint);
+  }
+  const state = frame.type === 'host/ready' ? frame.payload?.state
+    : frame.type === 'session/state' ? frame.payload : undefined;
+  const support = state?.branchSupport;
+  return support === undefined ||
+    (typeof support?.beforeEntry === 'boolean' && typeof support?.atTip === 'boolean');
 }
 
 export function isClientToHostMessage(value: unknown): value is ClientToHostMessage {

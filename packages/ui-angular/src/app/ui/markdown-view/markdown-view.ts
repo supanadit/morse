@@ -8,6 +8,7 @@ import {
   inject,
   input,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { decoratedMarkdownHtml } from '@morse/ui-runtime';
@@ -162,8 +163,11 @@ export class MarkdownView implements AfterContentInit {
   };
 
   private readonly onBlur = (): void => {
-    this.caretVisible.set(false);
-    this.selectionBands.set([]);
+    // Disabling a focused composer during rendering synchronously fires blur.
+    untracked(() => {
+      this.caretVisible.set(false);
+      this.selectionBands.set([]);
+    });
   };
 
   private readonly onSelectionChange = (): void => {
