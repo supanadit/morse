@@ -838,6 +838,10 @@ export class SessionsRuntime {
           type: 'turn/done',
           data: { sessionId: id },
         });
+        this.globalEvents$.next({
+          type: 'turn/done',
+          data: { sessionId: id },
+        });
         this.queueStopRequested.delete(id);
         if (!this.queueStates.get(id)?.paused) {
           void this.drainQueue(id);
@@ -855,6 +859,10 @@ export class SessionsRuntime {
         const message =
           error instanceof Error ? error.message : 'Prompt failed';
         managed.events$.next({
+          type: 'turn/error',
+          data: { sessionId: id, message },
+        });
+        this.globalEvents$.next({
           type: 'turn/error',
           data: { sessionId: id, message },
         });
@@ -963,6 +971,10 @@ export class SessionsRuntime {
           type: 'turn/done',
           data: { sessionId: id },
         });
+        this.globalEvents$.next({
+          type: 'turn/done',
+          data: { sessionId: id },
+        });
         this.compactingSessions.delete(id);
         this.queueStopRequested.delete(id);
         if (!this.queueStates.get(id)?.paused) {
@@ -979,6 +991,10 @@ export class SessionsRuntime {
         const message =
           error instanceof Error ? error.message : 'Compaction failed';
         managed.events$.next({
+          type: 'turn/error',
+          data: { sessionId: id, message },
+        });
+        this.globalEvents$.next({
           type: 'turn/error',
           data: { sessionId: id, message },
         });
@@ -1024,6 +1040,10 @@ export class SessionsRuntime {
       type: 'interaction/resolved',
       data: { interactionId },
     });
+    this.globalEvents$.next({
+      type: 'interaction/resolved',
+      data: { sessionId, interactionId },
+    });
     return { ok: true };
   }
 
@@ -1060,6 +1080,10 @@ export class SessionsRuntime {
         resolve,
       });
       managed.events$.next({
+        type: 'interaction/requested',
+        data: interaction,
+      });
+      this.globalEvents$.next({
         type: 'interaction/requested',
         data: interaction,
       });
@@ -1536,6 +1560,10 @@ export class SessionsRuntime {
         this.emitActivity(managed, { sessionId: id, status: 'idle' });
         this.emitSessionUpsert(managed);
         managed.events$.next({
+          type: 'turn/done',
+          data: { sessionId: id },
+        });
+        this.globalEvents$.next({
           type: 'turn/done',
           data: { sessionId: id },
         });

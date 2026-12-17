@@ -1,5 +1,8 @@
 import * as vscode from 'vscode';
-import type { EditorSelectionPayload } from '@morse/protocol';
+import type {
+  EditorSelectionPayload,
+  HostNotificationPayload,
+} from '@morse/protocol';
 import type { MorseRuntime } from '@morse/runtime';
 import { buildHostContext } from '../host/config';
 import type { OutputChannelLogger } from '../host/logger';
@@ -13,6 +16,7 @@ interface OpenTabEntry {
   panel: vscode.WebviewPanel;
   bridge: WebviewRpcBridge;
   sessionId: string;
+  ready: boolean;
 }
 
 export interface SessionTabManagerDeps {
@@ -98,6 +102,45 @@ export class SessionTabManager
     }
   }
 
+  pushNotificationToActiveTab(notification: HostNotificationPayload): boolean {
+    const tab = this.activeTab;
+    if (!tab || !tab.panel.active || !tab.panel.visible || !tab.ready) {
+      return false;
+    }
+    tab.bridge.post({ type: 'host/notify', notification });
+    return true;
+  }
+
+  pushNotificationToAnyVisibleTab(
+    notification: HostNotificationPayload,
+  ): boolean {
+    let fallback: OpenTabEntry | undefined;
+    for (const entry of this.tabsBySession.values()) {
+      if (!entry.panel.visible || !entry.ready) {
+        continue;
+      }
+      if (
+        notification.sessionId &&
+        entry.sessionId === notification.sessionId
+      ) {
+        entry.bridge.post({ type: 'host/notify', notification });
+        return true;
+      }
+      fallback ??= entry;
+    }
+    if (!fallback) {
+      return false;
+    }
+    fallback.bridge.post({ type: 'host/notify', notification });
+    return true;
+  }
+
+  dismissNotification(id: string): void {
+    for (const entry of this.tabsBySession.values()) {
+      entry.bridge.post({ type: 'host/dismissNotification', id });
+    }
+  }
+
   dispose(): void {
     for (const entry of [...this.tabsBySession.values()]) {
       entry.bridge.dispose();
@@ -112,16 +155,24 @@ export class SessionTabManager
     sessionId: string,
     title?: string,
   ): Promise<void> {
+    let isReady = false;
+    let entry: OpenTabEntry | undefined;
     const bridge = new WebviewRpcBridge(
       panel.webview,
       this.deps.runtime,
       this.deps.logger,
       {
+        onReady: () => {
+          isReady = true;
+          if (entry) {
+            entry.ready = true;
+          }
+        },
         onActiveSessionChanged: (nextId, nextTitle) => {
           if (nextTitle) {
             panel.title = formatTabTitle(nextTitle);
           }
-          if (nextId && nextId !== entry.sessionId) {
+          if (entry && nextId && nextId !== entry.sessionId) {
             this.tabsBySession.delete(entry.sessionId);
             entry.sessionId = nextId;
             this.tabsBySession.set(nextId, entry);
@@ -133,16 +184,17 @@ export class SessionTabManager
       },
     );
 
-    const entry: OpenTabEntry = { panel, bridge, sessionId };
-    this.tabsBySession.set(sessionId, entry);
+    const tabEntry: OpenTabEntry = { panel, bridge, sessionId, ready: isReady };
+    entry = tabEntry;
+    this.tabsBySession.set(sessionId, tabEntry);
     if (panel.active) {
-      this.activeTab = entry;
+      this.activeTab = tabEntry;
     }
 
     const viewStateListener = panel.onDidChangeViewState((event) => {
       if (event.webviewPanel.active) {
-        this.activeTab = entry;
-      } else if (this.activeTab === entry) {
+        this.activeTab = tabEntry;
+      } else if (this.activeTab === tabEntry) {
         this.activeTab = undefined;
       }
     });
@@ -150,10 +202,10 @@ export class SessionTabManager
     panel.onDidDispose(() => {
       viewStateListener.dispose();
       bridge.dispose();
-      if (this.tabsBySession.get(entry.sessionId) === entry) {
-        this.tabsBySession.delete(entry.sessionId);
+      if (this.tabsBySession.get(tabEntry.sessionId) === tabEntry) {
+        this.tabsBySession.delete(tabEntry.sessionId);
       }
-      if (this.activeTab === entry) {
+      if (this.activeTab === tabEntry) {
         this.activeTab = undefined;
       }
     });

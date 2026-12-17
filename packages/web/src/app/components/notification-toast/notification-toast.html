@@ -1,0 +1,43 @@
+@if (toasts().length > 0) {
+  <div class="toast-stack" role="status" aria-live="polite">
+    @for (toast of toasts(); track toast.id) {
+      <div
+        class="toast"
+        [class]="'toast kind-' + toast.kind"
+        [class.clickable]="toast.sessionId"
+        (click)="toast.sessionId && openToast.emit(toast)"
+      >
+        <div class="toast-head">
+          <div class="toast-head-meta">
+            <span class="toast-kind">{{ kindLabels[toast.kind] }}</span>
+            @if (queuedCount() > 0) {
+              <span class="toast-more">+{{ queuedCount() }} more</span>
+            }
+          </div>
+          <button
+            type="button"
+            class="toast-dismiss"
+            title="Dismiss"
+            aria-label="Dismiss notification"
+            (click)="onDismiss(toast, $event)"
+          >
+            ×
+          </button>
+        </div>
+        <span class="toast-title">{{ toast.title }}</span>
+        @if (toast.message; as message) {
+          <span class="toast-message">{{ message }}</span>
+        }
+        @if (toast.sessionId) {
+          <button
+            type="button"
+            class="toast-open"
+            (click)="onOpen(toast, $event)"
+          >
+            Open session →
+          </button>
+        }
+      </div>
+    }
+  </div>
+}

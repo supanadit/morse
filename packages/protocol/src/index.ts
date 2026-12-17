@@ -381,6 +381,24 @@ export interface HostEnvironmentContext {
   defaultEngine?: string;
 }
 
+export type HostNotificationKind =
+  | 'interaction'
+  | 'error'
+  | 'completed'
+  | 'queue'
+  | 'deleted'
+  | 'reconciled';
+
+export interface HostNotificationPayload {
+  id: string;
+  kind: HostNotificationKind;
+  sessionId?: string;
+  title: string;
+  message?: string;
+  /** Sticky toasts (interaction requests) stay until resolved or dismissed. */
+  sticky: boolean;
+}
+
 export interface EditorSelectionPayload {
   filePath: string;
   relativePath: string;
@@ -502,5 +520,13 @@ export type HostToWebviewMessage =
   | {
       type: 'host/selectionPreview';
       selection: EditorSelectionPayload | null;
+    }
+  | {
+      type: 'host/notify';
+      notification: HostNotificationPayload;
+    }
+  | {
+      type: 'host/dismissNotification';
+      id: string;
     };
 

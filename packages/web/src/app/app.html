@@ -561,6 +561,13 @@
             </div>
           }
 
+          <app-notification-toast
+            [toasts]="notifications.toasts()"
+            [queuedCount]="notifications.queuedCount()"
+            (openToast)="notifications.open($event)"
+            (dismissToast)="notifications.dismiss($event.id)"
+          />
+
           @if (activePendingInteractions()[0]; as interaction) {
             <app-interaction-card
               [interaction]="interaction"

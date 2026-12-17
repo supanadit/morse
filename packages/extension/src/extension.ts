@@ -3,6 +3,7 @@ import { MorseRuntime } from '@morse/runtime';
 import { readPrimaryWorkspaceCwd, readWorkspaceRoots } from './host/config';
 import { resolveEngineEnv } from './host/env';
 import { OutputChannelLogger } from './host/logger';
+import { RuntimeNotifications } from './host/notifications';
 import {
   SelectionPreviewTracker,
   captureActiveSelection,
@@ -90,10 +91,33 @@ async function startHost(
       tabManager.pushSelectionPreview(selection);
     });
 
+    const notifications = new RuntimeNotifications({
+      runtime,
+      openSession: (sessionId, title) => {
+        void tabManager.openSessionTab(sessionId, title);
+      },
+      deliverInApp: (notification) => {
+        if (tabManager.pushNotificationToActiveTab(notification)) {
+          return true;
+        }
+        if (sidebar.pushNotification(notification)) {
+          return true;
+        }
+        return tabManager.pushNotificationToAnyVisibleTab(notification);
+      },
+      dismissInApp: (id) => {
+        sidebar.dismissNotification(id);
+        tabManager.dismissNotification(id);
+      },
+      iconPath: vscode.Uri.joinPath(context.extensionUri, 'media', 'icon.png')
+        .fsPath,
+    });
+
     context.subscriptions.push(
       sidebar,
       tabManager,
       selectionTracker,
+      notifications,
       registerSelectionActions(),
       vscode.window.registerWebviewViewProvider(CHAT_VIEW_ID, sidebar, {
         webviewOptions: { retainContextWhenHidden: true },

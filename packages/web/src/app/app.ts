@@ -51,6 +51,9 @@ import {
   type TurnMinimapItem,
 } from './components/turn-minimap/turn-minimap';
 import { TurnTrace } from './components/turn-trace/turn-trace';
+import { NotificationToast } from './components/notification-toast/notification-toast';
+import type { MorseToast } from './services/notification.service';
+import { NotificationService } from './services/notification.service';
 import {
   MorseApiService,
   type GlobalSessionEvent,
@@ -108,6 +111,7 @@ export type OpenTab = SessionTabItem;
     TurnMinimap,
     TurnTrace,
     ProjectPicker,
+    NotificationToast,
   ],
   templateUrl: './app.html',
   styleUrl: './app.css',
@@ -117,6 +121,7 @@ export class App implements OnInit, OnDestroy {
   private readonly api = inject(MorseApiService);
   private readonly vscode = inject(VsCodeBridgeService);
   private readonly shortcuts = inject(ShortcutService);
+  protected readonly notifications = inject(NotificationService);
   private unsubscribeStream?: () => void;
   private unsubscribeGlobalEvents?: () => void;
   private readonly vscodeDisposables: Array<() => void> = [];
@@ -207,6 +212,12 @@ export class App implements OnInit, OnDestroy {
       observer.observe(dockEl);
       onCleanup(() => observer.disconnect());
     });
+
+    this.notifications.setTitleResolver((id) =>
+      this.sessions().find((s) => s.id === id)?.title,
+    );
+    this.notifications.onOpenSession = (sessionId) =>
+      this.openNotificationSession(sessionId);
 
     effect(() => {
       if (!this.vscode.isVsCode) return;
@@ -704,6 +715,12 @@ export class App implements OnInit, OnDestroy {
           }
           this.dismissedSelectionKey = null;
           this.liveSelection.set(selection);
+        }),
+        this.vscode.onNotify((notification) => {
+          this.notifications.presentHostNotification(notification);
+        }),
+        this.vscode.onDismissNotification((id) => {
+          this.notifications.dismiss(id);
         }),
       );
       this.vscode.notifyReady();
@@ -2463,7 +2480,19 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
+  protected openNotificationSession(sessionId: string): void {
+    if (this.vscode.isVsCode) {
+      const title = this.sessions().find((s) => s.id === sessionId)?.title;
+      this.vscode.requestOpenSessionInTab(sessionId, title);
+      return;
+    }
+    void this.onSelectSession(sessionId);
+  }
+
   private handleGlobalSessionEvent(event: GlobalSessionEvent): void {
+    if (!this.vscode.isVsCode) {
+      this.notifications.handleEvent(event);
+    }
     if (event.type === 'session/upsert') {
       if (!this.matchesWorkspaceScope(event.session.cwd)) {
         return;

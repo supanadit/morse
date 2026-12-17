@@ -1,5 +1,8 @@
 import * as vscode from 'vscode';
-import type { EditorSelectionPayload } from '@morse/protocol';
+import type {
+  EditorSelectionPayload,
+  HostNotificationPayload,
+} from '@morse/protocol';
 import type { MorseRuntime } from '@morse/runtime';
 import { buildHostContext } from '../host/config';
 import type { OutputChannelLogger } from '../host/logger';
@@ -26,6 +29,10 @@ export class ChatSidebarProvider
   private pendingActions: Array<() => void> = [];
 
   constructor(private readonly deps: ChatSidebarDeps) {}
+
+  get isVisible(): boolean {
+    return Boolean(this.view?.visible && this.ready && this.bridge);
+  }
 
   get currentSession(): { id: string; title?: string } | undefined {
     if (!this.activeSessionId) {
@@ -125,6 +132,18 @@ export class ChatSidebarProvider
 
   pushSelectionPreview(selection: EditorSelectionPayload | null): void {
     this.bridge?.post({ type: 'host/selectionPreview', selection });
+  }
+
+  pushNotification(notification: HostNotificationPayload): boolean {
+    if (!this.isVisible || !this.bridge) {
+      return false;
+    }
+    this.bridge.post({ type: 'host/notify', notification });
+    return true;
+  }
+
+  dismissNotification(id: string): void {
+    this.bridge?.post({ type: 'host/dismissNotification', id });
   }
 
   dispose(): void {

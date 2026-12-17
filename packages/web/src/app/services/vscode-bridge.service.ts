@@ -2,6 +2,7 @@ import { Injectable, OnDestroy } from '@angular/core';
 import type {
   EditorSelectionPayload,
   HostEnvironmentContext,
+  HostNotificationPayload,
   HostToWebviewMessage,
   MorseRpcMethod,
   WebviewToHostMessage,
@@ -74,6 +75,12 @@ export class VsCodeBridgeService implements OnDestroy {
   private readonly selectionPreviewListeners = new Set<
     (selection: EditorSelectionPayload | null) => void
   >();
+  private readonly notificationListeners = new Set<
+    (notification: HostNotificationPayload) => void
+  >();
+  private readonly dismissNotificationListeners = new Set<
+    (id: string) => void
+  >();
   private nextSeq = 1;
   private hostContext: HostEnvironmentContext;
 
@@ -133,6 +140,18 @@ export class VsCodeBridgeService implements OnDestroy {
       case 'host/selectionPreview': {
         for (const listener of [...this.selectionPreviewListeners]) {
           listener(msg.selection);
+        }
+        break;
+      }
+      case 'host/notify': {
+        for (const listener of [...this.notificationListeners]) {
+          listener(msg.notification);
+        }
+        break;
+      }
+      case 'host/dismissNotification': {
+        for (const listener of [...this.dismissNotificationListeners]) {
+          listener(msg.id);
         }
         break;
       }
@@ -216,6 +235,22 @@ export class VsCodeBridgeService implements OnDestroy {
     this.selectionPreviewListeners.add(listener);
     return () => {
       this.selectionPreviewListeners.delete(listener);
+    };
+  }
+
+  onNotify(
+    listener: (notification: HostNotificationPayload) => void,
+  ): () => void {
+    this.notificationListeners.add(listener);
+    return () => {
+      this.notificationListeners.delete(listener);
+    };
+  }
+
+  onDismissNotification(listener: (id: string) => void): () => void {
+    this.dismissNotificationListeners.add(listener);
+    return () => {
+      this.dismissNotificationListeners.delete(listener);
     };
   }
 

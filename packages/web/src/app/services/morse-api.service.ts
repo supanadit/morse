@@ -48,7 +48,11 @@ export type GlobalSessionEvent =
   | { type: 'session/upsert'; session: SessionSummary }
   | { type: 'session/deleted'; id: string }
   | { type: 'session/queue'; state: SessionQueueState }
-  | { type: 'sessions/reconciled' };
+  | { type: 'sessions/reconciled' }
+  | { type: 'interaction/requested'; interaction: PendingInteraction }
+  | { type: 'interaction/resolved'; sessionId: string; interactionId: string }
+  | { type: 'turn/done'; sessionId: string }
+  | { type: 'turn/error'; sessionId: string; message: string };
 
 @Injectable({ providedIn: 'root' })
 export class MorseApiService {
@@ -457,6 +461,44 @@ export class MorseApiService {
             case 'sessions/reconciled':
               onEvent({ type: 'sessions/reconciled' });
               break;
+            case 'interaction/requested':
+              onEvent({
+                type: 'interaction/requested',
+                interaction: raw.data as PendingInteraction,
+              });
+              break;
+            case 'interaction/resolved': {
+              const data = raw.data as {
+                sessionId?: string;
+                interactionId?: string;
+              };
+              if (data?.interactionId) {
+                onEvent({
+                  type: 'interaction/resolved',
+                  sessionId: data.sessionId ?? '',
+                  interactionId: data.interactionId,
+                });
+              }
+              break;
+            }
+            case 'turn/done': {
+              const data = raw.data as { sessionId?: string };
+              if (data?.sessionId) {
+                onEvent({ type: 'turn/done', sessionId: data.sessionId });
+              }
+              break;
+            }
+            case 'turn/error': {
+              const data = raw.data as { sessionId?: string; message?: string };
+              if (data?.sessionId) {
+                onEvent({
+                  type: 'turn/error',
+                  sessionId: data.sessionId,
+                  message: data.message ?? 'Prompt failed',
+                });
+              }
+              break;
+            }
           }
         },
       });
@@ -494,6 +536,50 @@ export class MorseApiService {
 
     source.addEventListener('sessions/reconciled', () => {
       onEvent({ type: 'sessions/reconciled' });
+    });
+
+    source.addEventListener('interaction/requested', (ev) => {
+      const interaction = JSON.parse(
+        (ev as MessageEvent<string>).data,
+      ) as PendingInteraction;
+      onEvent({ type: 'interaction/requested', interaction });
+    });
+
+    source.addEventListener('interaction/resolved', (ev) => {
+      const data = JSON.parse((ev as MessageEvent<string>).data) as {
+        sessionId?: string;
+        interactionId?: string;
+      };
+      if (data.interactionId) {
+        onEvent({
+          type: 'interaction/resolved',
+          sessionId: data.sessionId ?? '',
+          interactionId: data.interactionId,
+        });
+      }
+    });
+
+    source.addEventListener('turn/done', (ev) => {
+      const data = JSON.parse((ev as MessageEvent<string>).data) as {
+        sessionId?: string;
+      };
+      if (data.sessionId) {
+        onEvent({ type: 'turn/done', sessionId: data.sessionId });
+      }
+    });
+
+    source.addEventListener('turn/error', (ev) => {
+      const data = JSON.parse((ev as MessageEvent<string>).data) as {
+        sessionId?: string;
+        message?: string;
+      };
+      if (data.sessionId) {
+        onEvent({
+          type: 'turn/error',
+          sessionId: data.sessionId,
+          message: data.message ?? 'Prompt failed',
+        });
+      }
     });
 
     return () => {
