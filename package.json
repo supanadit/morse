@@ -13,7 +13,8 @@
     "check-types": "turbo run check-types",
     "dev:server": "turbo run dev --filter=server... --filter=web... --env-mode=loose",
     "dev:ext": "turbo run watch --filter=morse --filter=web",
-    "package:ext": "turbo run build --filter=morse... --filter=web && npm run vsix -w morse"
+    "package:ext": "turbo run build --filter=morse... --filter=web && npm run vsix -w morse",
+    "cli:install": "turbo run build --filter=@supanadit/morse-web... && node scripts/cli-install.mjs"
   },
   "devDependencies": {
     "turbo": "^2.11.14"
