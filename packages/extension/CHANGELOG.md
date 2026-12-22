@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.35.0 — 22 December 2026
+
+## 🚀 New Features
+
+- **OpenAI Codex support** — use Codex in VS Code and the browser
+- **Choose Codex as default** — set `morse.engine` or `MORSE_ENGINE` to `codex`
+- **Custom Codex path** — set `morse.codex.path` or `MORSE_CODEX_PATH` when needed
+- **Full turn controls** — stream replies, steer runs, and approve actions
+- **Resume Codex history** — reopen saved conversations with paged history
+- **Safe conversation branching** — edit and fork on supported Codex CLI 0.178.0
+- **Isolated Codex bots** — run direct messages, groups, and bot delegation
+- **Setup screen guidance** — offers Codex install steps when no agent exists
+
+## 🐛 Bug Fixes
+
+- Prevent an error when the composer loses focus while disabling
+
+## 🔧 Improvements
+
+- Engine-neutral wording in empty screen, project picker, and stop dialog
+- OpenAI provider preset now includes Codex when configuring bots
+
+## 📝 Contributors
+
+- @saefulrahman
+- @supanadit
+
+**Full Changelog:** [`v0.34.0...v0.35.0`](https://github.com/supanadit/morse/compare/v0.34.0...v0.35.0)
+
 ## 0.34.0 — 28 November 2026
 
 ## 🚀 New Features
