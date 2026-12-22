@@ -133,7 +133,7 @@ export class ChatTranscript {
     let candidate: string | undefined;
     for (const row of this.rows()) {
       if (row.kind === 'user') {
-        if (candidate !== undefined) {
+        if (candidate !== undefined && row.item.canBranchBefore !== false && this.morse.state().branchSupport?.beforeEntry !== false) {
           keys.add(candidate);
         }
         candidate = undefined;
@@ -144,7 +144,7 @@ export class ChatTranscript {
         candidate = undefined;
       }
     }
-    if (candidate !== undefined) {
+    if (candidate !== undefined && this.morse.state().branchSupport?.atTip !== false) {
       keys.add(candidate);
     }
     return keys;
@@ -542,8 +542,10 @@ export class ChatTranscript {
    * Editing a past prompt is offered only when the host can edit a prompt, and
    * never while the agent is mid-run (the cut would race it).
    */
-  protected canEdit(): boolean {
-    return this.morse.capabilities()?.editMessage === true && this.morse.state().streaming !== true;
+  protected canEdit(item: UserTranscriptItem): boolean {
+    return item.canBranchBefore !== false && this.morse.capabilities()?.editMessage === true &&
+      this.morse.state().branchSupport?.beforeEntry !== false &&
+      this.morse.state().streaming !== true;
   }
 
   /**
@@ -553,8 +555,10 @@ export class ChatTranscript {
    * and the host hands the forked prompt back to the composer to continue the
    * branch.
    */
-  protected canFork(): boolean {
-    return this.morse.capabilities()?.forkMessage === true && this.morse.state().streaming !== true;
+  protected canFork(item: UserTranscriptItem): boolean {
+    return item.canBranchBefore !== false && this.morse.capabilities()?.forkMessage === true &&
+      this.morse.state().branchSupport?.beforeEntry !== false &&
+      this.morse.state().streaming !== true;
   }
 
   /** Branches a new session before this message; the host seeds the composer. */

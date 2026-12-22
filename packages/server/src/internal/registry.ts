@@ -1,3 +1,4 @@
+import { codexCandidates } from '@morse/integration-codex';
 import { join } from 'node:path';
 import { Inject, Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
 import type { Knex } from 'knex';
@@ -127,7 +128,7 @@ export async function createAgentRouter(
       catalog: adapter.catalog,
       extras: adapter.extras,
       available: piAvailable,
-      preferred: config.engine !== 'opencode',
+      preferred: config.engine === 'pi',
     },
     ...(openCode === undefined
       ? []
@@ -142,6 +143,7 @@ export async function createAgentRouter(
             preferred: config.engine === 'opencode',
           },
         ]),
+    ...codexCandidates(config.codexPath, config.engine, process.env, logger),
   ];
 
   for (const planned of planEngineRegistration(candidates)) {
@@ -157,12 +159,8 @@ export async function createAgentRouter(
     });
   }
 
-  if (!piAvailable) {
-    logger.warn(
-      openCode === undefined
-        ? 'Neither pi nor OpenCode could be resolved; the setup screen offers both installs'
-        : 'pi is not installed here; only OpenCode is offered',
-    );
+  if (router.engineOptions().length === 0) {
+    logger.warn('No coding agent was found. See the setup screen for installation options.');
   }
   if (openCode !== undefined && router.engineFor(openCode.engine.kind) !== undefined) {
     logger.info(
@@ -215,7 +213,7 @@ export function createBotService(
   logger: MorseLogger,
 ): BotService | undefined {
   try {
-    const adapters = createBotAdapters({ logger });
+    const adapters = createBotAdapters({ logger, codexPath: config.codexPath });
     // Bring the data directory forward *before* anything reads it: an upgrade
     // must not lose a bot, and the reconcile that follows repairs an engine tree
     // whose config went missing. Both are additive from here on — a failure is

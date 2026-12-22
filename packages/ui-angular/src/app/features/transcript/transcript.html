@@ -106,7 +106,7 @@
             }
             <div class="user-head">
               <span class="stamp" [title]="stampTitle(row.item.at)">{{ stamp(row.item.at) }}</span>
-              @if (canEdit()) {
+              @if (canEdit(row.item)) {
                 <button
                   type="button"
                   class="copy-msg"
@@ -116,7 +116,7 @@
                   ✎
                 </button>
               }
-              @if (canFork()) {
+              @if (canFork(row.item)) {
                 <button
                   type="button"
                   class="copy-msg"

@@ -33,7 +33,7 @@ export interface KnownProviderPreset {
 export const KNOWN_PROVIDERS: KnownProviderPreset[] = [
   { credential: 'opencode', label: 'OpenCode Zen (API key)', engines: ['opencode'] },
   { credential: 'anthropic', label: 'Anthropic', engines: ['opencode', 'pi'] },
-  { credential: 'openai', label: 'OpenAI', engines: ['opencode', 'pi'] },
+  { credential: 'openai', label: 'OpenAI', engines: ['opencode', 'pi', 'codex'] },
   { credential: 'google', label: 'Google', engines: ['opencode', 'pi'] },
   { credential: 'openrouter', label: 'OpenRouter', engines: ['opencode', 'pi'] },
   { credential: 'xai', label: 'xAI', engines: ['opencode', 'pi'] },

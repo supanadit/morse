@@ -42,6 +42,7 @@ conversation. See [`FRONTEND.md`](FRONTEND.md) for the Angular frontend and its 
 | `packages/engine-config` | Engine-generic configuration foundation | Files, sections and resource stores every engine integration extends: JSON/JSONC, atomic writes, issues and Fix. Imports `@morse/protocol` only |
 | `packages/integration-pi` | Driven adapter for pi | Spawns `pi --mode rpc`, JSONL client, event mapping, session catalog |
 | `packages/integration-opencode` | Driven adapter for OpenCode | HTTP client (no SDK), one SSE stream per engine, event/message mapping. Attaches to a server or spawns a private one |
+| `packages/integration-codex` | Driven adapter for Codex | Executable discovery and app-server stdio transport |
 | `packages/ui-runtime` | Frontend core (framework-free) | VS Code / WebSocket / mock transports + the Morse client |
 | `packages/ui-angular` | Angular frontend | Emits a static bundle + `webview.manifest.json` |
 | `packages/extension` | VS Code host + manifest | Composition root #1 |
@@ -507,6 +508,7 @@ that it becomes a drawer behind the ☰ button (VS Code sidebar). One bundle, bo
 | `@morse/system` | `npm run test -w @morse/system` | index/store/reconcile, router, controller, projector |
 | `@morse/integration-pi` | `npm run test -w @morse/integration-pi` | RPC framing, event mapping, catalog |
 | `@morse/integration-opencode` | `npm run test -w @morse/integration-opencode` | connection, SSE stream, event/message/model mapping, agent, catalog |
+| `@morse/integration-codex` | `npm run test -w @morse/integration-codex` | executable resolution and app-server boundaries |
 | `@morse/ui-runtime` | `npm run test -w @morse/ui-runtime` | view reducer, client, mock transport |
 | `@morse/ui-angular` | `npm run test -w @morse/ui-angular` | app renders host state (mock transport) |
 | `morse` (extension) | `npm test -w morse` | activation, contributed commands and view, inside a real VS Code |

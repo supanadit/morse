@@ -74,6 +74,8 @@ export interface ComposerSeed {
 
 export interface UserTranscriptItem extends BaseTranscriptItem {
   kind: 'user';
+  /** False when this message has no independent branch point. */
+  canBranchBefore?: boolean;
   text: string;
   /** Image attachments pinned to this message, rendered as thumbnails. */
   images?: PromptImage[];

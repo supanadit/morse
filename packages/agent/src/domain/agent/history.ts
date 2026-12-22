@@ -28,6 +28,8 @@ export interface AgentHistoryEntryBase {
  */
 export interface AgentMessageEntry extends AgentHistoryEntryBase {
   role: 'user' | 'assistant';
+  /** False when this message has no independent branch point. */
+  canBranchBefore?: boolean;
   text: string;
   thinking?: string;
   model?: string;

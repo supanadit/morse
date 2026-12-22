@@ -5,6 +5,7 @@ import {
   CLIENT_MESSAGE_TYPES,
   HOST_MESSAGE_TYPES,
   isClientToHostMessage,
+  parseHostMessage,
 } from './wire.js';
 
 /**
@@ -36,4 +37,24 @@ describe('wire message lists', () => {
     ).toBe(true);
     expect(isClientToHostMessage({ type: 'bot/threadNope', payload: {} })).toBe(false);
   });
+});
+
+it('rejects invalid branch flags on ready and session updates', () => {
+  for (const branchSupport of [null, { beforeEntry: true }, { beforeEntry: 1, atTip: false }]) {
+    const state = { branchSupport };
+    expect(parseHostMessage({ type: 'session/state', payload: state })).toBeUndefined();
+    expect(parseHostMessage({ type: 'host/ready', payload: { state } })).toBeUndefined();
+  }
+});
+
+it('validates branch eligibility on individual and paged user rows', () => {
+  const user = { kind: 'user', id: 'u', at: 1, text: 'two', canBranchBefore: false };
+  for (const type of ['transcript/append', 'transcript/update', 'transcript/replace', 'transcript/prepend']) {
+    const frame = (item: unknown) => ({
+      type,
+      payload: type === 'transcript/append' || type === 'transcript/update' ? item : { items: [item] },
+    });
+    expect(parseHostMessage(frame(user))).toEqual(frame(user));
+    expect(parseHostMessage(frame({ ...user, canBranchBefore: 'false' }))).toBeUndefined();
+  }
 });

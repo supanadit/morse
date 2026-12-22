@@ -66,6 +66,7 @@ function config(overrides: Partial<MorseServerConfig> = {}): MorseServerConfig {
     port: 8787,
     uiDir: '/tmp/ui',
     workspace: { cwd: '/work/morse', name: 'morse' },
+    codexPath: '/missing/codex',
     noSession: true,
     requestTimeoutMs: 1000,
     sessionsPerProject: 10,
@@ -80,6 +81,17 @@ function config(overrides: Partial<MorseServerConfig> = {}): MorseServerConfig {
 }
 
 describe('createAgentRouter engine registration', () => {
+  it('prefers explicitly selected Codex without starting a process', async () => {
+    openCodeMock.mockResolvedValue(openCodeEngine());
+    const router = await createAgentRouter(
+      piAdapter(true),
+      config({ engine: 'codex', codexPath: process.execPath }),
+      silentLogger,
+    );
+    expect(router.defaultEngineKind).toBe('codex');
+    expect(router.engineOptions().map((option) => option.kind)).toEqual(['pi', 'opencode', 'codex']);
+  });
+
   it('offers both engines when both resolve, defaulting to pi', async () => {
     openCodeMock.mockResolvedValue(openCodeEngine());
     const router = await createAgentRouter(piAdapter(true), config(), silentLogger);

@@ -1,3 +1,4 @@
+import { codexBotAdapter, resolveCodexSpawn } from '@morse/integration-codex';
 import type { BotEngineAdapter, MorseLogger } from '@morse/system';
 import {
   botPiEnv,
@@ -21,9 +22,11 @@ import {
  * credential writer of whichever kind the bot was created with. Each factory is
  * confined to one bot's root, because that isolation is fixed at construction.
  */
-export function createBotAdapters(deps: { logger: MorseLogger }): Record<string, BotEngineAdapter> {
+export function createBotAdapters(deps: { logger: MorseLogger; codexPath?: string }): Record<string, BotEngineAdapter> {
   const { logger } = deps;
+  const codex = resolveCodexSpawn(deps.codexPath);
   return {
+    ...(codex.found ? { codex: codexBotAdapter(codex.binaryPath, logger) } : {}),
     pi: {
       kind: 'pi',
       capabilities: PI_BOT_CAPABILITIES,

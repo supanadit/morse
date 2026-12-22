@@ -123,6 +123,7 @@ COPY package.json package-lock.json ./
 COPY packages/agent/package.json packages/agent/
 COPY packages/engine-config/package.json packages/engine-config/
 COPY packages/extension/package.json packages/extension/
+COPY packages/integration-codex/package.json packages/integration-codex/
 COPY packages/integration-opencode/package.json packages/integration-opencode/
 COPY packages/integration-pi/package.json packages/integration-pi/
 COPY packages/morse-web/package.json packages/morse-web/
@@ -148,8 +149,9 @@ RUN npm run build -w @morse/protocol && npm run build -w @morse/agent && npm run
 COPY packages/system packages/system/
 RUN npm run build -w @morse/system
 COPY packages/integration-pi packages/integration-pi/
+COPY packages/integration-codex packages/integration-codex/
 COPY packages/integration-opencode packages/integration-opencode/
-RUN npm run build -w @morse/integration-pi && npm run build -w @morse/integration-opencode
+RUN npm run build -w @morse/integration-pi && npm run build -w @morse/integration-opencode && npm run build -w @morse/integration-codex
 # The UI needs only the libraries above; ng's own cache survives rebuilds, so
 # a template-only edit recompiles incrementally instead of from scratch.
 COPY packages/ui-angular packages/ui-angular/

@@ -286,6 +286,27 @@ describe('ChatTranscript branching', () => {
     );
   }
 
+  it('keeps the first prompt and tip actionable when a later prompt joined the same turn', () => {
+    items.set(twoTurns.map(item => item.kind === 'user' && item.id === 'u2'
+      ? { ...item, canBranchBefore: false } : item));
+    const fixture = TestBed.createComponent(ChatTranscript);
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    expect(branchable(host)).toEqual([false, true]);
+    expect(host.querySelectorAll('[title="Edit message"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[title="Fork from here"]')).toHaveLength(1);
+  });
+
+  it("restricts branching to the tip and restores defaults on switch", () => {
+    state.set({ ...viewState(), branchSupport: { beforeEntry: false, atTip: true } });
+    const fixture = TestBed.createComponent(ChatTranscript);
+    fixture.detectChanges();
+    expect(branchable(fixture.nativeElement as HTMLElement)).toEqual([false, true]);
+    state.set(viewState());
+    fixture.detectChanges();
+    expect(branchable(fixture.nativeElement as HTMLElement)).toEqual([true, true]);
+  });
+
   it("offers branching on each turn's answer", () => {
     const fixture = TestBed.createComponent(ChatTranscript);
     fixture.detectChanges();

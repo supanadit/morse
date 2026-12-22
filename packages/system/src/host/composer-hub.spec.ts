@@ -4,13 +4,14 @@ import { join } from 'node:path';
 import type { AgentEvent } from '@morse/agent';
 import type { HostToClientMessage, SharedComposerState } from '@morse/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PromptOutcome } from '../chat/ports.js';
 import { ComposerHub } from './composer-hub.js';
 import { silentLogger } from '../logger.js';
 
 type Tagged = { sessionKey: string; event: AgentEvent };
 
 function setup(existingDir?: string) {
-  const prompt = vi.fn(async () => ({ accepted: true }));
+  const prompt = vi.fn(async (): Promise<PromptOutcome> => ({ accepted: true }));
   const compact = vi.fn(async () => undefined);
   const setModel = vi.fn(async () => undefined);
   const setThinkingLevel = vi.fn(async () => undefined);
@@ -233,6 +234,7 @@ describe('ComposerHub picks', () => {
     hub = test.hub;
     test.states.set('s1', { streaming: true });
     test.hub.handle({ sessionId: 's1', action: 'pick', pick: { model: { provider: 'zai', id: 'glm-5.4' } } });
+    test.prompt.mockResolvedValueOnce({ accepted: true, disposition: 'joined' });
     test.hub.handle({ sessionId: 's1', action: 'enqueue', item: input('join this run') });
     const id = test.stateOf('s1')?.queue[0]?.id ?? '';
 
@@ -240,6 +242,7 @@ describe('ComposerHub picks', () => {
     await settle();
 
     // Sent as a steer into the running turn — which keeps its own model.
+    expect(test.userPrompt).toHaveBeenCalledWith('s1', 'join this run', [], [], 'joined');
     expect(test.prompt).toHaveBeenCalledWith('join this run', 'steer', [], [], 's1');
     expect(test.setModel).not.toHaveBeenCalled();
   });
@@ -347,7 +350,7 @@ describe('ComposerHub', () => {
       [],
       's1',
     );
-    expect(test.userPrompt).toHaveBeenCalledWith('s1', 'next', [], []);
+    expect(test.userPrompt).toHaveBeenCalledWith('s1', 'next', [], [], undefined);
     // An empty, unpaused queue is not part of the snapshot (and the broadcast
     // already told the client to clear the row).
     expect(test.stateOf('s1')).toBeUndefined();

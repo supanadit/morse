@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { entryIdForEdit, historyItems } from './session-helpers.js';
 import type { AgentEvent } from '@morse/agent';
 import { bindTranscriptsToRegistry, SessionTranscriptStore } from './transcript-store.js';
 
@@ -9,6 +10,24 @@ import { bindTranscriptsToRegistry, SessionTranscriptStore } from './transcript-
  * item on every delta was measurable garbage on a long conversation.
  */
 describe('SessionTranscriptStore', () => {
+  it('preserves joined rows and branch offsets during live delivery and history reload', () => {
+    const store = new SessionTranscriptStore();
+    store.userPrompt('s1', 'one');
+    store.userPrompt('s1', 'two', [], [], 'joined');
+    const reloaded = historyItems('s1', [
+      { role: 'user', text: 'one' },
+      { role: 'user', text: 'two', canBranchBefore: false },
+    ], 1);
+    for (const rows of [store.items('s1'), reloaded]) {
+      expect(rows[1]).toMatchObject({ text: 'two', canBranchBefore: false });
+      expect(entryIdForEdit(rows, rows[0]!.id, [
+        { entryId: 'older', text: 'older' },
+        { entryId: 'first', text: 'one' },
+        { entryId: 'joined', text: 'two' },
+      ])).toBe('first');
+    }
+  });
+
   it('gives a subscriber the message, and the transcript as of that update', () => {
     const store = new SessionTranscriptStore();
     const seen: { type: string; items: number }[] = [];

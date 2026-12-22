@@ -1,3 +1,4 @@
+import { codexCandidates, CODEX_INSTALL_COMMAND, resolveCodexSpawn } from '@morse/integration-codex';
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -38,6 +39,7 @@ import { MorseChatViewProvider } from '../internal/vscode/chat-view-provider';
 import {
   readDefaultEngine,
   readOpenCodeConfig,
+  readCodexPath,
   readPiAdapterConfig,
   readWorkspaceRef,
   readWorkspaceRoots,
@@ -147,7 +149,7 @@ async function startHost(
       catalog: adapter.catalog,
       extras: adapter.extras,
       available: piAvailable,
-      preferred: preferredEngine !== 'opencode',
+      preferred: preferredEngine === 'pi',
     },
     ...(openCode === undefined
       ? []
@@ -162,6 +164,7 @@ async function startHost(
             preferred: preferredEngine === 'opencode',
           },
         ]),
+    ...codexCandidates(readCodexPath(), preferredEngine, env, logger),
   ];
 
   // The session index lives in Morse's own data directory — the same one the
@@ -189,14 +192,9 @@ async function startHost(
       default: planned.default,
     });
   }
-  if (!piAvailable) {
-    logger.warn(
-      openCode === undefined
-        ? 'Neither pi nor OpenCode could be resolved; the setup screen offers both installs'
-        : 'pi is not installed here; only OpenCode is offered',
-    );
+  if (router.engineOptions().length === 0) {
+    logger.warn('No coding agent was found. See the setup screen for installation options.');
   }
-
   const extras = router.defaultExtras();
   const sessions = new SessionRegistry({
     factory: router,
@@ -222,6 +220,12 @@ async function startHost(
     // interface, so it offers every agent this window can drive. Each host names
     // its own setting, and the integrations own the install commands.
     engineSetup: [
+      {
+        kind: 'codex',
+        label: 'Codex',
+        install: CODEX_INSTALL_COMMAND,
+        hint: 'Set "morse.codex.path" to the Codex CLI, then reload the window.',
+      },
       {
         kind: 'pi',
         label: 'pi',
@@ -251,19 +255,13 @@ async function startHost(
     workbenchDataDir: workbenchDataDir(context),
   });
 
+  let stopping: Promise<void> | undefined;
+  shutdown = () => stopping ??= sessions.dispose().finally(async () => {
+    await Promise.all(router.registeredEngines().map((engine) => engine.dispose?.()));
+  });
   context.subscriptions.push(
     logger,
-    { dispose: () => void sessions.dispose() },
-    // Engine-wide resources (an owned OpenCode server, its stream) stop with the
-    // window; an attached server and pi's per-session processes are untouched by
-    // this — the registry above already disposed the sessions.
-    {
-      dispose: () => {
-        for (const engine of router.registeredEngines()) {
-          void engine.dispose?.();
-        }
-      },
-    },
+    { dispose: () => void shutdown?.() },
     { dispose: detachTranscripts },
     vscode.window.registerWebviewViewProvider(MorseChatViewProvider.viewType, provider, {
       webviewOptions: { retainContextWhenHidden: true },
@@ -294,8 +292,10 @@ async function startHost(
   );
 }
 
-export function deactivate(): void {
-  // Nothing else to do: every disposable is registered in the extension context.
+let shutdown: (() => Promise<void>) | undefined;
+
+export async function deactivate(): Promise<void> {
+  await shutdown?.();
 }
 
 /**
@@ -373,7 +373,8 @@ async function resolveSpawnEnv(
     openCodeConfig.url !== undefined ||
     configuredPathExists(openCodeConfig.bin) ||
     findOpenCodeBinary('opencode', process.env) !== undefined;
-  if (piVisible && openCodeVisible) {
+  const codexVisible = resolveCodexSpawn(readCodexPath()).found;
+  if (piVisible && openCodeVisible && codexVisible) {
     return undefined;
   }
   const path = await loginShellPath(process.env);
@@ -383,12 +384,13 @@ async function resolveSpawnEnv(
   const enriched = { ...process.env, PATH: path };
   const gainedPi = !piVisible && findOnPathBinary('pi', enriched) !== undefined;
   const gainedOpenCode = !openCodeVisible && findOpenCodeBinary('opencode', enriched) !== undefined;
-  if (!gainedPi && !gainedOpenCode) {
+  const gainedCodex = !codexVisible && resolveCodexSpawn(readCodexPath(), enriched).found;
+  if (!gainedPi && !gainedOpenCode && !gainedCodex) {
     return undefined;
   }
   logger.info(
     `An agent was not on the extension host PATH; using the login shell PATH instead` +
-      `${gainedPi ? ' (pi)' : ''}${gainedOpenCode ? ' (opencode)' : ''}`,
+      `${gainedPi ? ' (pi)' : ''}${gainedOpenCode ? ' (opencode)' : ''}${gainedCodex ? ' (codex)' : ''}`,
   );
   return enriched;
 }

@@ -165,10 +165,17 @@
           "type": "string",
           "enum": [
             "pi",
-            "opencode"
+            "opencode",
+            "codex"
           ],
           "default": "pi",
-          "markdownDescription": "The engine a new session starts in. `opencode` needs the OpenCode CLI or a configured server; without either the window stays on `pi`."
+          "markdownDescription": "Preferred engine for new sessions. Morse falls back to the first available engine."
+        },
+        "morse.codex.path": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "markdownDescription": "Path to the Codex CLI. When empty, use `MORSE_CODEX_PATH` or `PATH`."
         },
         "morse.opencode.path": {
           "type": "string",
@@ -212,6 +219,7 @@
     "test": "vscode-test"
   },
   "devDependencies": {
+    "@morse/integration-codex": "*",
     "@morse/integration-opencode": "*",
     "@morse/integration-pi": "*",
     "@morse/protocol": "*",
@@ -232,6 +240,7 @@
   "dependencies": {
     "@morse/agent": "*",
     "@morse/system": "*",
+    "@morse/integration-codex": "*",
     "@morse/integration-opencode": "*",
     "@morse/integration-pi": "*",
     "@morse/protocol": "*"

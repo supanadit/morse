@@ -1,4 +1,4 @@
-import type { AgentChildSessionRef, AgentEvent, ModelRef } from '@morse/agent';
+import type { PromptDisposition, AgentChildSessionRef, AgentEvent, ModelRef } from '@morse/agent';
 import type {
   AssistantTranscriptItem,
   ChatPin,
@@ -65,9 +65,10 @@ export class TranscriptProjector {
     this.options.emit({ type: 'transcript/replace', payload: { items: [] } });
   }
 
-  userPrompt(text: string, images?: PromptImage[], pins?: ChatPin[]): void {
+  userPrompt(text: string, images?: PromptImage[], pins?: ChatPin[], disposition?: PromptDisposition): void {
     const item: UserTranscriptItem = {
       kind: 'user',
+      ...(disposition === 'joined' && { canBranchBefore: false }),
       id: this.nextId('user'),
       at: this.now(),
       text,

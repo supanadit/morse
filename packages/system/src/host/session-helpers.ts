@@ -34,6 +34,7 @@ export function historyItems(key: string, entries: AgentHistoryEntry[], page: nu
         id,
         at,
         text: entry.text,
+        ...(entry.canBranchBefore === false && { canBranchBefore: false }),
         ...(entry.images ? { images: entry.images } : {}),
         ...(entry.pins ? { pins: entry.pins } : {}),
       };
