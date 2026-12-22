@@ -37,12 +37,26 @@
               @if (step.kind === 'thought') {
                 <span
                   class="row-glyph thought-glyph"
-                  [class.live]="streaming() && step.status === 'running'"
+                  [class.live]="isThoughtStreaming(step)"
                 >
                   ✳
                 </span>
-                <span class="row-title">Thinking</span>
-                @if (step.preview) {
+                <span
+                  class="row-title"
+                  [class.shimmer-text]="isThoughtStreaming(step) && !isStepOpen(step.id)"
+                >
+                  Thinking
+                </span>
+                @if (isThoughtStreaming(step) && !isStepOpen(step.id)) {
+                  @if (thoughtQueueText(step); as streamText) {
+                    <span
+                      class="row-preview thought-queue"
+                      [class.has-fade]="streamText.length > thoughtQueueFadeThreshold"
+                    >
+                      <span class="thought-queue-track">{{ streamText }}</span>
+                    </span>
+                  }
+                } @else if (step.preview) {
                   <span class="row-preview">{{ step.preview }}</span>
                 }
               } @else {

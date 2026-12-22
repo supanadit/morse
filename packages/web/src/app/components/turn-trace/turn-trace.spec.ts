@@ -82,34 +82,55 @@ describe('TurnTrace', () => {
     expect(el.textContent).toContain('hello');
   });
 
-  it('auto-opens live streaming thought and folds it once completed', () => {
+  it('streams live thought flat as a shimmering horizontal queue unless user expands it', () => {
     const fixture = TestBed.createComponent(TestHost);
     const host = fixture.componentInstance;
+    const longThought =
+      'Analyzing the codebase carefully. '.repeat(8) + 'Latest token here.';
     host.streaming.set(true);
     host.steps.set([
       {
         id: 'th1',
         kind: 'thought',
         title: 'Thinking',
-        preview: 'Analyzing...',
-        content: 'Analyzing the codebase...',
+        preview: 'Analyzing the codebase carefully...',
+        content: longThought,
         status: 'running',
       },
     ]);
     fixture.detectChanges();
 
     const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('.trace-body-card')).toBeNull();
+    expect(el.querySelector('.row-title.shimmer-text')).not.toBeNull();
+    const queue = el.querySelector('.thought-queue');
+    expect(queue).not.toBeNull();
+    expect(queue?.classList.contains('has-fade')).toBe(true);
+    expect(queue?.textContent).toContain('Latest token here.');
+
+    // User expands the thought step manually -> shows full card and stops queue shimmer
+    (el.querySelector('.trace-row') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('.thought-queue')).toBeNull();
+    expect(el.querySelector('.row-title.shimmer-text')).toBeNull();
     expect(el.querySelector('.trace-body-card')?.textContent).toContain(
-      'Analyzing the codebase...',
+      'Latest token here.',
     );
 
+    // User collapses again while still streaming -> returns to flat queue
+    (el.querySelector('.trace-row') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('.trace-body-card')).toBeNull();
+    expect(el.querySelector('.thought-queue')).not.toBeNull();
+
+    // Once completed, shimmer and horizontal queue settle back to static preview
     host.steps.set([
       {
         id: 'th1',
         kind: 'thought',
         title: 'Thinking',
-        preview: 'Analyzing...',
-        content: 'Analyzing the codebase...',
+        preview: 'Analyzing the codebase carefully...',
+        content: longThought,
         status: 'completed',
       },
     ]);
@@ -117,6 +138,8 @@ describe('TurnTrace', () => {
     fixture.detectChanges();
 
     expect(el.querySelector('.trace-body-card')).toBeNull();
+    expect(el.querySelector('.thought-queue')).toBeNull();
+    expect(el.querySelector('.row-title.shimmer-text')).toBeNull();
   });
 
   it('displays elapsed time for thought steps while running and once completed', () => {

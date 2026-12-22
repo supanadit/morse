@@ -30,6 +30,8 @@ export class TurnTrace {
   });
   protected readonly manualStepState = signal<Record<string, boolean>>({});
   protected readonly tick = signal(0);
+  protected readonly thoughtQueueFadeThreshold = 72;
+  private static readonly thoughtQueueMaxChars = 180;
 
   protected readonly resolvedSteps = computed<SessionTraceStep[]>(() => {
     const list = this.steps();
@@ -55,19 +57,6 @@ export class TurnTrace {
   protected readonly hasRunningStep = computed(() =>
     this.resolvedSteps().some((s) => s.status === 'running'),
   );
-
-  private readonly liveAutoOpenIds = computed<ReadonlySet<string>>(() => {
-    if (!this.streaming()) {
-      return new Set();
-    }
-    const ids = new Set<string>();
-    for (const step of this.resolvedSteps()) {
-      if (step.kind === 'thought' && step.status === 'running') {
-        ids.add(step.id);
-      }
-    }
-    return ids;
-  });
 
   constructor() {
     effect((onCleanup) => {
@@ -133,11 +122,22 @@ export class TurnTrace {
   }
 
   protected isStepOpen(id: string): boolean {
-    const manual = this.manualStepState()[id];
-    if (manual !== undefined) {
-      return manual;
-    }
-    return this.liveAutoOpenIds().has(id);
+    return this.manualStepState()[id] ?? false;
+  }
+
+  protected isThoughtStreaming(step: SessionTraceStep): boolean {
+    return (
+      this.streaming() && step.kind === 'thought' && step.status === 'running'
+    );
+  }
+
+  protected thoughtQueueText(step: SessionTraceStep): string {
+    const raw = (step.content || step.preview || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return raw.length > TurnTrace.thoughtQueueMaxChars
+      ? raw.slice(-TurnTrace.thoughtQueueMaxChars)
+      : raw;
   }
 
   protected toggleStep(id: string): void {
