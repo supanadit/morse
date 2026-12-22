@@ -172,6 +172,7 @@ body {
   font-family: inherit;
   font-size: 11px;
   cursor: pointer;
+  user-select: none;
 }
 
 .md-copy-btn:hover {

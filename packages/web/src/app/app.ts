@@ -1780,7 +1780,7 @@ export class App implements OnInit, OnDestroy {
 
   protected onTranscriptClick(event: MouseEvent): void {
     const target = event.target as HTMLElement | null;
-    const copyBtn = target?.closest('.md-copy-btn') as HTMLButtonElement | null;
+    const copyBtn = target?.closest('.md-copy-btn') as HTMLElement | null;
     if (!copyBtn) {
       return;
     }

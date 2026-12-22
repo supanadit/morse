@@ -35,14 +35,14 @@ function renderMarkdownUncached(source: string): string {
   while (i < lines.length) {
     const line = lines[i]!;
 
-    // Fenced code block
-    const fenceMatch = /^```([^\s`]*)\s*$/.exec(line);
-    if (fenceMatch) {
-      const lang = escapeHtml(fenceMatch[1] ?? '');
+    // Fenced code block (supports indentation, 3+ backticks or tildes, and info strings)
+    const fence = parseFenceOpen(line);
+    if (fence) {
+      const lang = escapeHtml(fence.lang);
       const codeLines: string[] = [];
       i += 1;
-      while (i < lines.length && !/^```\s*$/.test(lines[i]!)) {
-        codeLines.push(lines[i]!);
+      while (i < lines.length && !isFenceClose(lines[i]!, fence)) {
+        codeLines.push(stripFenceIndent(lines[i]!, fence.indent));
         i += 1;
       }
       if (i < lines.length) {
@@ -50,7 +50,7 @@ function renderMarkdownUncached(source: string): string {
       }
       const langLabel = lang || 'text';
       out.push(
-        `<div class="md-code-block"><div class="md-code-head"><span class="md-code-lang">${langLabel}</span><button type="button" class="md-copy-btn">Copy</button></div><pre class="md-pre"><code>${escapeHtml(codeLines.join('\n'))}</code></pre></div>`,
+        `<div class="md-code-block"><div class="md-code-head"><span class="md-code-lang">${langLabel}</span><span role="button" tabindex="0" class="md-copy-btn">Copy</span></div><pre class="md-pre"><code>${escapeHtml(codeLines.join('\n'))}</code></pre></div>`,
       );
       continue;
     }
@@ -155,7 +155,9 @@ function renderMarkdownUncached(source: string): string {
     }
 
     // Ordered list
-    if (/^\s*\d+\.\s+/.test(line)) {
+    const olStartMatch = /^\s*(\d+)\.\s+/.exec(line);
+    if (olStartMatch) {
+      const start = Number(olStartMatch[1]);
       const items: string[] = [];
       while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i]!)) {
         items.push(
@@ -163,7 +165,8 @@ function renderMarkdownUncached(source: string): string {
         );
         i += 1;
       }
-      out.push(`<ol class="md-list md-ol">${items.join('')}</ol>`);
+      const startAttr = start !== 1 ? ` start="${start}"` : '';
+      out.push(`<ol class="md-list md-ol"${startAttr}>${items.join('')}</ol>`);
       continue;
     }
 
@@ -172,7 +175,7 @@ function renderMarkdownUncached(source: string): string {
     while (
       i < lines.length &&
       lines[i]!.trim() !== '' &&
-      !/^```/.test(lines[i]!) &&
+      !parseFenceOpen(lines[i]!) &&
       !/^(#{1,4})\s+/.test(lines[i]!) &&
       !/^\s*[-*+]\s+/.test(lines[i]!) &&
       !/^\s*\d+\.\s+/.test(lines[i]!) &&
@@ -187,6 +190,57 @@ function renderMarkdownUncached(source: string): string {
   }
 
   return out.join('');
+}
+
+interface FenceOpen {
+  indent: string;
+  char: '`' | '~';
+  length: number;
+  lang: string;
+}
+
+function parseFenceOpen(line: string): FenceOpen | null {
+  const match = /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!match) {
+    return null;
+  }
+  const indent = match[1]!;
+  const marker = match[2]!;
+  const info = match[3]!;
+  const char = marker[0] as '`' | '~';
+  // Per CommonMark, backtick fence info strings cannot contain backticks.
+  if (char === '`' && info.includes('`')) {
+    return null;
+  }
+  const lang = info.trim().split(/\s+/)[0] ?? '';
+  return { indent, char, length: marker.length, lang };
+}
+
+function isFenceClose(line: string, fence: FenceOpen): boolean {
+  const trimmed = line.trim();
+  if (trimmed.length < fence.length) {
+    return false;
+  }
+  for (let i = 0; i < trimmed.length; i += 1) {
+    if (trimmed[i] !== fence.char) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function stripFenceIndent(line: string, indent: string): string {
+  if (!indent) {
+    return line;
+  }
+  if (line.startsWith(indent)) {
+    return line.slice(indent.length);
+  }
+  let removed = 0;
+  while (removed < indent.length && line[removed] === ' ') {
+    removed += 1;
+  }
+  return line.slice(removed);
 }
 
 function isTableRow(line: string): boolean {

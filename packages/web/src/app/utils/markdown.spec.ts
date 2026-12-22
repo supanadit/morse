@@ -71,4 +71,55 @@ describe('renderMarkdown', () => {
     expect(html).toContain('class="md-file-chip-line">:10-25</span>');
     expect(html).not.toContain('file:///');
   });
+
+  it('renders indented fenced code blocks inside ordered lists and preserves list start number', () => {
+    const md = [
+      '1. Bump all workspace manifests:',
+      '',
+      '   ```sh',
+      '   npm version 0.35.0 --workspaces',
+      '   ```',
+      '',
+      '2. Update frontend identity.',
+      '3. Commit and push:',
+      '',
+      '   ```sh',
+      '   git add -A',
+      '     git commit -m "chore(release): v0.35.0"',
+      '   ```',
+    ].join('\n');
+
+    const html = renderMarkdown(md);
+    expect(html).toContain('<span class="md-code-lang">sh</span>');
+    expect(html).toContain(
+      '<span role="button" tabindex="0" class="md-copy-btn">Copy</span>',
+    );
+    expect(html).not.toContain('<button');
+    expect(html).toContain(
+      '<code>npm version 0.35.0 --workspaces</code>',
+    );
+    expect(html).toContain(
+      '<code>git add -A\n  git commit -m &quot;chore(release): v0.35.0&quot;</code>',
+    );
+    expect(html).toContain('<ol class="md-list md-ol" start="2">');
+    expect(html).not.toContain('```sh');
+  });
+
+  it('renders fenced code blocks without language, with extra info text, 4+ backticks, or tildes', () => {
+    const noLang = renderMarkdown('   ```\nplain line\n   ```');
+    expect(noLang).toContain('<span class="md-code-lang">text</span>');
+    expect(noLang).toContain('<code>plain line</code>');
+
+    const withInfo = renderMarkdown('```ts title="app.ts"\nconst x = 1;\n```');
+    expect(withInfo).toContain('<span class="md-code-lang">ts</span>');
+    expect(withInfo).toContain('<code>const x = 1;</code>');
+
+    const fourTicks = renderMarkdown('````md\n```sh\necho hi\n```\n````');
+    expect(fourTicks).toContain('<span class="md-code-lang">md</span>');
+    expect(fourTicks).toContain('<code>```sh\necho hi\n```</code>');
+
+    const tildes = renderMarkdown('  ~~~unknownlang\nhello\n  ~~~');
+    expect(tildes).toContain('<span class="md-code-lang">unknownlang</span>');
+    expect(tildes).toContain('<code>hello</code>');
+  });
 });
