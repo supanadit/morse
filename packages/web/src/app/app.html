@@ -46,24 +46,6 @@
       <div class="topbar-right">
         <button
           type="button"
-          class="chrome-btn"
-          [class.spinning]="reconciling()"
-          [disabled]="reconciling()"
-          title="Reconcile sessions"
-          (click)="onReconcileSessions()"
-        >
-          ↻
-        </button>
-        <button
-          type="button"
-          class="chrome-btn"
-          title="New chat"
-          (click)="openProjectPicker()"
-        >
-          +
-        </button>
-        <button
-          type="button"
           class="chrome-btn chrome-git-btn"
           [class.active]="gitPanelOpen()"
           [attr.aria-pressed]="gitPanelOpen()"
@@ -231,14 +213,13 @@
     }
 
     <main class="workspace">
-      @if (showWebChrome()) {
+      @if (showWebChrome() && (openTabs().length > 0 || activeFileChips().length > 0)) {
         <app-session-tabs
           [tabs]="openTabs()"
           [activeTabId]="activeTabId()"
           [parentTabId]="activeParentTabId()"
           [fileChips]="activeFileChips()"
           [activeChipId]="activeFileTab()?.mention ? activeFileTab()!.id : null"
-          [isFreshSession]="false"
           (selectTab)="onSelectTab($event)"
           (closeTab)="onCloseTab($event)"
           (selectChip)="onSelectFileChip($event)"
@@ -250,7 +231,6 @@
           (closeToRight)="onCloseTabsToRight($event)"
           (closeAll)="onCloseAllTabs()"
           (reorderTabs)="onReorderTabs($event)"
-          (newTab)="openProjectPicker()"
         />
       }
 
@@ -628,6 +608,8 @@
                   Discovering installed engines...
                 } @else if (availableEngineCount() === 0) {
                   No available engines detected.
+                } @else if (showWebChrome() && openTabs().length === 0) {
+                  Click + New chat or open a past session from the sidebar.
                 } @else {
                   Ask a question below or open a past session from the sidebar.
                 }
@@ -696,7 +678,7 @@
                 </button>
               }
             </div>
-          } @else {
+          } @else if (!showWebChrome() || openTabs().length > 0) {
             <app-chat-composer
               class="floating-composer"
               [engines]="engines()"

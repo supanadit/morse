@@ -246,9 +246,9 @@ describe('App', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('.welcome-empty')).not.toBeNull();
     expect(el.querySelector('app-session-sidebar')).not.toBeNull();
-    expect(el.querySelector('app-chat-composer')).not.toBeNull();
-    // Engine + Mode + Model + Thinking custom dropdown pills on fresh session
-    expect(el.querySelectorAll('app-ui-dropdown').length).toBe(4);
+    // With 0 open tabs in web mode, tabbar and composer stay hidden.
+    expect(el.querySelector('app-session-tabs')).toBeNull();
+    expect(el.querySelector('app-chat-composer')).toBeNull();
 
     const sessionItem = el.querySelector('.session-item') as HTMLElement;
     sessionItem.click();
@@ -256,6 +256,7 @@ describe('App', () => {
     fixture.detectChanges();
 
     expect(el.querySelector('.welcome-empty')).toBeNull();
+    expect(el.querySelector('app-session-tabs')).not.toBeNull();
     // Active session hides engine dropdown (locked in meta), keeps Mode + Model + Thinking
     expect(el.querySelectorAll('app-ui-dropdown').length).toBe(3);
     expect(el.querySelector('.transcript strong')?.textContent).toBe('world');
@@ -275,6 +276,8 @@ describe('App', () => {
     fixture.detectChanges();
 
     expect(el.querySelector('.welcome-empty')).not.toBeNull();
+    expect(el.querySelector('app-session-tabs')).not.toBeNull();
+    expect(el.querySelector('app-chat-composer')).not.toBeNull();
     expect(el.querySelectorAll('app-ui-dropdown').length).toBe(4);
   });
 
@@ -900,6 +903,11 @@ describe('App', () => {
     fixture.detectChanges();
 
     const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('.session-item') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
     const composerInput = el.querySelector(
       'app-chat-composer textarea',
     ) as HTMLTextAreaElement;

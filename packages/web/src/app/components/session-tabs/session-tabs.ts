@@ -56,7 +56,6 @@ export class SessionTabs {
   readonly parentTabId = input<string | null>(null);
   readonly fileChips = input<SessionFileChipItem[]>([]);
   readonly activeChipId = input<string | null>(null);
-  readonly isFreshSession = input<boolean>(false);
 
   readonly selectTab = output<string>();
   readonly closeTab = output<string>();
@@ -69,7 +68,6 @@ export class SessionTabs {
   readonly closeToRight = output<string>();
   readonly closeAll = output<void>();
   readonly reorderTabs = output<TabReorderEvent>();
-  readonly newTab = output<void>();
 
   protected readonly fileIconFor = (path: string): FileIconKind =>
     fileIconKind(path, false);

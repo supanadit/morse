@@ -133,24 +133,6 @@
   color: var(--text-primary);
 }
 
-.tab-new-btn {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 12px;
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-family: inherit;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.tab-new-btn:hover,
-.tab-new-btn.active {
-  color: var(--text-primary);
-}
-
 .tab-file-icon {
   position: relative;
   display: inline-block;
