@@ -4,9 +4,10 @@ import {
   HostListener,
   computed,
   input,
+  output,
   signal,
 } from '@angular/core';
-import type { SessionUsage } from '@morse/protocol';
+import type { EngineQuota, SessionUsage } from '@morse/protocol';
 
 const RING_RADIUS = 15.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
@@ -24,6 +25,13 @@ export class ContextUsage {
   readonly modelContextWindow = input<number | undefined>(undefined);
   readonly modelOutputLimit = input<number | undefined>(undefined);
   readonly sessionTitle = input<string | undefined>(undefined);
+  readonly quotaSupported = input<boolean>(false);
+  readonly quota = input<EngineQuota | null>(null);
+  readonly quotaLoading = input<boolean>(false);
+  readonly quotaError = input<string | null>(null);
+
+  readonly openChange = output<boolean>();
+  readonly refreshQuota = output<void>();
 
   protected readonly open = signal(false);
   protected readonly circumference = RING_CIRCUMFERENCE;
@@ -132,20 +140,81 @@ export class ContextUsage {
       : `${u.totalMessages} messages in session`;
   });
 
+  protected quotaPercent(fraction: number): number {
+    return Math.min(100, Math.max(0, fraction * 100));
+  }
+
+  protected quotaPercentLabel(fraction: number): string {
+    return formatQuotaPercent(fraction);
+  }
+
+  protected quotaBarLevel(fraction: number): 'ok' | 'warn' | 'danger' {
+    return quotaLevel(fraction);
+  }
+
+  protected quotaResetLabel(resetTime: string | undefined, fraction: number): string {
+    const countdown = formatResetCountdown(resetTime);
+    if (countdown) return countdown;
+    return fraction >= 0.999 ? 'Quota available' : '';
+  }
+
+  protected onRefreshQuota(): void {
+    if (!this.quotaLoading()) {
+      this.refreshQuota.emit();
+    }
+  }
+
   protected toggle(): void {
-    this.open.update((v) => !v);
+    const next = !this.open();
+    this.open.set(next);
+    this.openChange.emit(next);
   }
 
   protected close(): void {
-    this.open.set(false);
+    if (this.open()) {
+      this.open.set(false);
+      this.openChange.emit(false);
+    }
   }
 
   @HostListener('document:keydown.escape')
   protected onEscape(): void {
     if (this.open()) {
       this.open.set(false);
+      this.openChange.emit(false);
     }
   }
+}
+
+export function formatQuotaPercent(fraction: number): string {
+  const pct = Math.min(100, Math.max(0, fraction * 100));
+  if (pct >= 99.95) return '100%';
+  if (pct <= 0.05 && pct > 0) return '<0.1%';
+  return `${pct.toFixed(1).replace(/\.0$/, '')}%`;
+}
+
+export function quotaLevel(fraction: number): 'ok' | 'warn' | 'danger' {
+  if (fraction < 0.15) return 'danger';
+  if (fraction < 0.3) return 'warn';
+  return 'ok';
+}
+
+export function formatResetCountdown(
+  resetTime: string | undefined,
+  nowMs = Date.now(),
+): string | undefined {
+  if (!resetTime) return undefined;
+  const targetMs = Date.parse(resetTime);
+  if (!Number.isFinite(targetMs)) return undefined;
+  const diffMs = targetMs - nowMs;
+  if (diffMs <= 0) return 'Resets soon';
+  const totalMinutes = Math.floor(diffMs / 60_000);
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return `Resets in ${days}d ${hours}h`;
+  if (hours > 0) return `Resets in ${hours}h ${minutes}m`;
+  return `Resets in ${Math.max(1, minutes)}m`;
 }
 
 function formatOptionalTokens(value: number | undefined): string {

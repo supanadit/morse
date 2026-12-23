@@ -108,6 +108,7 @@ export class ShortcutService {
     event: KeyboardEvent,
     modalOpen = false,
     shortcutsOpen = false,
+    paletteOpen = false,
   ): void {
     if (event.defaultPrevented || event.isComposing) {
       return;
@@ -127,11 +128,13 @@ export class ShortcutService {
     if (spec.whileTyping !== true && isEditable(event.target)) {
       return;
     }
-    // `?` is the exception to standing down over a dialog: it is the one key that
-    // closes the list it opened. Over somebody else's dialog it stays quiet, so
-    // the list never stacks on top of the keys modal itself.
+    // `?` and `Ctrl+K` are the exceptions to standing down over a dialog: each
+    // toggles the overlay it opened closed, without stacking over other modals.
     if (spec.overlay === true && modalOpen) {
-      if (!(spec.id === 'help.shortcuts' && shortcutsOpen)) {
+      const togglesSelf =
+        (spec.id === 'help.shortcuts' && shortcutsOpen) ||
+        (spec.id === 'command.palette' && paletteOpen);
+      if (!togglesSelf) {
         return;
       }
     }

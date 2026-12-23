@@ -1,0 +1,134 @@
+<div class="palette-backdrop" (click)="close()">
+  <div
+    class="palette-card"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Command palette"
+    (click)="$event.stopPropagation()"
+  >
+    <div class="palette-search">
+      <svg
+        class="search-icon"
+        viewBox="0 0 16 16"
+        width="14"
+        height="14"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        aria-hidden="true"
+      >
+        <circle cx="7" cy="7" r="4.5" />
+        <path d="m10.5 10.5 3 3" />
+      </svg>
+
+      @if (parsedQuery().prefix; as activePrefix) {
+        <span class="active-prefix" [title]="'Filtered to ' + parsedQuery().kind">
+          {{ activePrefix }}
+        </span>
+      }
+
+      <input
+        #searchInput
+        type="text"
+        class="palette-input"
+        role="combobox"
+        aria-expanded="true"
+        aria-autocomplete="list"
+        aria-controls="command-palette-list"
+        [attr.aria-activedescendant]="activeItemId()"
+        placeholder="Type a command, session, project, model, or prefix (>, #, :)..."
+        [value]="query()"
+        (input)="onInput($event)"
+      />
+
+      @if (query().length > 0) {
+        <button
+          type="button"
+          class="clear-btn"
+          title="Clear query"
+          aria-label="Clear query"
+          (click)="clearQuery()"
+        >
+          ×
+        </button>
+      }
+
+      <button
+        type="button"
+        class="esc-btn"
+        title="Close (Esc)"
+        aria-label="Close command palette"
+        (click)="close()"
+      >
+        Esc
+      </button>
+    </div>
+
+    <div
+      #listEl
+      id="command-palette-list"
+      class="palette-list"
+      role="listbox"
+      aria-label="Results"
+    >
+      @for (group of groups(); track group.kind) {
+        <section class="palette-group" [attr.aria-label]="group.title">
+          <div class="group-title">{{ group.title }}</div>
+          @for (item of group.items; track item.id) {
+            <button
+              type="button"
+              class="row"
+              role="option"
+              [id]="optionDomId(item.id)"
+              [class.active]="item.id === activeItem()?.id"
+              [class.current]="item.active === true"
+              [attr.aria-selected]="item.id === activeItem()?.id"
+              (mouseenter)="onRowHover(item)"
+              (click)="pick(item)"
+            >
+              <span class="icon" aria-hidden="true">{{ item.icon || '›' }}</span>
+              <span class="text">
+                <span class="label">{{ item.label }}</span>
+                @if (item.description) {
+                  <span class="description">{{ item.description }}</span>
+                }
+              </span>
+              @if (item.badge) {
+                <span class="badge" [class.badge-running]="item.badge === 'running'">
+                  {{ item.badge }}
+                </span>
+              }
+              @if (item.shortcut) {
+                <kbd class="shortcut">{{ item.shortcut }}</kbd>
+              }
+            </button>
+          }
+        </section>
+      } @empty {
+        <div class="empty">{{ emptyMessage() }}</div>
+      }
+    </div>
+
+    <footer class="palette-footer">
+      <div class="nav-hints">
+        <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
+        <span><kbd>Tab</kbd> section</span>
+        <span><kbd>Enter</kbd> run</span>
+      </div>
+      <div class="prefix-chips" aria-label="Quick filters">
+        @for (spec of prefixes; track spec.prefix) {
+          <button
+            type="button"
+            class="prefix-chip"
+            [class.active]="parsedQuery().prefix === spec.prefix"
+            (click)="applyPrefix(spec.prefix)"
+          >
+            <kbd>{{ spec.prefix }}</kbd>
+            <span>{{ spec.label }}</span>
+          </button>
+        }
+      </div>
+    </footer>
+  </div>
+</div>

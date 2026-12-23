@@ -7,6 +7,7 @@ import type {
   EditMessageResponse,
   EngineInfo,
   EngineModelsResponse,
+  EngineQuota,
   EnqueuePromptRequest,
   ForkMessageRequest,
   ForkMessageResponse,
@@ -72,6 +73,22 @@ export class MorseApiService {
     }
     return firstValueFrom(
       this.http.get<EngineModelsResponse>(`/api/engines/${id}/models`),
+    );
+  }
+
+  getEngineQuota(id: string, refresh = false): Promise<EngineQuota | null> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<EngineQuota | null>('engines/quota', {
+        id,
+        ...(refresh ? { refresh: true } : {}),
+      });
+    }
+    let params = new HttpParams();
+    if (refresh) {
+      params = params.set('refresh', 'true');
+    }
+    return firstValueFrom(
+      this.http.get<EngineQuota | null>(`/api/engines/${id}/quota`, { params }),
     );
   }
 

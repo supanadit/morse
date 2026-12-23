@@ -9,6 +9,7 @@ import { CliEngineDiscoveryBatch, createDefaultEngines } from '@morse/engines';
 import type {
   EngineInfo,
   EngineModelsResponse,
+  EngineQuota,
   SlashCommandOption,
 } from '@morse/protocol';
 import {
@@ -39,12 +40,21 @@ export class EnginesRuntime {
     { value: EngineModelsResponse; cachedAt: number }
   >();
   private readonly commandCache = new Map<string, SlashCommandOption[]>();
+  private readonly quotaCache = new Map<
+    string,
+    { value: EngineQuota; cachedAt: number }
+  >();
+  private readonly probingQuota = new Map<
+    string,
+    Promise<EngineQuota | undefined>
+  >();
   private readonly probingModels = new Map<
     string,
     Promise<EngineModelsResponse>
   >();
   private interactionHandler?: EngineInteractionHandler;
   private static readonly MODEL_CACHE_TTL_MS = 60_000;
+  private static readonly QUOTA_CACHE_TTL_MS = 60_000;
 
   setInteractionHandler(handler: EngineInteractionHandler | undefined): void {
     this.interactionHandler = handler;
@@ -190,6 +200,56 @@ export class EnginesRuntime {
     if (commands.length === 0) return;
     const resolvedId = ENGINE_ID_ALIASES[engineId] ?? engineId;
     this.commandCache.set(resolvedId, [...commands]);
+  }
+
+  async getEngineQuota(
+    engineId: string,
+    refresh = false,
+  ): Promise<EngineQuota | undefined> {
+    const resolvedId = ENGINE_ID_ALIASES[engineId] ?? engineId;
+    if (!refresh) {
+      const cached = this.quotaCache.get(resolvedId);
+      if (
+        cached &&
+        Date.now() - cached.cachedAt < EnginesRuntime.QUOTA_CACHE_TTL_MS
+      ) {
+        return cached.value;
+      }
+    }
+
+    const inflight = this.probingQuota.get(resolvedId);
+    if (inflight) {
+      return inflight;
+    }
+
+    const engine =
+      this.running.get(resolvedId) ??
+      (this.registry.has(resolvedId)
+        ? this.registry.create(resolvedId)
+        : undefined);
+    if (!engine?.getQuota) {
+      return undefined;
+    }
+
+    const task = (async () => {
+      try {
+        const quota = await engine.getQuota!();
+        if (quota) {
+          this.quotaCache.set(resolvedId, {
+            value: quota,
+            cachedAt: Date.now(),
+          });
+        }
+        return quota;
+      } catch (error: unknown) {
+        throw mapEngineError(error);
+      }
+    })().finally(() => {
+      this.probingQuota.delete(resolvedId);
+    });
+
+    this.probingQuota.set(resolvedId, task);
+    return task;
   }
 
   async readSessionHistory(

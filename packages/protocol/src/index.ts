@@ -25,6 +25,7 @@ export interface EngineCapabilitiesDto {
   messageEdit: boolean;
   messageFork: boolean;
   multiPhase: boolean;
+  quota?: boolean;
   promptMedia?: PromptMediaCapabilities;
 }
 
@@ -118,6 +119,30 @@ export interface EngineModelsResponse {
   thinkingLevels?: ModelOption[];
   currentThinkingLevel?: string;
   commands?: SlashCommandOption[];
+}
+
+export interface EngineQuotaBucket {
+  id: string;
+  name: string;
+  description?: string;
+  window?: string;
+  /** Fraction of quota remaining, clamped to [0, 1]. */
+  remainingFraction: number;
+  /** ISO-8601 timestamp when this bucket resets, if active. */
+  resetTime?: string;
+}
+
+export interface EngineQuotaGroup {
+  name: string;
+  description?: string;
+  buckets: EngineQuotaBucket[];
+}
+
+export interface EngineQuota {
+  engineId: string;
+  description?: string;
+  groups: EngineQuotaGroup[];
+  fetchedAt: string;
 }
 
 export interface SessionTurnSummary {
@@ -414,6 +439,7 @@ export type MorseRpcMethod =
   | 'host/confirm'
   | 'engines/list'
   | 'engines/models'
+  | 'engines/quota'
   | 'workspace/directories'
   | 'sessions/list'
   | 'sessions/reconcile'

@@ -123,5 +123,68 @@
       </div>
       <div class="totals">{{ footerLine() }}</div>
     </section>
+
+    @if (quotaSupported()) {
+      <section class="quota-section" aria-label="Account quota">
+        <div class="section-head">
+          <h4>Quota</h4>
+          <button
+            type="button"
+            class="quota-refresh"
+            [class.spinning]="quotaLoading()"
+            [disabled]="quotaLoading()"
+            title="Refresh quota"
+            aria-label="Refresh quota"
+            (click)="onRefreshQuota()"
+          >
+            ↻
+          </button>
+        </div>
+
+        @if (quota(); as q) {
+          @for (group of q.groups; track group.name) {
+            <div class="quota-group">
+              <div class="quota-group-title" [title]="group.description || group.name">
+                {{ group.name }}
+              </div>
+              @for (bucket of group.buckets; track bucket.id) {
+                <div class="quota-bucket">
+                  <div class="bar-head">
+                    <span>{{ bucket.name }}</span>
+                    <span class="mono">{{ quotaPercentLabel(bucket.remainingFraction) }}</span>
+                  </div>
+                  <div class="bar">
+                    <span
+                      class="fill"
+                      [class.warn]="quotaBarLevel(bucket.remainingFraction) === 'warn'"
+                      [class.danger]="quotaBarLevel(bucket.remainingFraction) === 'danger'"
+                      [style.width.%]="quotaPercent(bucket.remainingFraction)"
+                    ></span>
+                  </div>
+                  @if (quotaResetLabel(bucket.resetTime, bucket.remainingFraction); as resetLabel) {
+                    <div
+                      class="quota-reset"
+                      [class.warn]="quotaBarLevel(bucket.remainingFraction) === 'warn'"
+                      [class.danger]="quotaBarLevel(bucket.remainingFraction) === 'danger'"
+                    >
+                      {{ resetLabel }}
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          }
+          @if (quotaError(); as err) {
+            <div class="quota-state error">{{ err }}</div>
+          }
+        } @else if (quotaLoading()) {
+          <div class="quota-state">Loading quota...</div>
+        } @else if (quotaError(); as err) {
+          <div class="quota-state error">{{ err }}</div>
+        } @else {
+          <div class="quota-state">Quota unavailable.</div>
+        }
+      </section>
+    }
   </div>
 }

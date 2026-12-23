@@ -75,17 +75,27 @@ describe('ShortcutService', () => {
     off();
   });
 
-  it('fires modified bindings while typing, plain keys only outside fields', () => {
+  it('fires Ctrl+K palette while typing, and plain keys only outside fields', () => {
     const textarea = document.createElement('textarea');
     document.body.appendChild(textarea);
-    let search = 0;
-    const off = service.bind('session.search', () => {
-      search += 1;
+    let palette = 0;
+    const off = service.bind('command.palette', () => {
+      palette += 1;
     });
     // Ctrl+K is whileTyping:true — fires from the field
     service.dispatch(
       keyEvent({ key: 'k', ctrlKey: true, target: textarea }),
     );
+    expect(palette).toBe(1);
+
+    let search = 0;
+    const offSearch = service.bind('session.search', () => {
+      search += 1;
+    });
+    // "/" stays with the field it was typed in
+    service.dispatch(keyEvent({ key: '/', target: textarea }));
+    expect(search).toBe(0);
+    service.dispatch(keyEvent({ key: '/', target: document.body }));
     expect(search).toBe(1);
 
     let help = 0;
@@ -99,7 +109,31 @@ describe('ShortcutService', () => {
     expect(help).toBe(1);
     textarea.remove();
     off();
+    offSearch();
     offHelp();
+  });
+
+  it('allows Ctrl+K to toggle its own overlay closed, but stands down over other modals', () => {
+    let palette = 0;
+    const off = service.bind('command.palette', () => {
+      palette += 1;
+    });
+    service.dispatch(
+      keyEvent({ key: 'k', ctrlKey: true }),
+      true,
+      false,
+      false,
+    );
+    expect(palette).toBe(0);
+
+    service.dispatch(
+      keyEvent({ key: 'k', ctrlKey: true }),
+      true,
+      false,
+      true,
+    );
+    expect(palette).toBe(1);
+    off();
   });
 
   it('stands down overlay bindings while a modal is open', () => {

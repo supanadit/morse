@@ -15,6 +15,7 @@ import {
 import type {
   EditorSelectionPayload,
   EngineInfo,
+  EngineQuota,
   HostSurface,
   PromptAttachment,
   QueuePauseReason,
@@ -32,6 +33,7 @@ import {
   type ComposerSubmitEvent,
   type ModelOption,
 } from './components/chat-composer/chat-composer';
+import { CommandPalette } from './components/command-palette/command-palette';
 import {
   InteractionCard,
   type InteractionSubmitEvent,
@@ -75,6 +77,10 @@ import {
   type ParsedUserMessage,
 } from './utils/attached-files';
 import {
+  formatCompactTokenCount,
+  type PaletteItem,
+} from './utils/command-palette';
+import {
   canonicalCwdKey,
   normalizeDisplayCwd,
   projectBaseName,
@@ -107,6 +113,7 @@ export type OpenTab = SessionTabItem;
     SessionSidebar,
     SessionTabs,
     ChatComposer,
+    CommandPalette,
     InteractionCard,
     TurnMinimap,
     TurnTrace,
@@ -142,8 +149,14 @@ export class App implements OnInit, OnDestroy {
     inject(ShortcutKeys).setModalState({
       modalOpen: () => this.anyModalOpen(),
       shortcutsOpen: () => this.keysModalOpen(),
+      paletteOpen: () => this.paletteOpen(),
     });
     const unbind = [
+      this.shortcuts.bind('command.palette', () =>
+        this.paletteOpen()
+          ? this.closeCommandPalette()
+          : this.openCommandPalette(),
+      ),
       this.shortcuts.bind(
         'session.new',
         () => this.openProjectPicker(),
@@ -263,6 +276,11 @@ export class App implements OnInit, OnDestroy {
   protected readonly engineModes = signal<ModelOption[]>([]);
   protected readonly engineThinkingLevels = signal<ModelOption[]>([]);
   protected readonly engineCommands = signal<SlashCommandOption[]>([]);
+  protected readonly engineQuotaById = signal<ReadonlyMap<string, EngineQuota>>(
+    new Map(),
+  );
+  protected readonly quotaLoading = signal(false);
+  protected readonly quotaError = signal<string | null>(null);
 
   protected readonly sessions = signal<SessionSummary[]>([]);
   protected readonly openTabIds = signal<string[]>([]);
@@ -429,6 +447,8 @@ export class App implements OnInit, OnDestroy {
     engineName: string;
     supported: boolean;
   } | null>(null);
+  protected readonly paletteOpen = signal(false);
+  protected readonly paletteInitialQuery = signal('');
   protected readonly keysModalOpen = signal(false);
   protected readonly projectPickerOpen = signal(false);
   protected readonly projectPickerOptions = computed<ProjectPickerOption[]>(
@@ -520,6 +540,12 @@ export class App implements OnInit, OnDestroy {
     return this.engines().find((e) => e.id === id)?.capabilities;
   });
 
+  protected readonly activeEngineQuota = computed<EngineQuota | null>(() => {
+    const id = this.activeSession()?.engineId ?? this.selectedEngineId();
+    if (!id) return null;
+    return this.engineQuotaById().get(id) ?? null;
+  });
+
   protected readonly activeWorkspaceLabel = computed(() => {
     const cwd = this.activeSession()?.cwd ?? this.selectedCwd();
     if (!cwd) return undefined;
@@ -565,6 +591,11 @@ export class App implements OnInit, OnDestroy {
     if (event.key !== 'Escape') {
       return;
     }
+    if (this.paletteOpen()) {
+      event.preventDefault();
+      this.closeCommandPalette();
+      return;
+    }
     if (this.keysModalOpen()) {
       event.preventDefault();
       this.closeKeysModal();
@@ -584,12 +615,212 @@ export class App implements OnInit, OnDestroy {
   /** Any modal up? The registry stands down while one is open. */
   protected anyModalOpen(): boolean {
     return (
+      this.paletteOpen() ||
       this.keysModalOpen() ||
       this.projectPickerOpen() ||
       this.previewingImage() !== null ||
       this.compactConfirm() !== null
     );
   }
+
+  protected readonly commandPaletteShortcut = computed(() => {
+    const spec = SHORTCUTS.find(
+      (candidate) => candidate.id === 'command.palette',
+    );
+    return spec && isManagedShortcut(spec)
+      ? bindingLabel(spec.binding)
+      : 'Ctrl+K';
+  });
+
+  protected readonly paletteItems = computed<PaletteItem[]>(() => {
+    const items: PaletteItem[] = [];
+    const availability = this.shortcuts.available();
+
+    // 1. Shortcut-backed commands (same source of truth as the `?` help dialog)
+    for (const spec of SHORTCUTS) {
+      if (
+        !isManagedShortcut(spec) ||
+        spec.id === 'command.palette' ||
+        availability.get(spec.id) !== true
+      ) {
+        continue;
+      }
+      items.push({
+        id: `command:${spec.id}`,
+        kind: 'command',
+        label: spec.label,
+        description: spec.detail,
+        badge: spec.group.toLowerCase(),
+        icon: '›',
+        shortcut: bindingLabel(spec.binding),
+        keywords: spec.id,
+        run: () => {
+          this.shortcuts.run(spec.id);
+        },
+      });
+    }
+
+    // 2. Shell actions without dedicated keybindings
+    if (!this.isEmbeddedTab()) {
+      const open = this.sidebarOpen();
+      items.push({
+        id: 'command:sidebar.toggle',
+        kind: 'command',
+        label: open ? 'Hide sidebar' : 'Show sidebar',
+        description: 'Toggle the sessions sidebar',
+        badge: 'view',
+        icon: '›',
+        keywords: 'sidebar panel toggle',
+        run: () => this.toggleSidebar(),
+      });
+    }
+    if (!this.reconciling()) {
+      items.push({
+        id: 'command:sessions.reconcile',
+        kind: 'command',
+        label: 'Reconcile sessions',
+        description: 'Rescan session histories across installed engines',
+        badge: 'session',
+        icon: '↻',
+        keywords: 'refresh sync reload sessions',
+        run: () => void this.onReconcileSessions(),
+      });
+    }
+    const notificationsEnabled = this.notifications.enabled();
+    items.push({
+      id: 'command:notifications.toggle',
+      kind: 'command',
+      label: notificationsEnabled
+        ? 'Turn off notifications'
+        : 'Turn on notifications',
+      description: notificationsEnabled
+        ? 'Mute in-app and browser turn alerts'
+        : 'Alert when a session finishes or needs input',
+      badge: 'notify',
+      icon: '›',
+      keywords: 'notifications alerts mute toast',
+      run: () => this.notifications.setEnabled(!notificationsEnabled),
+    });
+
+    // 3. Open tabs (web workbench)
+    if (this.showWebChrome()) {
+      const activeId = this.activeTabId();
+      for (const tab of this.openTabs()) {
+        items.push({
+          id: `tab:${tab.id}`,
+          kind: 'tab',
+          label: tab.title || 'New session',
+          description: tab.isDraft ? 'Draft tab' : tab.engineId || undefined,
+          badge: tab.streaming
+            ? 'running'
+            : tab.isDraft
+              ? 'draft'
+              : tab.id === activeId
+                ? 'active'
+                : undefined,
+          icon: tab.id === activeId ? '✓' : '▸',
+          active: tab.id === activeId,
+          keywords: `tab ${tab.engineId}`,
+          run: () => this.onSelectTab(tab.id),
+        });
+      }
+    }
+
+    // 4. All loaded sessions (already sorted most-recent-first)
+    const engineNames = new Map(this.engines().map((e) => [e.id, e.name]));
+    const currentSessionId = this.activeSession()?.id;
+    for (const session of this.sessions()) {
+      const engineName = engineNames.get(session.engineId) ?? session.engineId;
+      items.push({
+        id: `session:${session.id}`,
+        kind: 'session',
+        label: session.title || 'New session',
+        description: normalizeDisplayCwd(session.cwd),
+        badge: session.streaming ? 'running' : engineName,
+        icon: session.id === currentSessionId ? '✓' : '▸',
+        active: session.id === currentSessionId,
+        keywords: `${session.cwd} ${session.engineId} ${engineName}`,
+        run: () => void this.onSelectSession(session.id),
+      });
+    }
+
+    // 5. Projects (starts a new session in that directory)
+    for (const project of this.projectPickerOptions()) {
+      items.push({
+        id: `project:${project.path}`,
+        kind: 'project',
+        label: project.name,
+        description: project.path,
+        badge: `${project.sessionCount}`,
+        icon: '⌂',
+        keywords: `new session project folder ${project.path}`,
+        run: () => this.onNewSession(project.path),
+      });
+    }
+
+    // 6. Active composer controls (model, mode, thinking)
+    const controlsReady = !this.composerDisabled() && !this.loadingModels();
+    if (controlsReady) {
+      const modelList = this.models();
+      const hasRealModels =
+        modelList.length > 1 ||
+        (modelList.length === 1 && modelList[0]?.id !== 'default');
+      if (hasRealModels) {
+        const currentModel = this.selectedModel();
+        for (const model of modelList) {
+          const isCurrent = model.id === currentModel;
+          items.push({
+            id: `model:${model.id}`,
+            kind: 'model',
+            label: model.label,
+            description: model.contextWindow
+              ? `context ${formatCompactTokenCount(model.contextWindow)}`
+              : model.description,
+            badge: model.provider,
+            icon: isCurrent ? '✓' : '◆',
+            active: isCurrent,
+            keywords: `model ${model.id} ${model.provider ?? ''}`,
+            run: () => void this.onModelChange(model.id),
+          });
+        }
+      }
+
+      const currentMode = this.selectedMode();
+      for (const mode of this.modes()) {
+        const isCurrent = mode.id === currentMode;
+        items.push({
+          id: `mode:${mode.id}`,
+          kind: 'mode',
+          label: mode.label,
+          description: mode.description,
+          badge: isCurrent ? 'active' : 'mode',
+          icon: isCurrent ? '✓' : '◇',
+          active: isCurrent,
+          keywords: `mode ${mode.id}`,
+          run: () => void this.onModeChange(mode.id),
+        });
+      }
+
+      const currentThinking = this.selectedThinking();
+      for (const level of this.thinkingLevels()) {
+        const isCurrent = level.id === currentThinking;
+        items.push({
+          id: `thinking:${level.id}`,
+          kind: 'thinking',
+          label: level.label,
+          description: isCurrent
+            ? 'Current thinking level'
+            : 'Set thinking level',
+          icon: isCurrent ? '✓' : '○',
+          active: isCurrent,
+          keywords: `thinking reasoning level ${level.id}`,
+          run: () => void this.onThinkingChange(level.id),
+        });
+      }
+    }
+
+    return items;
+  });
 
   /** The keys help, grouped and labelled from the same catalog the keys use. */
   protected readonly shortcutGroups = computed<
@@ -1711,6 +1942,63 @@ export class App implements OnInit, OnDestroy {
         extractApiErrorMessage(error, 'Failed to continue answer'),
       );
     }
+  }
+
+  protected onRequestQuota(refresh: boolean): void {
+    void this.loadEngineQuota(refresh);
+  }
+
+  private async loadEngineQuota(refresh: boolean): Promise<void> {
+    const engineId = this.activeSession()?.engineId ?? this.selectedEngineId();
+    if (!engineId || this.activeEngineCapabilities()?.quota !== true) {
+      return;
+    }
+    if (this.quotaLoading()) {
+      return;
+    }
+    if (!refresh) {
+      const existing = this.engineQuotaById().get(engineId);
+      if (existing) {
+        const ageMs = Date.now() - Date.parse(existing.fetchedAt);
+        if (Number.isFinite(ageMs) && ageMs < 60_000) {
+          return;
+        }
+      }
+    }
+    this.quotaLoading.set(true);
+    this.quotaError.set(null);
+    try {
+      const quota = await this.api.getEngineQuota(engineId, refresh);
+      if (quota) {
+        this.engineQuotaById.update((prev) => {
+          const next = new Map(prev);
+          next.set(engineId, quota);
+          return next;
+        });
+      }
+    } catch (error) {
+      this.quotaError.set(
+        extractApiErrorMessage(error, 'Failed to load quota'),
+      );
+    } finally {
+      this.quotaLoading.set(false);
+    }
+  }
+
+  protected openCommandPalette(initialQuery = ''): void {
+    this.paletteInitialQuery.set(initialQuery);
+    this.paletteOpen.set(true);
+  }
+
+  protected closeCommandPalette(): void {
+    this.paletteOpen.set(false);
+    this.paletteInitialQuery.set('');
+  }
+
+  protected onSelectPaletteItem(item: PaletteItem): void {
+    // Close first so commands that open another modal never stack behind it.
+    this.closeCommandPalette();
+    item.run();
   }
 
   protected openKeysModal(): void {

@@ -5,6 +5,7 @@ import { ShortcutService } from './shortcut.service';
 export interface ShortcutModalState {
   modalOpen: () => boolean;
   shortcutsOpen: () => boolean;
+  paletteOpen?: () => boolean;
 }
 
 /**
@@ -31,6 +32,7 @@ export class ShortcutKeys {
         event,
         this.modalState?.modalOpen() ?? false,
         this.modalState?.shortcutsOpen() ?? false,
+        this.modalState?.paletteOpen?.() ?? false,
       );
     target.addEventListener('keydown', onKeydown, true);
     inject(DestroyRef).onDestroy(() => target.removeEventListener('keydown', onKeydown, true));

@@ -462,6 +462,12 @@
               [modelContextWindow]="selectedModelContextWindow()"
               [modelOutputLimit]="selectedModelOutputLimit()"
               [sessionTitle]="sessionTitle()"
+              [quotaSupported]="engineCapabilities()?.quota === true"
+              [quota]="quota()"
+              [quotaLoading]="quotaLoading()"
+              [quotaError]="quotaError()"
+              (openChange)="$event && engineCapabilities()?.quota === true && requestQuota.emit(false)"
+              (refreshQuota)="requestQuota.emit(true)"
             />
           </div>
         }

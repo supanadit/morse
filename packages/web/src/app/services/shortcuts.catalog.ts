@@ -9,6 +9,7 @@
 
 /** Every action the keyboard can run. The catalog and its owners meet here. */
 export type ActionId =
+  | 'command.palette'
   | 'session.new'
   | 'session.search'
   | 'model.pick'
@@ -25,7 +26,7 @@ export type LocalKeyId = 'prompt.send' | 'prompt.newline' | 'prompt.commands';
 
 export type ShortcutId = ActionId | LocalKeyId;
 
-export type ShortcutGroup = 'Session' | 'Model' | 'Context' | 'Typing' | 'Help';
+export type ShortcutGroup = 'Navigate' | 'Session' | 'Model' | 'Context' | 'Typing' | 'Help';
 
 /**
  * A key combination. `key` is compared against `KeyboardEvent.key`, lower-cased
@@ -96,6 +97,15 @@ export type ShortcutSpec = ManagedShortcut | LocalShortcut;
  */
 export const SHORTCUTS: readonly ShortcutSpec[] = [
   {
+    id: 'command.palette',
+    group: 'Navigate',
+    label: 'Command palette',
+    detail: 'Run commands, switch tabs, open sessions, start in a project, or change model, mode, and thinking level. Prefix with >, #, or : to filter.',
+    binding: { key: 'k', mod: true },
+    overlay: true,
+    whileTyping: true,
+  },
+  {
     id: 'session.new',
     group: 'Session',
     label: 'New session',
@@ -107,8 +117,7 @@ export const SHORTCUTS: readonly ShortcutSpec[] = [
     group: 'Session',
     label: 'Focus the session search',
     detail: 'Opens the sidebar when the layout hid it, and puts the caret in the field.',
-    binding: { key: 'k', mod: true },
-    whileTyping: true,
+    binding: { key: '/' },
   },
   {
     id: 'model.pick',

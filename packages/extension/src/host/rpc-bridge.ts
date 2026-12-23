@@ -164,6 +164,13 @@ export class WebviewRpcBridge implements vscode.Disposable {
           String(p['id'] ?? ''),
           Boolean(p['refresh']),
         );
+      case 'engines/quota':
+        return (
+          (await this.runtime.engines.getEngineQuota(
+            String(p['id'] ?? ''),
+            Boolean(p['refresh']),
+          )) ?? null
+        );
       case 'workspace/directories':
         return this.runtime.browseDirectories(
           typeof p['path'] === 'string' ? p['path'] : undefined,

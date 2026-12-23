@@ -37,10 +37,10 @@
       <button
         type="button"
         class="command-trigger"
-        (click)="focusSearch()"
+        (click)="openCommandPalette()"
       >
-        <span class="command-placeholder">Search sessions or projects...</span>
-        <kbd class="kbd">Ctrl+K</kbd>
+        <span class="command-placeholder">Search or run a command...</span>
+        <kbd class="kbd">{{ commandPaletteShortcut() }}</kbd>
       </button>
 
       <div class="topbar-right">
@@ -625,6 +625,9 @@
               [sessionId]="activeDisplaySessionId()"
               [sessionTitle]="activeSession()?.title"
               [usage]="activeSession()?.usage"
+              [quota]="activeEngineQuota()"
+              [quotaLoading]="quotaLoading()"
+              [quotaError]="quotaError()"
               [workingStartedAt]="activeWorkingStartedAt()"
               [outputChars]="activeOutputChars()"
               [baselineChars]="activeBaselineChars()"
@@ -650,6 +653,7 @@
               (newSessionRequest)="openProjectPicker()"
               (compactRequest)="onCompactRequest($event)"
               (keysRequest)="openKeysModal()"
+              (requestQuota)="onRequestQuota($event)"
             />
           }
         </div>
@@ -800,6 +804,15 @@
         </div>
       </div>
     </div>
+  }
+
+  @if (paletteOpen()) {
+    <app-command-palette
+      [items]="paletteItems()"
+      [initialQuery]="paletteInitialQuery()"
+      (selectItem)="onSelectPaletteItem($event)"
+      (dismiss)="closeCommandPalette()"
+    />
   }
 
   @if (projectPickerOpen()) {

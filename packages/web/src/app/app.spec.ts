@@ -832,4 +832,67 @@ describe('App', () => {
     fixture.detectChanges();
     expect(el.querySelectorAll('app-ui-dropdown')!.length).toBe(3);
   });
+
+  it('toggles the command palette with Ctrl+K even while typing and runs selected actions', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const composerInput = el.querySelector(
+      'app-chat-composer textarea',
+    ) as HTMLTextAreaElement;
+
+    // Ctrl+K opens from inside the prompt field
+    composerInput.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'k',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    fixture.detectChanges();
+    expect(el.querySelector('app-command-palette')).not.toBeNull();
+
+    // Ctrl+K again toggles it closed
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'k',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    fixture.detectChanges();
+    expect(el.querySelector('app-command-palette')).toBeNull();
+
+    // Topbar trigger opens palette; selecting a session loads it and closes palette
+    (el.querySelector('.command-trigger') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('app-command-palette')).not.toBeNull();
+
+    const searchInput = el.querySelector(
+      'app-command-palette .palette-input',
+    ) as HTMLInputElement;
+    searchInput.value = '#Existing';
+    searchInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(el.querySelector('app-command-palette')).toBeNull();
+    expect(el.querySelector('.welcome-empty')).toBeNull();
+  });
 });

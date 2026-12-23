@@ -7,6 +7,7 @@ import type {
 import type {
   EngineInfo,
   EngineModelsResponse,
+  EngineQuota,
   SlashCommandOption,
 } from '@morse/protocol';
 import { EnginesRuntime } from '@morse/runtime';
@@ -30,6 +31,15 @@ export class EnginesService implements OnModuleDestroy {
   ): Promise<EngineModelsResponse> {
     return wrapRuntimeAsync(() =>
       this.runtime.getEngineModels(engineId, refresh),
+    );
+  }
+
+  getEngineQuota(
+    engineId: string,
+    refresh = false,
+  ): Promise<EngineQuota | undefined> {
+    return wrapRuntimeAsync(() =>
+      this.runtime.getEngineQuota(engineId, refresh),
     );
   }
 

@@ -1,5 +1,6 @@
 import type {
   ElicitationField,
+  EngineQuota,
   InteractionKind,
   PermissionOption,
   PromptMediaCapabilities,
@@ -24,6 +25,7 @@ export interface EngineCapabilities {
   messageEdit: boolean;
   messageFork: boolean;
   multiPhase: boolean;
+  quota?: boolean;
   promptMedia?: PromptMediaCapabilities;
 }
 
@@ -112,4 +114,10 @@ export abstract class Engine implements EngineDescriptor {
     sessionId: string,
     options?: EngineReadHistoryOptions,
   ): Promise<EngineSessionHistory | undefined>;
+
+  /**
+   * Optional account quota lookup (e.g. Antigravity's `agy usage --json`).
+   * Returns `undefined` when unavailable for this engine or environment.
+   */
+  getQuota?(): Promise<EngineQuota | undefined>;
 }

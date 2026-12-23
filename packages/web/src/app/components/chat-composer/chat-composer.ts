@@ -18,6 +18,7 @@ import type {
   EditorSelectionPayload,
   EngineCapabilitiesDto,
   EngineInfo,
+  EngineQuota,
   PromptAttachment,
   QueuePauseReason,
   QueuedPromptItem,
@@ -130,6 +131,9 @@ export class ChatComposer {
   readonly sessionId = input<string | undefined>(undefined);
   readonly sessionTitle = input<string | undefined>(undefined);
   readonly usage = input<SessionUsage | undefined>(undefined);
+  readonly quota = input<EngineQuota | null>(null);
+  readonly quotaLoading = input<boolean>(false);
+  readonly quotaError = input<string | null>(null);
   readonly workingStartedAt = input<number | undefined>(undefined);
   readonly outputChars = input<number>(0);
   readonly baselineChars = input<number>(0);
@@ -178,6 +182,7 @@ export class ChatComposer {
   readonly compactRequest = output<string | undefined>();
   readonly keysRequest = output<void>();
   readonly dismissLiveSelection = output<void>();
+  readonly requestQuota = output<boolean>();
 
   protected readonly draft = signal('');
   protected readonly attachments = signal<PromptAttachment[]>([]);
