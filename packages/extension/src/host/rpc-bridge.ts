@@ -171,6 +171,33 @@ export class WebviewRpcBridge implements vscode.Disposable {
             Boolean(p['refresh']),
           )) ?? null
         );
+      case 'engines/tui-actions':
+        return this.runtime.engines.getTuiActions(String(p['id'] ?? ''));
+      case 'terminals/open': {
+        const engineId = String(p['engineId'] ?? '');
+        const actionId = String(p['actionId'] ?? '');
+        const action = this.runtime.engines.resolveTuiAction(engineId, actionId);
+        if (!action) {
+          throw new Error(
+            `Unknown TUI action "${actionId}" for engine "${engineId}"`,
+          );
+        }
+        const cwd = typeof p['cwd'] === 'string' && p['cwd'].trim() ? p['cwd'].trim() : undefined;
+        const terminal = vscode.window.createTerminal({
+          name: action.label,
+          cwd,
+          shellPath: action.command,
+          shellArgs: action.args ? [...action.args] : undefined,
+        });
+        terminal.show();
+        if (action.initialInput) {
+          const delayMs = action.initialInputDelayMs ?? 1200;
+          setTimeout(() => {
+            terminal.sendText(action.initialInput!.replace(/\r?\n?$/, ''), true);
+          }, delayMs);
+        }
+        return { opened: true };
+      }
       case 'workspace/directories':
         return this.runtime.browseDirectories(
           typeof p['path'] === 'string' ? p['path'] : undefined,

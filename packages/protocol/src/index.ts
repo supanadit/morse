@@ -26,6 +26,7 @@ export interface EngineCapabilitiesDto {
   messageFork: boolean;
   multiPhase: boolean;
   quota?: boolean;
+  tui?: boolean;
   promptMedia?: PromptMediaCapabilities;
 }
 
@@ -144,6 +145,51 @@ export interface EngineQuota {
   groups: EngineQuotaGroup[];
   fetchedAt: string;
 }
+
+export interface EngineTuiAction {
+  id: string;
+  label: string;
+  description?: string;
+  /** Optional slash command name (without leading `/`) to surface in the composer. */
+  slashCommand?: string;
+  /** Executable invoked inside the PTY (or integrated terminal). */
+  command: string;
+  args?: string[];
+  /** Optional keystrokes sent once the TUI finishes booting (e.g. `"/usage\\r"`). */
+  initialInput?: string;
+  /** Settle delay after first output before sending `initialInput`. */
+  initialInputDelayMs?: number;
+}
+
+export interface CreateTerminalRequest {
+  engineId: string;
+  actionId: string;
+  cwd?: string;
+  cols?: number;
+  rows?: number;
+}
+
+export interface TerminalSessionInfo {
+  id: string;
+  engineId: string;
+  actionId: string;
+  title: string;
+  commandLabel: string;
+  cwd: string;
+}
+
+export interface TerminalInputRequest {
+  data: string;
+}
+
+export interface TerminalResizeRequest {
+  cols: number;
+  rows: number;
+}
+
+export type TerminalStreamEvent =
+  | { type: 'data'; data: string }
+  | { type: 'exit'; exitCode: number | null; signal?: string };
 
 export interface SessionTurnSummary {
   id: string;
@@ -440,6 +486,8 @@ export type MorseRpcMethod =
   | 'engines/list'
   | 'engines/models'
   | 'engines/quota'
+  | 'engines/tui-actions'
+  | 'terminals/open'
   | 'workspace/directories'
   | 'sessions/list'
   | 'sessions/reconcile'

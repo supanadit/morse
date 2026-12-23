@@ -1,6 +1,7 @@
 import type {
   ElicitationField,
   EngineQuota,
+  EngineTuiAction,
   InteractionKind,
   PermissionOption,
   PromptMediaCapabilities,
@@ -26,6 +27,7 @@ export interface EngineCapabilities {
   messageFork: boolean;
   multiPhase: boolean;
   quota?: boolean;
+  tui?: boolean;
   promptMedia?: PromptMediaCapabilities;
 }
 
@@ -120,4 +122,11 @@ export abstract class Engine implements EngineDescriptor {
    * Returns `undefined` when unavailable for this engine or environment.
    */
   getQuota?(): Promise<EngineQuota | undefined>;
+
+  /**
+   * Optional allowlisted interactive TUI actions (e.g. `/usage`, `/login`,
+   * full CLI TUI) that hosts can launch in a reusable PTY modal or integrated
+   * terminal without requiring engine-specific UI.
+   */
+  getTuiActions?(): EngineTuiAction[];
 }

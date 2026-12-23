@@ -10,6 +10,7 @@ import type {
   EngineInfo,
   EngineModelsResponse,
   EngineQuota,
+  EngineTuiAction,
   SlashCommandOption,
 } from '@morse/protocol';
 import {
@@ -250,6 +251,28 @@ export class EnginesRuntime {
 
     this.probingQuota.set(resolvedId, task);
     return task;
+  }
+
+  getTuiActions(engineId: string): EngineTuiAction[] {
+    const resolvedId = ENGINE_ID_ALIASES[engineId] ?? engineId;
+    const engine =
+      this.running.get(resolvedId) ??
+      (this.registry.has(resolvedId)
+        ? this.registry.create(resolvedId)
+        : undefined);
+    if (!engine?.getTuiActions) {
+      return [];
+    }
+    return engine.getTuiActions();
+  }
+
+  resolveTuiAction(
+    engineId: string,
+    actionId: string,
+  ): EngineTuiAction | undefined {
+    return this.getTuiActions(engineId).find(
+      (action) => action.id === actionId,
+    );
   }
 
   async readSessionHistory(

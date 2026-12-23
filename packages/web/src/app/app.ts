@@ -16,6 +16,7 @@ import type {
   EditorSelectionPayload,
   EngineInfo,
   EngineQuota,
+  EngineTuiAction,
   HostSurface,
   PromptAttachment,
   QueuePauseReason,
@@ -34,6 +35,7 @@ import {
   type ModelOption,
 } from './components/chat-composer/chat-composer';
 import { CommandPalette } from './components/command-palette/command-palette';
+import { TuiModal } from './components/tui-modal/tui-modal';
 import {
   InteractionCard,
   type InteractionSubmitEvent,
@@ -114,6 +116,7 @@ export type OpenTab = SessionTabItem;
     SessionTabs,
     ChatComposer,
     CommandPalette,
+    TuiModal,
     InteractionCard,
     TurnMinimap,
     TurnTrace,
@@ -233,6 +236,17 @@ export class App implements OnInit, OnDestroy {
       this.openNotificationSession(sessionId);
 
     effect(() => {
+      const engineId = this.activeSession()?.engineId ?? this.selectedEngineId();
+      if (!engineId || this.activeEngineCapabilities()?.tui !== true) {
+        return;
+      }
+      if (this.tuiActionsByEngine().has(engineId)) {
+        return;
+      }
+      void this.loadEngineTuiActions(engineId);
+    });
+
+    effect(() => {
       if (!this.vscode.isVsCode) return;
       const active = this.activeSession();
       if (
@@ -281,6 +295,15 @@ export class App implements OnInit, OnDestroy {
   );
   protected readonly quotaLoading = signal(false);
   protected readonly quotaError = signal<string | null>(null);
+  protected readonly tuiActionsByEngine = signal<
+    ReadonlyMap<string, EngineTuiAction[]>
+  >(new Map());
+  protected readonly activeTuiModal = signal<{
+    engineId: string;
+    actionId: string;
+    title: string;
+    cwd?: string;
+  } | null>(null);
 
   protected readonly sessions = signal<SessionSummary[]>([]);
   protected readonly openTabIds = signal<string[]>([]);
@@ -546,6 +569,14 @@ export class App implements OnInit, OnDestroy {
     return this.engineQuotaById().get(id) ?? null;
   });
 
+  protected readonly activeTuiActions = computed<EngineTuiAction[]>(() => {
+    const id = this.activeSession()?.engineId ?? this.selectedEngineId();
+    if (!id || this.activeEngineCapabilities()?.tui !== true) {
+      return [];
+    }
+    return this.tuiActionsByEngine().get(id) ?? [];
+  });
+
   protected readonly activeWorkspaceLabel = computed(() => {
     const cwd = this.activeSession()?.cwd ?? this.selectedCwd();
     if (!cwd) return undefined;
@@ -591,6 +622,10 @@ export class App implements OnInit, OnDestroy {
     if (event.key !== 'Escape') {
       return;
     }
+    // Let Escape pass straight through to the running TUI inside the modal.
+    if (this.activeTuiModal()) {
+      return;
+    }
     if (this.paletteOpen()) {
       event.preventDefault();
       this.closeCommandPalette();
@@ -615,6 +650,7 @@ export class App implements OnInit, OnDestroy {
   /** Any modal up? The registry stands down while one is open. */
   protected anyModalOpen(): boolean {
     return (
+      this.activeTuiModal() !== null ||
       this.paletteOpen() ||
       this.keysModalOpen() ||
       this.projectPickerOpen() ||
@@ -661,6 +697,18 @@ export class App implements OnInit, OnDestroy {
     }
 
     // 2. Shell actions without dedicated keybindings
+    for (const action of this.activeTuiActions()) {
+      items.push({
+        id: `command:tui.${action.id}`,
+        kind: 'command',
+        label: action.label,
+        description: action.description,
+        badge: 'tui',
+        icon: '>_',
+        keywords: `tui terminal ${action.id} ${action.slashCommand ?? ''} ${action.command}`,
+        run: () => this.openTuiAction(action),
+      });
+    }
     if (!this.isEmbeddedTab()) {
       const open = this.sidebarOpen();
       items.push({
@@ -701,6 +749,35 @@ export class App implements OnInit, OnDestroy {
       keywords: 'notifications alerts mute toast',
       run: () => this.notifications.setEnabled(!notificationsEnabled),
     });
+    if (
+      !this.vscode.isVsCode &&
+      notificationsEnabled &&
+      this.notifications.secureContext() &&
+      this.notifications.permission() === 'default'
+    ) {
+      items.push({
+        id: 'command:notifications.enableBrowser',
+        kind: 'command',
+        label: 'Enable browser notifications',
+        description: 'Ask the browser for native desktop notification permission',
+        badge: 'notify',
+        icon: '›',
+        keywords: 'notifications permission desktop browser allow',
+        run: () => void this.notifications.requestBrowserPermission(),
+      });
+    }
+    if (notificationsEnabled) {
+      items.push({
+        id: 'command:notifications.test',
+        kind: 'command',
+        label: 'Send test notification',
+        description: 'Preview how alerts appear in this browser',
+        badge: 'notify',
+        icon: '›',
+        keywords: 'notifications test alert',
+        run: () => this.notifications.sendTestNotification(),
+      });
+    }
 
     // 3. Open tabs (web workbench)
     if (this.showWebChrome()) {
@@ -1205,8 +1282,12 @@ export class App implements OnInit, OnDestroy {
       }
       this.selectedCwd.set(detail.cwd);
       this.syncSelectedModel(detail);
-      if (!detail.models?.length) {
-        this.selectedEngineId.set(detail.engineId);
+      this.selectedEngineId.set(detail.engineId);
+      if (
+        !detail.models?.length ||
+        (!detail.commands?.length &&
+          this.engineCatalogForId() !== detail.engineId)
+      ) {
         void this.loadEngineModels(detail.engineId);
       }
       this.subscribeToSession(id);
@@ -1985,6 +2066,45 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
+  protected openTuiAction(action: EngineTuiAction): void {
+    const engineId = this.activeSession()?.engineId ?? this.selectedEngineId();
+    if (!engineId) {
+      return;
+    }
+    const cwd = this.activeSession()?.cwd ?? this.selectedCwd();
+    if (this.vscode.isVsCode) {
+      void this.api.openVsCodeTerminal(engineId, action.id, cwd).catch((err) => {
+        this.errorMessage.set(
+          extractApiErrorMessage(err, 'Failed to open terminal'),
+        );
+      });
+      return;
+    }
+    this.activeTuiModal.set({
+      engineId,
+      actionId: action.id,
+      title: action.label,
+      cwd,
+    });
+  }
+
+  protected closeTuiModal(): void {
+    this.activeTuiModal.set(null);
+  }
+
+  private async loadEngineTuiActions(engineId: string): Promise<void> {
+    try {
+      const actions = await this.api.getEngineTuiActions(engineId);
+      this.tuiActionsByEngine.update((prev) => {
+        const next = new Map(prev);
+        next.set(engineId, actions);
+        return next;
+      });
+    } catch {
+      // Non-fatal: simply omit TUI actions if lookup fails
+    }
+  }
+
   protected openCommandPalette(initialQuery = ''): void {
     this.paletteInitialQuery.set(initialQuery);
     this.paletteOpen.set(true);
@@ -2683,7 +2803,6 @@ export class App implements OnInit, OnDestroy {
       this.engineModels.set([]);
       this.engineModes.set([]);
       this.engineThinkingLevels.set([]);
-      this.engineCommands.set([]);
       this.engineCommands.set([]);
     }
     try {

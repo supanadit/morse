@@ -730,6 +730,11 @@
   flex-shrink: 0;
 }
 
+.slash-badge-tui {
+  background: rgba(34, 197, 94, 0.14);
+  color: #6ee7b7;
+}
+
 .composer-notice {
   display: flex;
   align-items: center;

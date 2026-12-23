@@ -107,6 +107,43 @@
     </header>
   }
 
+  @if (showWebChrome() && notifications.shouldShowPermissionBanner()) {
+    <div class="notif-banner" role="status">
+      <div class="notif-banner-text">
+        @if (!notifications.secureContext()) {
+          <strong>Browser notifications require HTTPS or localhost.</strong>
+          <span>Tab unread badges and in-app alerts are active on HTTP.</span>
+        } @else if (notifications.permission() === 'denied') {
+          <strong>Browser notifications are blocked.</strong>
+          <span>Allow notifications in your browser site settings for this URL.</span>
+        } @else {
+          <strong>Turn on browser notifications</strong>
+          <span>Get desktop alerts when a turn finishes or needs input.</span>
+        }
+      </div>
+      <div class="notif-banner-actions">
+        @if (notifications.secureContext() && notifications.permission() === 'default') {
+          <button
+            type="button"
+            class="notif-enable-btn"
+            (click)="notifications.requestBrowserPermission()"
+          >
+            Enable
+          </button>
+        }
+        <button
+          type="button"
+          class="notif-dismiss-btn"
+          title="Dismiss"
+          aria-label="Dismiss notification prompt"
+          (click)="notifications.dismissPermissionBanner()"
+        >
+          ×
+        </button>
+      </div>
+    </div>
+  }
+
   <div class="shell">
     @if (sidebarOpen() && !isEmbeddedTab()) {
       @if (isVsCode) {
@@ -619,6 +656,7 @@
               [thinkingLevels]="thinkingLevels()"
               [selectedThinking]="selectedThinking()"
               [commands]="composerCommands()"
+              [tuiActions]="activeTuiActions()"
               [engineLabel]="activeEngineLabel()"
               [engineCapabilities]="activeEngineCapabilities()"
               [workspaceLabel]="activeWorkspaceLabel()"
@@ -654,6 +692,7 @@
               (compactRequest)="onCompactRequest($event)"
               (keysRequest)="openKeysModal()"
               (requestQuota)="onRequestQuota($event)"
+              (tuiActionRequest)="openTuiAction($event)"
             />
           }
         </div>
@@ -804,6 +843,16 @@
         </div>
       </div>
     </div>
+  }
+
+  @if (activeTuiModal(); as tui) {
+    <app-tui-modal
+      [engineId]="tui.engineId"
+      [actionId]="tui.actionId"
+      [title]="tui.title"
+      [cwd]="tui.cwd"
+      (dismiss)="closeTuiModal()"
+    />
   }
 
   @if (paletteOpen()) {

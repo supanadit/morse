@@ -6,6 +6,7 @@ import {
   type EngineSessionHistory,
   type EngineSessionOptions,
 } from '@morse/core';
+import type { EngineTuiAction } from '@morse/protocol';
 import { AcpEngine } from '../acp/acp-engine.js';
 import { readPiSessionHistory, resolvePiModelLimits } from './pi-history.js';
 
@@ -24,6 +25,7 @@ export class EnginePi extends AcpEngine {
     messageEdit: false,
     messageFork: true,
     multiPhase: false,
+    tui: true,
     promptMedia: { image: true, audio: false, video: false },
   };
 
@@ -55,6 +57,41 @@ export class EnginePi extends AcpEngine {
     options?: EngineReadHistoryOptions,
   ): Promise<EngineSessionHistory | undefined> {
     return readPiSessionHistory(sessionId, options);
+  }
+
+  override getTuiActions(): EngineTuiAction[] {
+    return [
+      {
+        id: 'config',
+        label: 'Pi config',
+        description: 'Open Pi TUI to enable or disable package resources',
+        slashCommand: 'config',
+        command: 'pi',
+        args: ['config'],
+      },
+      {
+        id: 'interactive',
+        label: 'Pi TUI',
+        description: 'Open interactive Pi CLI in a modal',
+        command: 'pi',
+      },
+      {
+        id: 'auth',
+        label: 'Pi auth',
+        description: 'Manage Pi login credentials and provider readiness',
+        slashCommand: 'auth',
+        command: 'pi',
+        args: ['auth'],
+      },
+      {
+        id: 'mcp',
+        label: 'Pi MCP',
+        description: 'Manage Pi MCP servers',
+        slashCommand: 'mcp',
+        command: 'pi',
+        args: ['mcp'],
+      },
+    ];
   }
 }
 

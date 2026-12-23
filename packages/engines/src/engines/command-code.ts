@@ -8,6 +8,7 @@ import {
   type EngineSessionOptions,
   type EngineSessionSummary,
 } from '@morse/core';
+import type { EngineTuiAction } from '@morse/protocol';
 import { AcpEngine, type AcpEngineOptions } from '../acp/acp-engine.js';
 
 const COMMAND_CODE_CAPABILITIES: EngineCapabilities = {
@@ -18,6 +19,7 @@ const COMMAND_CODE_CAPABILITIES: EngineCapabilities = {
   messageEdit: false,
   messageFork: false,
   multiPhase: true,
+  tui: true,
   promptMedia: { image: true, audio: false, video: false },
 };
 
@@ -96,6 +98,52 @@ export class EngineCommandCode extends EngineCLI {
     return () => {
       this.listeners.delete(handler);
     };
+  }
+
+  override getTuiActions(): EngineTuiAction[] {
+    const command = this.options.executablePath ?? this.command;
+    return [
+      {
+        id: 'usage',
+        label: 'Command Code usage',
+        description: 'Open /usage inside Command Code TUI',
+        slashCommand: 'usage',
+        command,
+        initialInput: '/usage\r',
+        initialInputDelayMs: 1200,
+      },
+      {
+        id: 'wrapped',
+        label: 'Command Code wrapped',
+        description: 'Open /wrapped inside Command Code TUI',
+        slashCommand: 'wrapped',
+        command,
+        initialInput: '/wrapped\r',
+        initialInputDelayMs: 1200,
+      },
+      {
+        id: 'status',
+        label: 'Command Code status',
+        description: 'Show Command Code authentication status',
+        slashCommand: 'status',
+        command,
+        args: ['status'],
+      },
+      {
+        id: 'interactive',
+        label: 'Command Code TUI',
+        description: 'Open interactive Command Code CLI in a modal',
+        command,
+      },
+      {
+        id: 'login',
+        label: 'Sign in to Command Code',
+        description: 'Run interactive login flow in terminal',
+        slashCommand: 'login',
+        command,
+        args: ['login'],
+      },
+    ];
   }
 
   private async workerForCwd(cwd: string): Promise<CommandCodeWorker> {

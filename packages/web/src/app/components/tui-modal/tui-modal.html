@@ -1,0 +1,59 @@
+<div class="tui-backdrop" (click)="close()">
+  <div
+    class="tui-card"
+    role="dialog"
+    aria-modal="true"
+    [attr.aria-label]="title()"
+    (click)="$event.stopPropagation()"
+  >
+    <header class="tui-header">
+      <div class="tui-title-group">
+        <span class="tui-dot" [class]="status()" aria-hidden="true"></span>
+        <strong class="tui-title">{{ title() }}</strong>
+        @if (commandLabel(); as cmd) {
+          <span class="tui-cmd">{{ cmd }}</span>
+        }
+      </div>
+
+      <div class="tui-actions">
+        @if (status() === 'exited') {
+          <span class="tui-status">
+            Exited{{ exitCode() !== null ? ' (' + exitCode() + ')' : '' }}
+          </span>
+        } @else if (status() === 'starting') {
+          <span class="tui-status">Starting...</span>
+        }
+        <button
+          type="button"
+          class="tui-btn"
+          title="Restart command"
+          aria-label="Restart command"
+          (click)="restart()"
+        >
+          ↻
+        </button>
+        <button
+          type="button"
+          class="tui-btn close"
+          title="Close modal"
+          aria-label="Close terminal modal"
+          (click)="close()"
+        >
+          ×
+        </button>
+      </div>
+    </header>
+
+    @if (errorMessage(); as err) {
+      <div class="tui-error" role="alert">{{ err }}</div>
+    }
+
+    <div class="tui-body">
+      <div #terminalHost class="tui-host"></div>
+    </div>
+
+    <footer class="tui-footer">
+      <span>Esc is sent to the running TUI. Click × or outside to close.</span>
+    </footer>
+  </div>
+</div>

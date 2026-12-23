@@ -8,6 +8,7 @@ import type {
   EngineInfo,
   EngineModelsResponse,
   EngineQuota,
+  EngineTuiAction,
   SlashCommandOption,
 } from '@morse/protocol';
 import { EnginesRuntime } from '@morse/runtime';
@@ -41,6 +42,10 @@ export class EnginesService implements OnModuleDestroy {
     return wrapRuntimeAsync(() =>
       this.runtime.getEngineQuota(engineId, refresh),
     );
+  }
+
+  getTuiActions(engineId: string): EngineTuiAction[] {
+    return this.runtime.getTuiActions(engineId);
   }
 
   getCachedCommands(engineId: string): SlashCommandOption[] | undefined {

@@ -29,3 +29,7 @@ export {
   type ListSessionsFilter,
   type SessionsRuntimeOptions,
 } from './sessions-runtime.js';
+export {
+  TerminalsRuntime,
+  type TerminalsRuntimeOptions,
+} from './terminals-runtime.js';

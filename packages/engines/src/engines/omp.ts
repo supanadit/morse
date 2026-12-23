@@ -1,4 +1,5 @@
 import type { EngineCapabilities } from '@morse/core';
+import type { EngineTuiAction } from '@morse/protocol';
 import { AcpEngine } from '../acp/acp-engine.js';
 
 /**
@@ -24,6 +25,18 @@ export class EngineOmp extends AcpEngine {
     messageEdit: false,
     messageFork: true,
     multiPhase: true,
+    tui: true,
     promptMedia: { image: true, audio: false, video: false },
   };
+
+  override getTuiActions(): EngineTuiAction[] {
+    return [
+      {
+        id: 'interactive',
+        label: 'Oh My Pi TUI',
+        description: 'Open interactive Oh My Pi CLI in a modal',
+        command: this.executableCommand,
+      },
+    ];
+  }
 }

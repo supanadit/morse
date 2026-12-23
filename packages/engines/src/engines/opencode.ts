@@ -7,6 +7,7 @@ import type {
   EngineSessionOptions,
   EngineSessionSummary,
 } from '@morse/core';
+import type { EngineTuiAction } from '@morse/protocol';
 import { AcpEngine } from '../acp/acp-engine.js';
 import {
   readOpenCodeSessionHistory,
@@ -30,6 +31,7 @@ export class EngineOpenCode extends AcpEngine {
     messageEdit: true,
     messageFork: true,
     multiPhase: true,
+    tui: true,
     promptMedia: { image: true, audio: false, video: false },
   };
 
@@ -76,6 +78,42 @@ export class EngineOpenCode extends AcpEngine {
     sessionId: string,
   ): Promise<EngineSessionHistory | undefined> {
     return readOpenCodeSessionHistory(sessionId);
+  }
+
+  override getTuiActions(): EngineTuiAction[] {
+    const command = this.executableCommand;
+    return [
+      {
+        id: 'stats',
+        label: 'OpenCode usage stats',
+        description: 'Show shareable usage statistics in terminal modal',
+        slashCommand: 'stats',
+        command,
+        args: ['stats'],
+      },
+      {
+        id: 'interactive',
+        label: 'OpenCode TUI',
+        description: 'Open interactive OpenCode CLI in a modal',
+        command,
+      },
+      {
+        id: 'auth',
+        label: 'OpenCode auth',
+        description: 'Manage integrations and credentials',
+        slashCommand: 'auth',
+        command,
+        args: ['auth'],
+      },
+      {
+        id: 'mcp',
+        label: 'OpenCode MCP',
+        description: 'Manage MCP servers',
+        slashCommand: 'mcp',
+        command,
+        args: ['mcp'],
+      },
+    ];
   }
 
   override async revertSession(

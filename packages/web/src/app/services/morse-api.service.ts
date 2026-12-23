@@ -2,12 +2,14 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type {
   CreateSessionRequest,
+  CreateTerminalRequest,
   DirectoryListing,
   EditMessageRequest,
   EditMessageResponse,
   EngineInfo,
   EngineModelsResponse,
   EngineQuota,
+  EngineTuiAction,
   EnqueuePromptRequest,
   ForkMessageRequest,
   ForkMessageResponse,
@@ -29,6 +31,8 @@ import type {
   SetSessionModelRequest,
   SetSessionThinkingRequest,
   SlashCommandOption,
+  TerminalSessionInfo,
+  TerminalStreamEvent,
 } from '@morse/protocol';
 import { firstValueFrom } from 'rxjs';
 import { VsCodeBridgeService } from './vscode-bridge.service';
@@ -90,6 +94,80 @@ export class MorseApiService {
     return firstValueFrom(
       this.http.get<EngineQuota | null>(`/api/engines/${id}/quota`, { params }),
     );
+  }
+
+  getEngineTuiActions(id: string): Promise<EngineTuiAction[]> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<EngineTuiAction[]>('engines/tui-actions', { id });
+    }
+    return firstValueFrom(
+      this.http.get<EngineTuiAction[]>(`/api/engines/${id}/tui-actions`),
+    );
+  }
+
+  openVsCodeTerminal(
+    engineId: string,
+    actionId: string,
+    cwd?: string,
+  ): Promise<{ opened: boolean }> {
+    return this.vscode.rpc<{ opened: boolean }>('terminals/open', {
+      engineId,
+      actionId,
+      ...(cwd ? { cwd } : {}),
+    });
+  }
+
+  createTerminal(request: CreateTerminalRequest): Promise<TerminalSessionInfo> {
+    return firstValueFrom(
+      this.http.post<TerminalSessionInfo>('/api/terminals', request),
+    );
+  }
+
+  sendTerminalInput(id: string, data: string): Promise<void> {
+    return firstValueFrom(
+      this.http.post<void>(`/api/terminals/${id}/input`, { data }),
+    );
+  }
+
+  resizeTerminal(id: string, cols: number, rows: number): Promise<void> {
+    return firstValueFrom(
+      this.http.post<void>(`/api/terminals/${id}/resize`, { cols, rows }),
+    );
+  }
+
+  closeTerminal(id: string): Promise<void> {
+    return firstValueFrom(this.http.delete<void>(`/api/terminals/${id}`));
+  }
+
+  subscribeTerminalEvents(
+    id: string,
+    onEvent: (event: TerminalStreamEvent) => void,
+    onError?: () => void,
+  ): () => void {
+    const source = new EventSource(`/api/terminals/${id}/events`);
+    source.addEventListener('data', (ev) => {
+      const payload = JSON.parse(
+        (ev as MessageEvent<string>).data,
+      ) as TerminalStreamEvent;
+      if (payload.type === 'data') {
+        onEvent(payload);
+      }
+    });
+    source.addEventListener('exit', (ev) => {
+      const payload = JSON.parse(
+        (ev as MessageEvent<string>).data,
+      ) as TerminalStreamEvent;
+      if (payload.type === 'exit') {
+        onEvent(payload);
+      }
+      source.close();
+    });
+    source.addEventListener('error', () => {
+      onError?.();
+    });
+    return () => {
+      source.close();
+    };
   }
 
   browseDirectories(path?: string): Promise<DirectoryListing> {

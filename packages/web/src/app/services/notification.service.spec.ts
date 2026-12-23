@@ -197,4 +197,36 @@ describe('NotificationService', () => {
     expect(service.activeToast()?.title).toBe('Alpha');
     expect(MockBrowserNotification.instances).toHaveLength(0);
   });
+
+  it('updates document title with unread count when unfocused and resets on focus', () => {
+    document.title = 'Morse';
+    const service = setup();
+    hasFocusValue = false;
+
+    service.handleEvent({ type: 'turn/done', sessionId: 's1' });
+    expect(service.unreadCount()).toBe(1);
+    expect(document.title).toBe('(1) Morse');
+
+    service.handleEvent({ type: 'turn/done', sessionId: 's2' });
+    expect(service.unreadCount()).toBe(2);
+    expect(document.title).toBe('(2) Morse');
+
+    hasFocusValue = true;
+    window.dispatchEvent(new Event('focus'));
+    expect(service.unreadCount()).toBe(0);
+    expect(document.title).toBe('Morse');
+  });
+
+  it('requests browser permission explicitly and hides banner once granted', async () => {
+    const service = setup();
+    MockBrowserNotification.permission = 'default';
+    MockBrowserNotification.requestPermission.mockResolvedValueOnce('granted');
+    service.syncPermissionState();
+
+    expect(service.shouldShowPermissionBanner()).toBe(true);
+    const result = await service.requestBrowserPermission();
+    expect(result).toBe('granted');
+    expect(service.permission()).toBe('granted');
+    expect(service.shouldShowPermissionBanner()).toBe(false);
+  });
 });

@@ -3,6 +3,7 @@ import type {
   EngineInfo,
   EngineModelsResponse,
   EngineQuota,
+  EngineTuiAction,
 } from '@morse/protocol';
 import { EnginesService } from './engines.service.js';
 
@@ -30,5 +31,10 @@ export class EnginesController {
       refresh === 'true' || refresh === '1',
     );
     return quota ?? null;
+  }
+
+  @Get(':id/tui-actions')
+  getTuiActions(@Param('id') id: string): EngineTuiAction[] {
+    return this.enginesService.getTuiActions(id);
   }
 }

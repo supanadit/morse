@@ -163,7 +163,9 @@
                   <span [class.slash-match]="part.match">{{ part.text }}</span>
                 }
               </span>
-              @if (cmd.builtin) {
+              @if (cmd.tuiAction) {
+                <span class="slash-badge slash-badge-tui">TUI</span>
+              } @else if (cmd.builtin) {
                 <span class="slash-badge">built-in</span>
               }
               @if (cmd.inputHint) {

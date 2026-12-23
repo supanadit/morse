@@ -19,6 +19,7 @@ import type {
   EngineCapabilitiesDto,
   EngineInfo,
   EngineQuota,
+  EngineTuiAction,
   PromptAttachment,
   QueuePauseReason,
   QueuedPromptItem,
@@ -55,6 +56,7 @@ const MAX_MEDIA_FILE_BYTES = 25 * 1024 * 1024;
 
 interface PaletteCommand extends SlashCommandOption {
   builtin?: boolean;
+  tuiAction?: EngineTuiAction;
 }
 
 const BUILTIN_SLASH_COMMANDS: readonly PaletteCommand[] = [
@@ -122,6 +124,7 @@ export class ChatComposer {
   readonly thinkingLevels = input<ModelOption[]>([]);
   readonly selectedThinking = input<string | undefined>(undefined);
   readonly commands = input<SlashCommandOption[]>([]);
+  readonly tuiActions = input<EngineTuiAction[]>([]);
 
   readonly engineLabel = input<string | undefined>(undefined);
   readonly engineCapabilities = input<EngineCapabilitiesDto | undefined>(
@@ -183,6 +186,7 @@ export class ChatComposer {
   readonly keysRequest = output<void>();
   readonly dismissLiveSelection = output<void>();
   readonly requestQuota = output<boolean>();
+  readonly tuiActionRequest = output<EngineTuiAction>();
 
   protected readonly draft = signal('');
   protected readonly attachments = signal<PromptAttachment[]>([]);
@@ -393,6 +397,17 @@ export class ChatComposer {
     for (const cmd of BUILTIN_SLASH_COMMANDS) {
       merged.set(cmd.name, cmd);
     }
+    for (const action of this.tuiActions()) {
+      const slash = action.slashCommand?.trim();
+      if (!slash || merged.has(slash)) {
+        continue;
+      }
+      merged.set(slash, {
+        name: slash,
+        description: action.description ?? action.label,
+        tuiAction: action,
+      });
+    }
     for (const cmd of this.commands()) {
       if (!merged.has(cmd.name)) {
         merged.set(cmd.name, cmd);
@@ -449,6 +464,14 @@ export class ChatComposer {
   }
 
   protected selectSlashCommand(cmd: PaletteCommand): void {
+    if (cmd.tuiAction) {
+      this.draft.set('');
+      this.slashDismissed.set(true);
+      this.slashActiveIndex.set(0);
+      this.autoHeight.set(MIN_EDITOR_HEIGHT);
+      this.tuiActionRequest.emit(cmd.tuiAction);
+      return;
+    }
     if (cmd.builtin && !cmd.inputHint) {
       this.draft.set('');
       this.slashDismissed.set(true);
@@ -489,6 +512,14 @@ export class ChatComposer {
     if (!match) return false;
     const name = match[1] ?? '';
     const arg = match[2]?.trim() || undefined;
+    const tuiMatch = this.tuiActions().find((a) => a.slashCommand === name);
+    if (tuiMatch) {
+      this.draft.set('');
+      this.slashDismissed.set(true);
+      this.autoHeight.set(MIN_EDITOR_HEIGHT);
+      this.tuiActionRequest.emit(tuiMatch);
+      return true;
+    }
     if (!BUILTIN_SLASH_COMMANDS.some((c) => c.name === name)) {
       return false;
     }
