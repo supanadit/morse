@@ -10,6 +10,7 @@ import {
   effect,
   inject,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
@@ -33,18 +34,23 @@ import type {
 } from '@morse/protocol';
 import {
   ChatComposer,
-  type CodeBlockEditRequest,
   type ComposerSubmitEvent,
   type ModelOption,
+  type PinNoteEditRequest,
 } from './components/chat-composer/chat-composer';
-import {
-  CodeEditorModal,
-  type CodeEditorApplyEvent,
-} from './components/code-editor-modal/code-editor-modal';
+import { CodeEditorModal } from './components/code-editor-modal/code-editor-modal';
 import { CommandPalette } from './components/command-palette/command-palette';
 import { FileExplorer } from './components/file-explorer/file-explorer';
 import { FilePreview } from './components/file-preview/file-preview';
+import {
+  GitLog,
+  type OpenCommitFileEvent,
+} from './components/git-log/git-log';
 import { GitPanel } from './components/git-panel/git-panel';
+import {
+  PinAnnotation,
+  type AnnotationTarget,
+} from './components/pin-annotation/pin-annotation';
 import { TuiModal } from './components/tui-modal/tui-modal';
 import {
   InteractionCard,
@@ -69,12 +75,14 @@ import { TurnTrace } from './components/turn-trace/turn-trace';
 import { NotificationToast } from './components/notification-toast/notification-toast';
 import type { MorseToast } from './services/notification.service';
 import { NotificationService } from './services/notification.service';
+import { CodeBlockModalService } from './services/code-block-modal.service';
 import { CodePinsService } from './services/code-pins.service';
 import {
   ComposerStateService,
   type SessionComposerControls,
 } from './services/composer-state.service';
 import { GitPanelService } from './services/git-panel.service';
+import { GitReposService } from './services/git-repos.service';
 import {
   MorseApiService,
   type GlobalSessionEvent,
@@ -114,7 +122,11 @@ import {
 } from './utils/cwd';
 import { fileBaseName, fileDirName } from './utils/file-tree';
 import { renderMarkdown } from './utils/markdown';
-import { parseLineRangeFragment, type CodePin } from './utils/pin';
+import {
+  parseLineRangeFragment,
+  pinRangeLabel,
+  type CodePin,
+} from './utils/pin';
 
 const MESSAGE_PAGE_SIZE = 30;
 const STORAGE_OPEN_TABS_KEY = 'morse.v2.openTabs';
@@ -129,6 +141,11 @@ const STORAGE_GIT_PANEL_WIDTH_KEY = 'morse.v2.gitPanelWidth';
 const DEFAULT_GIT_PANEL_WIDTH = 300;
 const MIN_GIT_PANEL_WIDTH = 240;
 const MAX_GIT_PANEL_WIDTH = 520;
+const STORAGE_GIT_LOG_OPEN_KEY = 'morse.v2.gitLogOpen';
+const STORAGE_GIT_LOG_HEIGHT_KEY = 'morse.v2.gitLogHeight';
+const DEFAULT_GIT_LOG_HEIGHT = 310;
+const MIN_GIT_LOG_HEIGHT = 170;
+const MAX_GIT_LOG_HEIGHT = 680;
 const DRAFT_TAB_PREFIX = 'draft:';
 const PENDING_SESSION_PREFIX = 'pending:';
 const OPTIMISTIC_USER_PREFIX = 'optimistic-user-';
@@ -154,10 +171,12 @@ export type OpenTab = SessionTabItem;
     SessionSidebar,
     FileExplorer,
     FilePreview,
+    GitLog,
     GitPanel,
     SessionTabs,
     ChatComposer,
     CodeEditorModal,
+    PinAnnotation,
     CommandPalette,
     TuiModal,
     InteractionCard,
@@ -176,9 +195,11 @@ export class App implements OnInit, OnDestroy {
   private readonly vscode = inject(VsCodeBridgeService);
   private readonly shortcuts = inject(ShortcutService);
   protected readonly notifications = inject(NotificationService);
+  protected readonly codeBlockModal = inject(CodeBlockModalService);
   protected readonly workspaceTabs = inject(WorkspaceTabsService);
   protected readonly codePins = inject(CodePinsService);
   protected readonly gitPanel = inject(GitPanelService);
+  protected readonly gitRepos = inject(GitReposService);
   private readonly composerState = inject(ComposerStateService);
   private readonly engineCatalogDefaults = new Map<
     string,
@@ -304,6 +325,14 @@ export class App implements OnInit, OnDestroy {
     });
 
     effect(() => {
+      if (!this.showWebChrome()) return;
+      const cwd = this.activeWorkspaceCwd();
+      untracked(() => {
+        void this.gitRepos.setWorkspaceCwd(cwd);
+      });
+    });
+
+    effect(() => {
       if (!this.vscode.isVsCode) return;
       const active = this.activeSession();
       if (
@@ -343,11 +372,18 @@ export class App implements OnInit, OnDestroy {
   protected readonly activeWorkspaceCwd = computed(
     () => this.activeSession()?.cwd || this.selectedCwd() || undefined,
   );
-  protected readonly activeGitChangeCount = computed(
-    () =>
-      this.workspaceTabs.gitStatusFor(this.activeWorkspaceCwd())?.files
-        .length ?? 0,
+  protected readonly activeGitCwd = computed(
+    () => this.gitRepos.activeRepoCwd() ?? this.activeWorkspaceCwd(),
   );
+  protected readonly activeGitChangeCount = computed(() => {
+    if (this.gitRepos.isMultiRepo()) {
+      return this.gitRepos.totalChangedCount();
+    }
+    const gitCwd = this.activeGitCwd();
+    const fromStatus = this.workspaceTabs.gitStatusFor(gitCwd)?.files.length;
+    if (fromStatus !== undefined) return fromStatus;
+    return this.gitRepos.totalChangedCount();
+  });
   protected readonly activeFileTab = computed(() => {
     const id = this.activeTabId();
     return isFileTabId(id) ? this.workspaceTabs.getTab(id) : undefined;
@@ -394,6 +430,12 @@ export class App implements OnInit, OnDestroy {
   protected readonly resizingGitPanel = signal(false);
   private gitPanelResizeStartX = 0;
   private gitPanelResizeStartWidth = DEFAULT_GIT_PANEL_WIDTH;
+  protected readonly gitLogOpen = signal(this.loadGitLogOpen());
+  protected readonly gitLogHeight = signal(this.loadGitLogHeight());
+  protected readonly gitLogMaximized = signal(false);
+  protected readonly resizingGitLog = signal(false);
+  private gitLogResizeStartY = 0;
+  private gitLogResizeStartHeight = DEFAULT_GIT_LOG_HEIGHT;
   protected readonly engines = signal<EngineInfo[]>([]);
   protected readonly loadingEngines = signal(true);
   protected readonly loadingModels = signal(false);
@@ -417,9 +459,16 @@ export class App implements OnInit, OnDestroy {
     title: string;
     cwd?: string;
   } | null>(null);
-  protected readonly activeCodeBlockModal = signal<CodeBlockEditRequest | null>(
+  protected readonly editingComposerPin = signal<PinNoteEditRequest | null>(
     null,
   );
+  protected readonly editingComposerPinTarget = computed<
+    AnnotationTarget | undefined
+  >(() => {
+    const req = this.editingComposerPin();
+    if (!req) return undefined;
+    return { path: req.pin.path, range: pinRangeLabel(req.pin) };
+  });
 
   protected readonly sessions = signal<SessionSummary[]>([]);
   protected readonly openTabIds = signal<string[]>([]);
@@ -752,8 +801,12 @@ export class App implements OnInit, OnDestroy {
     if (event.key !== 'Escape') {
       return;
     }
-    // Let Escape pass straight through to the running TUI or Code Editor modal.
-    if (this.activeTuiModal() || this.activeCodeBlockModal()) {
+    // Let Escape pass straight through to the running TUI, Code Editor, or Pin Annotation modal.
+    if (
+      this.activeTuiModal() ||
+      this.codeBlockModal.isOpen() ||
+      this.editingComposerPin()
+    ) {
       return;
     }
     if (this.paletteOpen()) {
@@ -781,7 +834,8 @@ export class App implements OnInit, OnDestroy {
   protected anyModalOpen(): boolean {
     return (
       this.activeTuiModal() !== null ||
-      this.activeCodeBlockModal() !== null ||
+      this.codeBlockModal.isOpen() ||
+      this.editingComposerPin() !== null ||
       this.paletteOpen() ||
       this.keysModalOpen() ||
       this.projectPickerOpen() ||
@@ -865,6 +919,17 @@ export class App implements OnInit, OnDestroy {
         keywords:
           'git stage unstage commit branch checkout right sidebar panel',
         run: () => this.toggleGitPanel(),
+      });
+      items.push({
+        id: 'command:git-log.toggle',
+        kind: 'command',
+        label: this.gitLogOpen() ? 'Hide Git Log panel' : 'Show Git Log panel',
+        description:
+          'Browse commit graph, branch history, and commit file diffs',
+        badge: 'git',
+        icon: '⎇',
+        keywords: 'git log history graph commits branches bottom panel',
+        run: () => this.toggleGitLog(),
       });
     }
     if (!this.reconciling()) {
@@ -1333,6 +1398,45 @@ export class App implements OnInit, OnDestroy {
     this.setGitPanelWidth(DEFAULT_GIT_PANEL_WIDTH);
   }
 
+  protected toggleGitLog(): void {
+    const next = !this.gitLogOpen();
+    this.gitLogOpen.set(next);
+    if (!next) {
+      this.gitLogMaximized.set(false);
+    }
+    try {
+      globalThis.localStorage?.setItem(STORAGE_GIT_LOG_OPEN_KEY, String(next));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  protected closeGitLog(): void {
+    this.gitLogOpen.set(false);
+    this.gitLogMaximized.set(false);
+    try {
+      globalThis.localStorage?.setItem(STORAGE_GIT_LOG_OPEN_KEY, 'false');
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  protected toggleGitLogMaximized(): void {
+    this.gitLogMaximized.update((v) => !v);
+  }
+
+  protected onGitLogResizeStart(event: PointerEvent): void {
+    if (this.gitLogMaximized()) return;
+    event.preventDefault();
+    this.resizingGitLog.set(true);
+    this.gitLogResizeStartY = event.clientY;
+    this.gitLogResizeStartHeight = this.gitLogHeight();
+  }
+
+  protected resetGitLogHeight(): void {
+    this.setGitLogHeight(DEFAULT_GIT_LOG_HEIGHT);
+  }
+
   @HostListener('window:pointermove', ['$event'])
   protected onSidebarResizeMove(event: PointerEvent): void {
     if (this.resizingSidebar()) {
@@ -1361,6 +1465,23 @@ export class App implements OnInit, OnDestroy {
       );
       this.setGitPanelWidth(next);
     }
+    if (this.resizingGitLog()) {
+      const maxH = Math.min(
+        MAX_GIT_LOG_HEIGHT,
+        Math.max(260, Math.round(window.innerHeight * 0.72)),
+      );
+      const next = Math.min(
+        maxH,
+        Math.max(
+          MIN_GIT_LOG_HEIGHT,
+          Math.round(
+            this.gitLogResizeStartHeight +
+              (this.gitLogResizeStartY - event.clientY),
+          ),
+        ),
+      );
+      this.setGitLogHeight(next);
+    }
   }
 
   @HostListener('window:pointerup')
@@ -1370,6 +1491,9 @@ export class App implements OnInit, OnDestroy {
     }
     if (this.resizingGitPanel()) {
       this.resizingGitPanel.set(false);
+    }
+    if (this.resizingGitLog()) {
+      this.resizingGitLog.set(false);
     }
   }
 
@@ -1392,6 +1516,39 @@ export class App implements OnInit, OnDestroy {
     } catch {
       // Ignore storage errors
     }
+  }
+
+  private setGitLogHeight(height: number): void {
+    this.gitLogHeight.set(height);
+    try {
+      globalThis.localStorage?.setItem(
+        STORAGE_GIT_LOG_HEIGHT_KEY,
+        String(height),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private loadGitLogOpen(): boolean {
+    try {
+      return globalThis.localStorage?.getItem(STORAGE_GIT_LOG_OPEN_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  }
+
+  private loadGitLogHeight(): number {
+    try {
+      const raw = globalThis.localStorage?.getItem(STORAGE_GIT_LOG_HEIGHT_KEY);
+      const parsed = raw ? Number.parseInt(raw, 10) : NaN;
+      if (Number.isFinite(parsed)) {
+        return Math.min(MAX_GIT_LOG_HEIGHT, Math.max(MIN_GIT_LOG_HEIGHT, parsed));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return DEFAULT_GIT_LOG_HEIGHT;
   }
 
   protected focusSearch(): void {
@@ -1439,6 +1596,7 @@ export class App implements OnInit, OnDestroy {
     explicitSessionId?: string,
     endLine?: number,
     mode?: DiffViewMode,
+    commitHash?: string,
   ): void {
     this.saveTranscriptScroll();
     const sessionId = explicitSessionId ?? this.contextSessionId();
@@ -1447,6 +1605,7 @@ export class App implements OnInit, OnDestroy {
       ...(line !== undefined ? { line } : {}),
       ...(endLine !== undefined ? { endLine } : {}),
       ...(mode ? { mode } : {}),
+      ...(commitHash ? { commitHash } : {}),
     });
     if (!tab.mention) {
       // Standalone file (no owning session) sits on the main tab row.
@@ -1508,9 +1667,23 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected onOpenGitFile(path: string): void {
-    const cwd = this.activeWorkspaceCwd();
+    const cwd = this.activeGitCwd();
     if (!cwd) return;
     this.openWorkspaceFile(cwd, path, undefined, undefined, undefined, 'unified');
+  }
+
+  protected onOpenCommitFile(event: OpenCommitFileEvent): void {
+    const cwd = this.activeGitCwd();
+    if (!cwd) return;
+    this.openWorkspaceFile(
+      cwd,
+      event.path,
+      undefined,
+      undefined,
+      undefined,
+      'unified',
+      event.commitHash,
+    );
   }
 
   protected setSidebarMode(mode: 'sessions' | 'files'): void {
@@ -2515,24 +2688,26 @@ export class App implements OnInit, OnDestroy {
     this.activeTuiModal.set(null);
   }
 
-  protected openCodeBlockModal(req: CodeBlockEditRequest): void {
-    this.activeCodeBlockModal.set(req);
+  protected openComposerPinNote(req: PinNoteEditRequest): void {
+    this.editingComposerPin.set(req);
   }
 
-  protected applyCodeBlockModal(event: CodeEditorApplyEvent): void {
-    const active = this.activeCodeBlockModal();
-    this.activeCodeBlockModal.set(null);
-    if (!active) return;
-    this.composerRef()?.applyCodeBlockEdit(
-      active.block,
-      event.code,
-      event.language,
-    );
+  protected saveComposerPinNote(note: string): void {
+    const req = this.editingComposerPin();
+    this.editingComposerPin.set(null);
+    if (!req) return;
+    this.codePins.updateNote(req.pin.id, note);
   }
 
-  protected closeCodeBlockModal(): void {
-    this.activeCodeBlockModal.set(null);
-    this.composerRef()?.focusInput();
+  protected closeComposerPinNote(): void {
+    this.editingComposerPin.set(null);
+  }
+
+  protected removeComposerPin(pinId: string): void {
+    if (this.editingComposerPin()?.pin.id === pinId) {
+      this.editingComposerPin.set(null);
+    }
+    this.codePins.removePin(pinId);
   }
 
   private async loadEngineTuiActions(engineId: string): Promise<void> {

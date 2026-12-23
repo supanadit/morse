@@ -5,6 +5,8 @@ import {
   type GitChangeGroup,
   type GitChangeItem,
 } from '../utils/git-status';
+import { GitLogService } from './git-log.service';
+import { GitReposService } from './git-repos.service';
 import { WorkspaceApiService } from './workspace-api.service';
 import { WorkspaceTabsService } from './workspace-tabs.service';
 
@@ -29,6 +31,8 @@ const EMPTY_SYNC: GitSync = {
 export class GitPanelService {
   private readonly api = inject(WorkspaceApiService);
   private readonly workspaceTabs = inject(WorkspaceTabsService);
+  private readonly gitLog = inject(GitLogService);
+  private readonly gitRepos = inject(GitReposService);
 
   readonly cwd = signal<string | undefined>(undefined);
   readonly status = signal<GitStatus | undefined>(undefined);
@@ -169,6 +173,10 @@ export class GitPanelService {
       this.sync.set(sync);
       this.branches.set(branches);
       this.workspaceTabs.setGitStatus(dir, status);
+      this.gitRepos.updateRepoMeta(dir, {
+        branch: status.branch ?? branches.current,
+        changedCount: status.files.length,
+      });
       this.loaded.set(true);
       this.error.set(null);
     } catch (err) {
@@ -206,6 +214,10 @@ export class GitPanelService {
       if (this.cwd() !== dir) return;
       this.status.set(status);
       this.workspaceTabs.setGitStatus(dir, status);
+      this.gitRepos.updateRepoMeta(dir, {
+        branch: status.branch,
+        changedCount: status.files.length,
+      });
     } catch (err) {
       if (this.cwd() === dir) this.error.set(this.formatError(err));
     } finally {
@@ -223,6 +235,10 @@ export class GitPanelService {
       if (this.cwd() !== dir) return;
       this.status.set(status);
       this.workspaceTabs.setGitStatus(dir, status);
+      this.gitRepos.updateRepoMeta(dir, {
+        branch: status.branch,
+        changedCount: status.files.length,
+      });
     } catch (err) {
       if (this.cwd() === dir) this.error.set(this.formatError(err));
     } finally {
@@ -264,6 +280,7 @@ export class GitPanelService {
       await Promise.all([
         this.refresh(),
         this.workspaceTabs.reloadTabsForCwd(dir),
+        this.gitLog.cwd() === dir ? this.gitLog.refresh() : Promise.resolve(),
       ]);
       return true;
     } catch (err) {
@@ -294,6 +311,7 @@ export class GitPanelService {
         this.refresh(),
         this.workspaceTabs.refreshFilesIndex(dir),
         this.workspaceTabs.reloadTabsForCwd(dir),
+        this.gitLog.cwd() === dir ? this.gitLog.refresh() : Promise.resolve(),
       ]);
       return true;
     } catch (err) {
@@ -322,6 +340,7 @@ export class GitPanelService {
         this.refresh(),
         this.workspaceTabs.refreshFilesIndex(dir),
         this.workspaceTabs.reloadTabsForCwd(dir),
+        this.gitLog.cwd() === dir ? this.gitLog.refresh() : Promise.resolve(),
       ]);
       return true;
     } catch (err) {

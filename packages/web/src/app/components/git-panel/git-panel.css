@@ -98,6 +98,13 @@
   }
 }
 
+.gp-repo-row {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-sidebar);
+  flex-shrink: 0;
+}
+
 .gp-state {
   padding: 18px 12px;
   font-size: 12px;

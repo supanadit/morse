@@ -13,7 +13,6 @@ import {
   viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
 import type {
   EditorSelectionPayload,
   EngineCapabilitiesDto,
@@ -27,46 +26,16 @@ import type {
   SlashCommandOption,
 } from '@morse/protocol';
 import { ComposerStateService } from '../../services/composer-state.service';
-import {
-  fenceLanguageLabel,
-  virtualPathForFence,
-} from '../../utils/code-block-languages';
-import {
-  findCodeBlockAtOffset,
-  parseComposerCodeBlocks,
-  replaceComposerCodeBlock,
-  type ComposerCodeBlock,
-} from '../../utils/composer-code-blocks';
-import { highlightComposerMarkdown } from '../../utils/composer-markdown';
-import {
-  fileBaseName,
-  fileIconKind,
-  type FileIconKind,
-} from '../../utils/file-tree';
+import { fileBaseName } from '../../utils/file-tree';
 import { pinRangeLabel, type CodePin } from '../../utils/pin';
+import type { PopoverAnchor } from '../../utils/popover-placement';
 import { ContextUsage } from '../context-usage/context-usage';
-import { FileIcon } from '../file-icon/file-icon';
+import { MarkdownEditor } from '../markdown-editor/markdown-editor';
 import { NoteHoverDirective } from '../pin-annotation/note-hover.directive';
 import {
   UiDropdown,
   type DropdownOption,
 } from '../ui-dropdown/ui-dropdown';
-
-export interface CodeBlockEditRequest {
-  readonly block: ComposerCodeBlock;
-  readonly totalBlocks: number;
-}
-
-interface CodeBlockLens {
-  readonly block: ComposerCodeBlock;
-  readonly blockTop: number;
-  readonly blockBottom: number;
-  readonly chipTop: number;
-  readonly chipHeight: number;
-  readonly visible: boolean;
-  readonly langLabel: string;
-  readonly iconKind: FileIconKind;
-}
 
 export interface ModelOption {
   id: string;
@@ -81,6 +50,11 @@ export interface ModelOption {
 export interface ComposerSubmitEvent {
   text: string;
   attachments: PromptAttachment[];
+}
+
+export interface PinNoteEditRequest {
+  readonly pin: CodePin;
+  readonly anchor: PopoverAnchor;
 }
 
 const MIN_EDITOR_HEIGHT = 48;
@@ -120,7 +94,7 @@ const BUILTIN_SLASH_COMMANDS: readonly PaletteCommand[] = [
 @Component({
   selector: 'app-chat-composer',
   standalone: true,
-  imports: [FormsModule, UiDropdown, ContextUsage, NoteHoverDirective, FileIcon],
+  imports: [FormsModule, UiDropdown, ContextUsage, NoteHoverDirective, MarkdownEditor],
   templateUrl: './chat-composer.html',
   styleUrl: './chat-composer.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -130,15 +104,9 @@ const BUILTIN_SLASH_COMMANDS: readonly PaletteCommand[] = [
   },
 })
 export class ChatComposer {
-  private readonly sanitizer = inject(DomSanitizer);
   private readonly composerState = inject(ComposerStateService);
 
-  private readonly textareaRef =
-    viewChild<ElementRef<HTMLTextAreaElement>>('promptEl');
-  private readonly mirrorRef =
-    viewChild<ElementRef<HTMLDivElement>>('mirrorEl');
-  private readonly surfaceRef =
-    viewChild<ElementRef<HTMLDivElement>>('editorSurfaceEl');
+  private readonly editorRef = viewChild(MarkdownEditor);
   private readonly fileInputRef =
     viewChild<ElementRef<HTMLInputElement>>('fileInput');
   private readonly modelDropdownRef = viewChild<UiDropdown>('modelDropdown');
@@ -227,20 +195,15 @@ export class ChatComposer {
   readonly dismissLiveSelection = output<void>();
   readonly removePin = output<string>();
   readonly openPinFile = output<CodePin>();
+  readonly editPinNote = output<PinNoteEditRequest>();
   readonly requestQuota = output<boolean>();
   readonly tuiActionRequest = output<EngineTuiAction>();
-  readonly openCodeBlockEditor = output<CodeBlockEditRequest>();
 
   protected readonly draft = signal('');
   protected readonly attachments = signal<PromptAttachment[]>([]);
   private readonly activeScopeKey = computed(() =>
     this.composerState.scopeKey(this.scopeId()),
   );
-  protected readonly codeBlocks = computed<readonly ComposerCodeBlock[]>(() =>
-    parseComposerCodeBlocks(this.draft()),
-  );
-  protected readonly codeBlockLenses = signal<readonly CodeBlockLens[]>([]);
-  protected readonly editorScrollTop = signal(0);
   protected readonly queueOpen = signal(true);
   protected readonly draggingQueueId = signal<string | null>(null);
   protected readonly dragOverQueueId = signal<string | null>(null);
@@ -250,19 +213,15 @@ export class ChatComposer {
   protected readonly draggingOver = signal(false);
   protected readonly resizing = signal(false);
   protected readonly manualHeight = signal<number | null>(null);
-  protected readonly autoHeight = signal<number>(MIN_EDITOR_HEIGHT);
+  protected readonly minEditorHeight = MIN_EDITOR_HEIGHT;
+  protected readonly maxAutoHeight = MAX_AUTO_HEIGHT;
 
   private resizeStartY = 0;
   private resizeStartHeight = MIN_EDITOR_HEIGHT;
 
-  protected readonly highlightedHtml = computed<SafeHtml>(() => {
-    const html = highlightComposerMarkdown(this.draft());
-    return this.sanitizer.bypassSecurityTrustHtml(html);
-  });
-
   protected readonly editorHeightPx = computed<number | null>(() => {
     if (this.maximized()) return null;
-    return this.manualHeight() ?? this.autoHeight();
+    return this.manualHeight();
   });
 
   protected readonly attachmentWarnings = computed<string[]>(() => {
@@ -354,31 +313,7 @@ export class ChatComposer {
         this.slashDismissed.set(true);
         this.slashActiveIndex.set(0);
         this.composerNotice.set(null);
-        queueMicrotask(() => {
-          this.recomputeAutoHeight();
-          this.syncMirrorScroll();
-        });
-      });
-    });
-
-    effect((onCleanup) => {
-      const surface = this.surfaceRef()?.nativeElement;
-      if (!surface || typeof ResizeObserver === 'undefined') return;
-      const observer = new ResizeObserver(() => this.measureCodeBlockLenses());
-      observer.observe(surface);
-      onCleanup(() => observer.disconnect());
-    });
-
-    effect(() => {
-      this.codeBlocks();
-      this.maximized();
-      this.folded();
-      untracked(() => {
-        this.measureCodeBlockLenses();
-        queueMicrotask(() => this.measureCodeBlockLenses());
-        if (typeof requestAnimationFrame === 'function') {
-          requestAnimationFrame(() => this.measureCodeBlockLenses());
-        }
+        queueMicrotask(() => this.editorRef()?.syncLayout());
       });
     });
 
@@ -552,8 +487,6 @@ export class ChatComposer {
     this.slashDismissed.set(false);
     this.slashActiveIndex.set(0);
     this.composerNotice.set(null);
-    this.recomputeAutoHeight();
-    queueMicrotask(() => this.syncMirrorScroll());
   }
 
   protected selectSlashCommand(cmd: PaletteCommand): void {
@@ -562,7 +495,7 @@ export class ChatComposer {
       this.persistDraftState();
       this.slashDismissed.set(true);
       this.slashActiveIndex.set(0);
-      this.autoHeight.set(MIN_EDITOR_HEIGHT);
+      this.editorRef()?.resetAutoHeight();
       this.tuiActionRequest.emit(cmd.tuiAction);
       return;
     }
@@ -571,7 +504,7 @@ export class ChatComposer {
       this.persistDraftState();
       this.slashDismissed.set(true);
       this.slashActiveIndex.set(0);
-      this.autoHeight.set(MIN_EDITOR_HEIGHT);
+      this.editorRef()?.resetAutoHeight();
       this.executeBuiltinCommand(cmd.name, undefined);
       return;
     }
@@ -580,7 +513,7 @@ export class ChatComposer {
       this.persistDraftState();
       this.slashDismissed.set(true);
       this.slashActiveIndex.set(0);
-      this.autoHeight.set(MIN_EDITOR_HEIGHT);
+      this.editorRef()?.resetAutoHeight();
       this.executeBuiltinCommand('model', undefined);
       return;
     }
@@ -588,16 +521,7 @@ export class ChatComposer {
     this.persistDraftState();
     this.slashDismissed.set(true);
     this.slashActiveIndex.set(0);
-    this.recomputeAutoHeight();
-    queueMicrotask(() => {
-      const ta = this.textareaRef()?.nativeElement;
-      if (ta) {
-        ta.focus();
-        const len = ta.value.length;
-        ta.setSelectionRange(len, len);
-      }
-      this.syncMirrorScroll();
-    });
+    this.editorRef()?.focusEnd();
   }
 
   protected dismissNotice(): void {
@@ -614,7 +538,7 @@ export class ChatComposer {
       this.draft.set('');
       this.persistDraftState();
       this.slashDismissed.set(true);
-      this.autoHeight.set(MIN_EDITOR_HEIGHT);
+      this.editorRef()?.resetAutoHeight();
       this.tuiActionRequest.emit(tuiMatch);
       return true;
     }
@@ -624,7 +548,7 @@ export class ChatComposer {
     this.draft.set('');
     this.persistDraftState();
     this.slashDismissed.set(true);
-    this.autoHeight.set(MIN_EDITOR_HEIGHT);
+    this.editorRef()?.resetAutoHeight();
     this.executeBuiltinCommand(name, arg);
     return true;
   }
@@ -718,197 +642,12 @@ export class ChatComposer {
     return parts;
   }
 
-  protected onCompositionStart(): void {
-    this.composing.set(true);
-  }
-
-  protected onCompositionEnd(): void {
-    this.composing.set(false);
-  }
-
-  protected syncMirrorScroll(): void {
-    const ta = this.textareaRef()?.nativeElement;
-    const mirror = this.mirrorRef()?.nativeElement;
-    if (!ta || !mirror) return;
-    mirror.scrollTop = ta.scrollTop;
-    mirror.scrollLeft = ta.scrollLeft;
-    if (this.editorScrollTop() !== ta.scrollTop) {
-      this.editorScrollTop.set(ta.scrollTop);
-    }
-    this.updateLensPositions();
-  }
-
-  protected openCodeBlock(block: ComposerCodeBlock): void {
-    this.openCodeBlockEditor.emit({
-      block,
-      totalBlocks: this.codeBlocks().length,
-    });
-  }
-
-  applyCodeBlockEdit(
-    block: ComposerCodeBlock,
-    nextCode: string,
-    nextLanguage?: string,
-  ): void {
-    const current = this.draft();
-    const updated = replaceComposerCodeBlock(
-      current,
-      block,
-      nextCode,
-      nextLanguage,
-    );
-    const caretOffset =
-      block.startOffset +
-      (updated.length - current.length) +
-      (block.endOffset - block.startOffset);
-    this.draft.set(updated);
-    this.persistDraftState();
-    this.composerNotice.set(null);
-    const settle = () => {
-      const ta = this.textareaRef()?.nativeElement;
-      if (ta && ta.value !== updated) {
-        ta.value = updated;
-      }
-      this.recomputeAutoHeight();
-      if (ta) {
-        ta.focus();
-        const pos = Math.max(0, Math.min(updated.length, caretOffset));
-        ta.setSelectionRange(pos, pos);
-      }
-      this.syncMirrorScroll();
-      this.measureCodeBlockLenses();
-    };
-    queueMicrotask(settle);
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(settle);
-    }
-  }
-
   focusInput(): void {
-    queueMicrotask(() => {
-      this.textareaRef()?.nativeElement.focus();
-    });
-  }
-
-  private measureCodeBlockLenses(): void {
-    const blocks = this.codeBlocks();
-    if (blocks.length === 0 || this.folded()) {
-      if (this.codeBlockLenses().length > 0) {
-        this.codeBlockLenses.set([]);
-      }
-      return;
-    }
-    const mirror = this.mirrorRef()?.nativeElement;
-    const ta = this.textareaRef()?.nativeElement;
-    const scrollTop = ta?.scrollTop ?? this.editorScrollTop();
-    const viewportHeight =
-      ta?.clientHeight || this.editorHeightPx() || MIN_EDITOR_HEIGHT;
-
-    const openNodes = new Map<number, HTMLElement>();
-    const closeNodes = new Map<number, HTMLElement>();
-    if (mirror) {
-      for (const el of mirror.querySelectorAll<HTMLElement>(
-        '[data-code-block-index]',
-      )) {
-        const idx = Number.parseInt(el.dataset['codeBlockIndex'] ?? '', 10);
-        if (Number.isFinite(idx)) {
-          openNodes.set(idx, el);
-        }
-      }
-      for (const el of mirror.querySelectorAll<HTMLElement>(
-        '[data-code-block-close]',
-      )) {
-        const idx = Number.parseInt(el.dataset['codeBlockClose'] ?? '', 10);
-        if (Number.isFinite(idx)) {
-          closeNodes.set(idx, el);
-        }
-      }
-    }
-
-    const fallbackLineHeight = 20;
-    const lenses: CodeBlockLens[] = blocks.map((block) => {
-      const openEl = openNodes.get(block.index);
-      const closeEl = closeNodes.get(block.index);
-      const measuredOpenH = openEl?.offsetHeight ?? 0;
-      const measuredCloseH = closeEl?.offsetHeight ?? 0;
-      const lineHeight =
-        measuredOpenH > 0 ? measuredOpenH : fallbackLineHeight;
-      const blockTop =
-        openEl && measuredOpenH > 0
-          ? Math.max(0, openEl.offsetTop - 2)
-          : 4 + block.openLineIndex * fallbackLineHeight;
-      const blockBottom =
-        closeEl && measuredCloseH > 0
-          ? closeEl.offsetTop + measuredCloseH + 2
-          : 4 + (block.closeLineIndex + 1) * fallbackLineHeight;
-      const chipHeight = Math.max(18, Math.min(22, lineHeight + 2));
-      const { chipTop, visible } = computeStickyChipPosition(
-        blockTop,
-        blockBottom,
-        chipHeight,
-        scrollTop,
-        viewportHeight,
-      );
-      return {
-        block,
-        blockTop,
-        blockBottom,
-        chipTop,
-        chipHeight,
-        visible,
-        langLabel: fenceLanguageLabel(block.language),
-        iconKind: fileIconKind(virtualPathForFence(block.language), false),
-      };
-    });
-    this.codeBlockLenses.set(lenses);
-  }
-
-  private updateLensPositions(): void {
-    const current = this.codeBlockLenses();
-    if (current.length === 0) return;
-    const ta = this.textareaRef()?.nativeElement;
-    const scrollTop = ta?.scrollTop ?? this.editorScrollTop();
-    const viewportHeight =
-      ta?.clientHeight || this.editorHeightPx() || MIN_EDITOR_HEIGHT;
-    let changed = false;
-    const next = current.map((lens) => {
-      const pos = computeStickyChipPosition(
-        lens.blockTop,
-        lens.blockBottom,
-        lens.chipHeight,
-        scrollTop,
-        viewportHeight,
-      );
-      if (pos.chipTop === lens.chipTop && pos.visible === lens.visible) {
-        return lens;
-      }
-      changed = true;
-      return { ...lens, chipTop: pos.chipTop, visible: pos.visible };
-    });
-    if (changed) {
-      this.codeBlockLenses.set(next);
-    }
+    this.editorRef()?.focus();
   }
 
   protected onKeydown(event: KeyboardEvent): void {
     if (this.composing()) return;
-    if (
-      (event.ctrlKey || event.metaKey) &&
-      event.shiftKey &&
-      event.key.toLowerCase() === 'e'
-    ) {
-      const blocks = this.codeBlocks();
-      if (blocks.length > 0) {
-        const ta = this.textareaRef()?.nativeElement;
-        const caret = ta?.selectionStart ?? 0;
-        const target = findCodeBlockAtOffset(blocks, caret) ?? blocks[0];
-        if (target) {
-          event.preventDefault();
-          this.openCodeBlock(target);
-          return;
-        }
-      }
-    }
     if (this.slashMenuOpen()) {
       const items = this.filteredCommands();
       if (event.key === 'ArrowDown') {
@@ -981,7 +720,7 @@ export class ChatComposer {
     this.maximized.update((v) => !v);
     if (this.maximized()) {
       this.folded.set(false);
-      setTimeout(() => this.textareaRef()?.nativeElement.focus(), 0);
+      setTimeout(() => this.editorRef()?.focus(), 0);
     }
   }
 
@@ -1049,15 +788,15 @@ export class ChatComposer {
     event.preventDefault();
     this.resizing.set(true);
     this.resizeStartY = event.clientY;
-    const ta = this.textareaRef()?.nativeElement;
     this.resizeStartHeight =
       this.manualHeight() ??
-      (ta ? Math.max(MIN_EDITOR_HEIGHT, ta.clientHeight) : this.autoHeight());
+      this.editorRef()?.currentHeight() ??
+      MIN_EDITOR_HEIGHT;
   }
 
   protected resetResize(): void {
     this.manualHeight.set(null);
-    this.recomputeAutoHeight();
+    queueMicrotask(() => this.editorRef()?.recomputeAutoHeight());
   }
 
   @HostListener('window:pointermove', ['$event'])
@@ -1097,7 +836,7 @@ export class ChatComposer {
       this.dismissLiveSelection.emit();
     }
     this.composerNotice.set(null);
-    this.autoHeight.set(MIN_EDITOR_HEIGHT);
+    this.editorRef()?.resetAutoHeight();
     if (this.maximized()) {
       this.maximized.set(false);
     }
@@ -1135,6 +874,23 @@ export class ChatComposer {
     return pinRangeLabel(pin);
   }
 
+  protected onEditPinNote(pin: CodePin, event: MouseEvent): void {
+    event.stopPropagation();
+    const target = event.currentTarget as HTMLElement | null;
+    const rect = target?.getBoundingClientRect();
+    this.editPinNote.emit({
+      pin,
+      anchor: rect
+        ? {
+            top: rect.top,
+            left: rect.left,
+            width: rect.width,
+            height: rect.height,
+          }
+        : { top: event.clientY, left: event.clientX, width: 0, height: 0 },
+    });
+  }
+
   protected toggleQueue(): void {
     this.queueOpen.update((v) => !v);
   }
@@ -1156,25 +912,14 @@ export class ChatComposer {
     this.attachments.set(nextAttachments);
     this.slashDismissed.set(true);
     this.composerNotice.set(null);
-    queueMicrotask(() => {
-      this.recomputeAutoHeight();
-      const ta = this.textareaRef()?.nativeElement;
-      if (ta) {
-        ta.focus();
-        const end = ta.value.length;
-        ta.setSelectionRange(end, end);
-      }
-    });
+    this.editorRef()?.focusEnd();
   }
 
   appendAttachment(attachment: PromptAttachment): void {
     this.attachments.update((prev) => [...prev, attachment]);
     this.persistDraftState();
     this.composerNotice.set(null);
-    queueMicrotask(() => {
-      this.recomputeAutoHeight();
-      this.textareaRef()?.nativeElement.focus();
-    });
+    this.editorRef()?.focus();
   }
 
   protected editQueued(item: QueuedPromptItem): void {
@@ -1193,10 +938,7 @@ export class ChatComposer {
     if (item.thinkingLevel && item.thinkingLevel !== this.selectedThinking()) {
       this.thinkingChange.emit(item.thinkingLevel);
     }
-    queueMicrotask(() => {
-      this.recomputeAutoHeight();
-      this.textareaRef()?.nativeElement.focus();
-    });
+    this.editorRef()?.focus();
   }
 
   protected onQueueDragStart(event: DragEvent, item: QueuedPromptItem): void {
@@ -1252,22 +994,6 @@ export class ChatComposer {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
-  private recomputeAutoHeight(): void {
-    if (this.manualHeight() !== null || this.maximized()) return;
-    const ta = this.textareaRef()?.nativeElement;
-    if (!ta) return;
-    const prevScrollTop = ta.scrollTop;
-    ta.style.height = '0px';
-    const measured = ta.scrollHeight;
-    ta.style.height = '';
-    const next = Math.min(
-      MAX_AUTO_HEIGHT,
-      Math.max(MIN_EDITOR_HEIGHT, measured),
-    );
-    this.autoHeight.set(next);
-    ta.scrollTop = prevScrollTop;
-  }
-
   private async addFiles(files: File[]): Promise<void> {
     const added: PromptAttachment[] = [];
     for (const file of files) {
@@ -1303,21 +1029,6 @@ export class ChatComposer {
       this.attachments(),
     );
   }
-}
-
-function computeStickyChipPosition(
-  blockTop: number,
-  blockBottom: number,
-  chipHeight: number,
-  scrollTop: number,
-  viewportHeight: number,
-): { chipTop: number; visible: boolean } {
-  const minTop = blockTop - scrollTop;
-  const maxTop = Math.max(minTop, blockBottom - scrollTop - chipHeight);
-  const visible =
-    blockBottom - scrollTop > 4 && minTop < viewportHeight - 4;
-  const chipTop = Math.max(minTop, Math.min(maxTop, 4));
-  return { chipTop, visible };
 }
 
 function mediaKindOf(

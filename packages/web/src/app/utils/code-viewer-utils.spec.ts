@@ -206,17 +206,30 @@ describe('code-viewer utils', () => {
       endLine: 25,
     });
     expect(parseLineRangeFragment('invalid')).toBeUndefined();
-    expect(
-      formatPinBlock({
-        id: 'p1',
-        sessionId: 's1',
-        cwd: '/r',
-        path: 'src/a.ts',
-        startLine: 2,
-        text: 'const x = 1;',
-        note: 'Rename me',
-      }),
-    ).toContain('@src/a.ts (L2)');
+    const formatted = formatPinBlock({
+      id: 'p1',
+      sessionId: 's1',
+      cwd: '/r',
+      path: 'src/a.ts',
+      startLine: 2,
+      text: 'const x = 1;',
+      note: 'Rename me',
+    });
+    expect(formatted).toBe('@src/a.ts (L2)\n```ts\nconst x = 1;\n```\nNote: Rename me');
+
+    const withCodeNote = formatPinBlock({
+      id: 'p2',
+      sessionId: 's1',
+      cwd: '/r',
+      path: 'src/a.ts',
+      startLine: 10,
+      endLine: 12,
+      text: 'const raw = "```";',
+      note: '```bash\necho hi\n```',
+    });
+    expect(withCodeNote).toBe(
+      '@src/a.ts (L10-12)\n````ts\nconst raw = "```";\n````\nNote:\n```bash\necho hi\n```',
+    );
 
     const spot = placePopover(
       { top: 700, left: 10, width: 40, height: 20 },

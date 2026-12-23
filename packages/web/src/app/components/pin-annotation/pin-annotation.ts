@@ -13,12 +13,14 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
+import { CodeBlockModalService } from '../../services/code-block-modal.service';
 import { renderMarkdown } from '../../utils/markdown';
 import {
   placePopover,
   type PopoverAnchor,
   type PopoverSize,
 } from '../../utils/popover-placement';
+import { MarkdownEditor } from '../markdown-editor/markdown-editor';
 
 export interface AnnotationTarget {
   readonly path: string;
@@ -31,11 +33,13 @@ const PREFERRED_SIZE: PopoverSize = { width: 460, height: 290 };
 
 /**
  * Anchored Markdown popover editor for annotating a pinned code range.
- * Keeps Write and Preview as separate surfaces so selection and layout stay rock-solid.
+ * Reuses `MarkdownEditor` (the exact same live-highlighted editor & Code Block
+ * modal stack as `ChatComposer`) alongside a rendered Markdown Preview tab.
  */
 @Component({
   selector: 'app-pin-annotation',
   standalone: true,
+  imports: [MarkdownEditor],
   templateUrl: './pin-annotation.html',
   styleUrl: './pin-annotation.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -48,8 +52,10 @@ export class PinAnnotation {
   readonly save = output<string>();
   readonly dismiss = output<void>();
 
+  private readonly codeBlockModal = inject(CodeBlockModalService);
+
   private readonly card = viewChild<ElementRef<HTMLElement>>('card');
-  private readonly textarea = viewChild<ElementRef<HTMLTextAreaElement>>('editor');
+  private readonly editorRef = viewChild(MarkdownEditor);
   private readonly measured = signal<PopoverSize>(PREFERRED_SIZE);
   private readonly typed = signal<string | null>(null);
   private observer?: ResizeObserver;
@@ -67,7 +73,7 @@ export class PinAnnotation {
   constructor() {
     afterNextRender(() => {
       this.measure();
-      this.textarea()?.nativeElement.focus();
+      this.editorRef()?.focus();
       const el = this.card()?.nativeElement;
       if (el && typeof ResizeObserver !== 'undefined') {
         this.observer = new ResizeObserver(() => this.measure());
@@ -79,6 +85,9 @@ export class PinAnnotation {
 
   @HostListener('document:pointerdown', ['$event'])
   protected onOutsidePointer(event: PointerEvent): void {
+    if (this.codeBlockModal.isOpen()) {
+      return;
+    }
     const el = this.card()?.nativeElement;
     const node = event.target;
     if (!el || !(node instanceof Node) || el.contains(node)) {
@@ -89,11 +98,13 @@ export class PinAnnotation {
 
   @HostListener('document:keydown.escape')
   protected onEscape(): void {
+    if (this.codeBlockModal.isOpen()) {
+      return;
+    }
     this.dismiss.emit();
   }
 
-  protected onInput(event: Event): void {
-    const value = (event.target as HTMLTextAreaElement).value;
+  protected onValueChange(value: string): void {
     this.typed.set(value);
   }
 
@@ -108,19 +119,19 @@ export class PinAnnotation {
     switch (event.key.toLowerCase()) {
       case 'b':
         event.preventDefault();
-        this.wrap('**', '**', 'bold');
+        this.editorRef()?.wrapSelection('**', '**', 'bold');
         break;
       case 'i':
         event.preventDefault();
-        this.wrap('*', '*', 'italic');
+        this.editorRef()?.wrapSelection('*', '*', 'italic');
         break;
       case 'e':
         event.preventDefault();
-        this.wrap('`', '`', 'code');
+        this.editorRef()?.wrapSelection('`', '`', 'code');
         break;
       case 'k':
         event.preventDefault();
-        this.wrap('[', '](https://)', 'link');
+        this.editorRef()?.wrapSelection('[', '](https://)', 'link');
         break;
     }
   }
@@ -128,18 +139,28 @@ export class PinAnnotation {
   protected setTab(tab: EditorTab): void {
     this.tab.set(tab);
     if (tab === 'write') {
-      setTimeout(() => this.textarea()?.nativeElement.focus(), 0);
+      setTimeout(() => this.editorRef()?.focus(), 0);
     }
   }
 
   protected applyFormat(kind: 'bold' | 'italic' | 'code' | 'list'): void {
+    const run = () => {
+      if (kind === 'bold') {
+        this.editorRef()?.wrapSelection('**', '**', 'bold');
+      } else if (kind === 'italic') {
+        this.editorRef()?.wrapSelection('*', '*', 'italic');
+      } else if (kind === 'code') {
+        this.editorRef()?.wrapSelection('`', '`', 'code');
+      } else {
+        this.editorRef()?.prefixSelectedLines('- ');
+      }
+    };
     if (this.tab() !== 'write') {
       this.tab.set('write');
+      setTimeout(run, 0);
+      return;
     }
-    if (kind === 'bold') this.wrap('**', '**', 'bold');
-    else if (kind === 'italic') this.wrap('*', '*', 'italic');
-    else if (kind === 'code') this.wrap('`', '`', 'code');
-    else this.prefixLines('- ');
+    run();
   }
 
   protected commit(): void {
@@ -151,55 +172,14 @@ export class PinAnnotation {
     this.save.emit('');
   }
 
-  private wrap(open: string, close: string, placeholder: string): void {
-    const area = this.textarea()?.nativeElement;
-    if (!area) return;
-    const { value, selectionStart, selectionEnd } = area;
-    const selected = value.slice(selectionStart, selectionEnd) || placeholder;
-    const next =
-      value.slice(0, selectionStart) +
-      open +
-      selected +
-      close +
-      value.slice(selectionEnd);
-    const start = selectionStart + open.length;
-    this.applyText(area, next, start, start + selected.length);
-  }
-
-  private prefixLines(marker: string): void {
-    const area = this.textarea()?.nativeElement;
-    if (!area) return;
-    const { value, selectionStart, selectionEnd } = area;
-    const start = value.lastIndexOf('\n', Math.max(0, selectionStart - 1)) + 1;
-    const lineEnd = value.indexOf('\n', selectionEnd);
-    const stop = lineEnd === -1 ? value.length : lineEnd;
-    const prefixed = value
-      .slice(start, stop)
-      .split('\n')
-      .map((line) => `${marker}${line}`)
-      .join('\n');
-    const next = value.slice(0, start) + prefixed + value.slice(stop);
-    this.applyText(area, next, start, start + prefixed.length);
-  }
-
-  private applyText(
-    area: HTMLTextAreaElement,
-    next: string,
-    start: number,
-    end: number,
-  ): void {
-    area.value = next;
-    this.typed.set(next);
-    area.focus();
-    area.selectionStart = start;
-    area.selectionEnd = end;
-  }
-
   private measure(): void {
     const el = this.card()?.nativeElement;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const next = { width: Math.round(rect.width), height: Math.round(rect.height) };
+    const next = {
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    };
     const current = untracked(() => this.measured());
     if (next.width !== current.width || next.height !== current.height) {
       this.measured.set(next);

@@ -50,6 +50,9 @@ export {
   checkoutGitBranch,
   commitGit,
   getGitBranches,
+  getGitCommitFiles,
+  getGitLog,
+  getGitRepos,
   getGitSync,
   gitExec,
   isValidBranchName,
@@ -58,4 +61,5 @@ export {
   stageGitPaths,
   unstageGitPaths,
   type GitExecResult,
+  type GitLogOptions,
 } from './workspace-git.js';

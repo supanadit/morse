@@ -1,0 +1,75 @@
+<div
+  #surfaceEl
+  class="editor-surface"
+  [class.composing]="composing()"
+  [style.height.px]="resolvedHeightPx()"
+  [style.minHeight.px]="minHeight()"
+  [style.--me-font-size.px]="fontSizePx()"
+  [style.--me-padding]="padding()"
+>
+  @if (codeBlockLenses().length > 0) {
+    <div class="fence-backdrop-layer" aria-hidden="true">
+      <div
+        class="fence-backdrop-track"
+        [style.transform]="'translateY(' + (-scrollTop()) + 'px)'"
+      >
+        @for (lens of codeBlockLenses(); track lens.block.index) {
+          <div
+            class="fence-backdrop-box"
+            [style.top.px]="lens.blockTop"
+            [style.height.px]="lens.blockBottom - lens.blockTop"
+          ></div>
+        }
+      </div>
+    </div>
+  }
+  <div
+    #mirrorEl
+    class="md-mirror"
+    aria-hidden="true"
+    [innerHTML]="highlightedHtml()"
+  ></div>
+  <textarea
+    #textareaEl
+    class="md-editor-input"
+    [class]="inputClass()"
+    spellcheck="false"
+    [placeholder]="placeholder()"
+    [ngModel]="value()"
+    (ngModelChange)="onModelChange($event)"
+    (scroll)="syncMirrorScroll()"
+    (keydown)="onKeydown($event)"
+    (paste)="editorPaste.emit($event)"
+    (compositionstart)="onCompositionStart()"
+    (compositionend)="onCompositionEnd()"
+    [disabled]="disabled()"
+  ></textarea>
+  @if (codeBlockLenses().length > 0) {
+    <div class="fence-lens-layer">
+      @for (lens of codeBlockLenses(); track lens.block.index) {
+        @if (lens.visible) {
+          <button
+            type="button"
+            class="fence-lens-chip"
+            [style.top.px]="lens.chipTop"
+            [style.height.px]="lens.chipHeight"
+            [title]="
+              'Edit ' +
+              lens.langLabel +
+              ' block in Code Editor (Ctrl+Shift+E)'
+            "
+            (mousedown)="$event.preventDefault()"
+            (click)="openCodeBlock(lens.block)"
+          >
+            <span class="fence-lens-play" aria-hidden="true">▷</span>
+            <app-file-icon class="fence-lens-icon" [kind]="lens.iconKind" />
+            <span class="fence-lens-label">Edit {{ lens.langLabel }}</span>
+            @if (lens.block.lineCount > 0) {
+              <span class="fence-lens-lines">{{ lens.block.lineCount }}L</span>
+            }
+          </button>
+        }
+      }
+    </div>
+  }
+</div>

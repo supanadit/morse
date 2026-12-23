@@ -1,0 +1,452 @@
+<section class="gl-shell" aria-label="Git commit log">
+  <!-- Left pane: Branches & Tags tree -->
+  <aside
+    class="gl-branches"
+    aria-label="Branches and tags"
+    [style.width.px]="treeWidth()"
+  >
+    @if (gitRepos.isMultiRepo()) {
+      <div class="gl-repo-wrap">
+        <app-git-repo-picker />
+      </div>
+    }
+    <div class="gl-search-wrap">
+      <input
+        type="search"
+        class="gl-input"
+        placeholder="Branch or tag"
+        aria-label="Filter branches and tags"
+        [value]="branchFilter()"
+        (input)="onBranchFilterInput($event)"
+      />
+    </div>
+
+    <div class="gl-branch-scroll">
+      <button
+        type="button"
+        class="gl-ref-row"
+        [class.active]="store.activeRef() === 'HEAD'"
+        (click)="selectRef('HEAD')"
+      >
+        <span class="gl-ref-glyph" aria-hidden="true">◎</span>
+        <span class="gl-ref-name">HEAD (Current Branch)</span>
+      </button>
+
+      <button
+        type="button"
+        class="gl-ref-row"
+        [class.active]="store.activeRef() === '--all'"
+        (click)="selectRef('--all')"
+      >
+        <span class="gl-ref-glyph" aria-hidden="true">⎇</span>
+        <span class="gl-ref-name">All Branches</span>
+      </button>
+
+      @if (store.branches(); as branches) {
+        @if (localTreeRows().length > 0) {
+          <button
+            type="button"
+            class="gl-group-head"
+            [attr.aria-expanded]="localSectionOpen()"
+            (click)="localSectionOpen.set(!localSectionOpen())"
+          >
+            <span class="gl-caret">{{ localSectionOpen() ? '▾' : '▸' }}</span>
+            <span>Local</span>
+            <span class="gl-group-count">{{ filteredLocalBranches().length }}</span>
+          </button>
+          @if (localSectionOpen()) {
+            @for (row of localTreeRows(); track row.key) {
+              @if (row.isFolder) {
+                <button
+                  type="button"
+                  class="gl-ref-row folder"
+                  [style.paddingLeft.px]="14 + row.depth * 14"
+                  (click)="toggleBranchFolder(row.key)"
+                >
+                  <span class="gl-caret">{{ isBranchFolderExpanded(row.key) ? '▾' : '▸' }}</span>
+                  <app-file-icon
+                    class="gl-mini-icon"
+                    [kind]="isBranchFolderExpanded(row.key) ? 'folder-open' : 'folder'"
+                  />
+                  <span class="gl-ref-name">{{ row.label }}</span>
+                </button>
+              } @else {
+                <button
+                  type="button"
+                  class="gl-ref-row"
+                  [class.active]="store.activeRef() === row.refName"
+                  [class.current]="branches.current === row.refName"
+                  [style.paddingLeft.px]="14 + row.depth * 14"
+                  [title]="row.refName"
+                  (click)="selectRef(row.refName!)"
+                >
+                  <span class="gl-ref-glyph" aria-hidden="true">
+                    {{ branches.current === row.refName ? '★' : '⎇' }}
+                  </span>
+                  <span class="gl-ref-name">{{ row.label }}</span>
+                  @if (branches.current === row.refName) {
+                    <span class="gl-current-pill">current</span>
+                  }
+                </button>
+              }
+            }
+          }
+        }
+
+        @if (remoteTreeRows().length > 0) {
+          <button
+            type="button"
+            class="gl-group-head"
+            [attr.aria-expanded]="remoteSectionOpen()"
+            (click)="remoteSectionOpen.set(!remoteSectionOpen())"
+          >
+            <span class="gl-caret">{{ remoteSectionOpen() ? '▾' : '▸' }}</span>
+            <span>Remote</span>
+            <span class="gl-group-count">{{ filteredRemoteBranches().length }}</span>
+          </button>
+          @if (remoteSectionOpen()) {
+            @for (row of remoteTreeRows(); track row.key) {
+              @if (row.isFolder) {
+                <button
+                  type="button"
+                  class="gl-ref-row folder"
+                  [style.paddingLeft.px]="14 + row.depth * 14"
+                  (click)="toggleBranchFolder(row.key)"
+                >
+                  <span class="gl-caret">{{ isBranchFolderExpanded(row.key) ? '▾' : '▸' }}</span>
+                  <app-file-icon
+                    class="gl-mini-icon"
+                    [kind]="isBranchFolderExpanded(row.key) ? 'folder-open' : 'folder'"
+                  />
+                  <span class="gl-ref-name">{{ row.label }}</span>
+                </button>
+              } @else {
+                <button
+                  type="button"
+                  class="gl-ref-row"
+                  [class.active]="store.activeRef() === row.refName"
+                  [style.paddingLeft.px]="14 + row.depth * 14"
+                  [title]="row.refName"
+                  (click)="selectRef(row.refName!)"
+                >
+                  <span class="gl-ref-glyph" aria-hidden="true">☁</span>
+                  <span class="gl-ref-name">{{ row.label }}</span>
+                </button>
+              }
+            }
+          }
+        }
+
+        @if (filteredTags().length > 0) {
+          <button
+            type="button"
+            class="gl-group-head"
+            [attr.aria-expanded]="tagsSectionOpen()"
+            (click)="tagsSectionOpen.set(!tagsSectionOpen())"
+          >
+            <span class="gl-caret">{{ tagsSectionOpen() ? '▾' : '▸' }}</span>
+            <span>Tags</span>
+            <span class="gl-group-count">{{ filteredTags().length }}</span>
+          </button>
+          @if (tagsSectionOpen()) {
+            @for (tag of filteredTags(); track tag) {
+              <button
+                type="button"
+                class="gl-ref-row"
+                [class.active]="store.activeRef() === tag"
+                [style.paddingLeft.px]="14"
+                [title]="tag"
+                (click)="selectRef(tag)"
+              >
+                <span class="gl-ref-glyph" aria-hidden="true">⚑</span>
+                <span class="gl-ref-name">{{ tag }}</span>
+              </button>
+            }
+          }
+        }
+      } @else if (store.loading()) {
+        <p class="gl-hint">Loading branches…</p>
+      }
+    </div>
+
+    <div
+      class="gl-splitter right"
+      title="Drag to resize · Double-click to reset"
+      (pointerdown)="startResize('tree', $event)"
+      (dblclick)="resetResize('tree')"
+    ></div>
+  </aside>
+
+  <!-- Center pane: Filter toolbar + Commit graph list -->
+  <div class="gl-center">
+    <div class="gl-toolbar">
+      <input
+        type="search"
+        class="gl-input gl-filter-query"
+        placeholder="Text or hash"
+        aria-label="Filter commits by text or hash"
+        [value]="query()"
+        (input)="onQueryInput($event)"
+      />
+      <select
+        class="gl-select"
+        aria-label="Filter by author"
+        [value]="author()"
+        (change)="onAuthorChange($event)"
+      >
+        <option value="">All authors</option>
+        @for (name of store.authors(); track name) {
+          <option [value]="name">{{ name }}</option>
+        }
+      </select>
+      <span class="gl-grow"></span>
+      <span class="gl-count">
+        {{ commitRows().length }}
+        {{ commitRows().length === 1 ? 'commit' : 'commits' }}
+      </span>
+      <button
+        type="button"
+        class="gl-icon-btn"
+        [class.spinning]="store.loading()"
+        [disabled]="store.loading()"
+        title="Refresh git log"
+        aria-label="Refresh git log"
+        (click)="refreshAll()"
+      >
+        ↻
+      </button>
+    </div>
+
+    @if (!store.isRepo() && !store.loading()) {
+      <div class="gl-empty">This workspace is not a git repository.</div>
+    } @else if (store.loading() && store.commits().length === 0) {
+      <div class="gl-empty">Reading git history…</div>
+    } @else if (store.error(); as err) {
+      <div class="gl-empty error">{{ err }}</div>
+    } @else if (commitRows().length === 0) {
+      <div class="gl-empty">No matching commits under this ref.</div>
+    } @else {
+      <ul class="gl-commits" role="listbox" aria-label="Commits" (scroll)="onCommitsScroll($event)">
+        @for (row of commitRows(); track row.commit.hash) {
+          <li
+            class="gl-commit-row"
+            role="option"
+            [class.selected]="store.selectedHash() === row.commit.hash"
+            [attr.aria-selected]="store.selectedHash() === row.commit.hash"
+            [title]="row.commit.shortHash + ' · ' + row.commit.subject"
+            (click)="selectCommit(row.commit)"
+          >
+            <svg
+              class="gl-graph-svg"
+              [attr.width]="graphWidth(row.graph)"
+              [attr.height]="rowHeight"
+              [attr.viewBox]="'0 0 ' + graphWidth(row.graph) + ' ' + rowHeight"
+              aria-hidden="true"
+            >
+              @for (edge of row.graph.edges; track $index) {
+                <path
+                  class="gl-edge"
+                  [attr.d]="edgePath(edge)"
+                  [attr.stroke-dasharray]="edge.dashed ? '3 3' : null"
+                  [style.stroke]="laneColor(edge.color)"
+                />
+              }
+              <circle
+                class="gl-node"
+                [attr.cx]="laneX(row.graph.lane)"
+                [attr.cy]="rowHeight / 2"
+                r="3.4"
+                [style.fill]="laneColor(row.graph.color)"
+              />
+            </svg>
+
+            <span class="gl-subject">{{ row.commit.subject }}</span>
+
+            @for (ref of row.visibleRefs; track ref) {
+              <span
+                class="gl-ref-pill"
+                [attr.data-kind]="refBadgeKind(ref)"
+                [title]="ref"
+              >
+                {{ refBadgeLabel(ref) }}
+              </span>
+            }
+            @if (row.hiddenRefCount > 0) {
+              <span class="gl-ref-pill more" [title]="row.hiddenRefsTitle">
+                +{{ row.hiddenRefCount }}
+              </span>
+            }
+
+            <span class="gl-grow"></span>
+
+            <span class="gl-meta">
+              <span class="gl-author">{{ row.commit.author }}</span>
+              <span class="gl-date">{{ formatShortDate(row.commit.date) }}</span>
+              <span class="gl-hash">{{ row.commit.shortHash }}</span>
+            </span>
+          </li>
+        }
+
+        <li class="gl-more">
+          @if (store.loadingMore()) {
+            Loading older commits…
+          } @else if (store.hasMore()) {
+            <button
+              type="button"
+              class="gl-more-btn"
+              (click)="store.loadMore()"
+            >
+              Load older commits
+            </button>
+          } @else {
+            Beginning of history
+          }
+        </li>
+      </ul>
+    }
+  </div>
+
+  <!-- Right pane: Changed files tree + Commit details card -->
+  @if (store.selectedCommit(); as commit) {
+    <aside
+      class="gl-details"
+      aria-label="Commit details"
+      [style.width.px]="detailsWidth()"
+    >
+      <div
+        class="gl-splitter left"
+        title="Drag to resize · Double-click to reset"
+        (pointerdown)="startResize('details', $event)"
+        (dblclick)="resetResize('details')"
+      ></div>
+
+      <div class="gl-details-head">
+        <span class="gl-files-count">
+          {{ store.selectedCommitFiles().files.length }}
+          {{ store.selectedCommitFiles().files.length === 1 ? 'file' : 'files' }}
+        </span>
+        <div class="gl-details-actions">
+          <button
+            type="button"
+            class="gl-icon-btn"
+            title="Expand all folders"
+            aria-label="Expand all folders"
+            (click)="expandAllFileDirs()"
+          >
+            ⊞
+          </button>
+          <button
+            type="button"
+            class="gl-icon-btn"
+            title="Collapse all folders"
+            aria-label="Collapse all folders"
+            (click)="collapseAllFileDirs()"
+          >
+            ⊟
+          </button>
+          <button
+            type="button"
+            class="gl-icon-btn"
+            title="Close commit details"
+            aria-label="Close commit details"
+            (click)="closeDetails()"
+          >
+            ×
+          </button>
+        </div>
+      </div>
+
+      <div class="gl-files-scroll">
+        @if (store.selectedCommitFiles().loading) {
+          <p class="gl-hint">Loading changed files…</p>
+        } @else if (store.selectedCommitFiles().error; as err) {
+          <p class="gl-hint error">{{ err }}</p>
+        } @else if (fileTreeRows().length === 0) {
+          <p class="gl-hint">No changed files in this commit.</p>
+        } @else {
+          @for (row of fileTreeRows(); track row.key) {
+            <button
+              type="button"
+              class="gl-file-row"
+              [class.folder]="row.isFolder"
+              [style.paddingLeft.px]="10 + row.depth * 14"
+              [title]="row.isFolder ? row.path : 'Open diff for ' + row.path"
+              (click)="onFileRowClick(row)"
+            >
+              @if (row.isFolder) {
+                <span class="gl-caret">
+                  {{ row.iconKind === 'folder-open' ? '▾' : '▸' }}
+                </span>
+              } @else {
+                <span class="gl-caret spacer"></span>
+              }
+              <app-file-icon class="gl-mini-icon" [kind]="row.iconKind" />
+              <span class="gl-file-name">{{ row.label }}</span>
+              @if (row.isFolder && row.fileCount !== undefined) {
+                <span class="gl-file-meta">
+                  {{ row.fileCount }} {{ row.fileCount === 1 ? 'file' : 'files' }}
+                </span>
+              } @else if (row.kind; as kind) {
+                <span class="gl-status-badge" [attr.data-kind]="kind">
+                  {{ kind }}
+                </span>
+              }
+            </button>
+          }
+        }
+      </div>
+
+      <div class="gl-commit-card">
+        <div class="gl-commit-subject">{{ commit.subject }}</div>
+        @if (commit.body; as body) {
+          <div class="gl-commit-body" [class.clamped]="!bodyExpanded() && selectedCommitHasLongBody()">
+            {{ body }}
+          </div>
+          @if (selectedCommitHasLongBody()) {
+            <button
+              type="button"
+              class="gl-expand-btn"
+              (click)="bodyExpanded.set(!bodyExpanded())"
+            >
+              {{ bodyExpanded() ? 'Collapse Commit Message' : 'Expand Commit Message' }}
+            </button>
+          }
+        }
+
+        <div class="gl-commit-meta">
+          <button
+            type="button"
+            class="gl-hash-btn"
+            [title]="'Copy full hash ' + commit.hash"
+            (click)="copyHash(commit.hash)"
+          >
+            {{ copiedHash() === commit.hash ? 'Copied!' : commit.shortHash }}
+          </button>
+          <span>{{ commit.author }}</span>
+          @if (commit.authorEmail) {
+            <span class="gl-muted">&lt;{{ commit.authorEmail }}&gt;</span>
+          }
+          <span class="gl-muted">on {{ formatFullDate(commit.date) }}</span>
+        </div>
+
+        @if (commit.parents.length > 0) {
+          <div class="gl-parents">
+            <span class="gl-muted">
+              {{ commit.parents.length === 1 ? 'Parent' : 'Parents' }}:
+            </span>
+            @for (parent of commit.parents; track parent) {
+              <button
+                type="button"
+                class="gl-parent-link"
+                [title]="'Jump to parent ' + parent"
+                (click)="selectParentCommit(parent)"
+              >
+                {{ parent.slice(0, 7) }}
+              </button>
+            }
+          </div>
+        }
+      </div>
+    </aside>
+  }
+</section>

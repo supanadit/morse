@@ -62,15 +62,19 @@
   </div>
 
   @if (tab() === 'write') {
-    <textarea
-      #editor
-      class="annotation-input"
-      rows="6"
-      placeholder="Add a note for this highlighted code..."
+    <app-markdown-editor
+      class="annotation-editor"
+      inputClass="annotation-input"
       [value]="draft()"
-      (input)="onInput($event)"
-      (keydown)="onKeydown($event)"
-    ></textarea>
+      placeholder="Add a note for this highlighted code..."
+      [autoGrow]="true"
+      [minHeight]="128"
+      [maxHeight]="280"
+      [fontSizePx]="12"
+      padding="10px 12px"
+      (valueChange)="onValueChange($event)"
+      (editorKeydown)="onKeydown($event)"
+    />
   } @else {
     <div class="annotation-preview md-content">
       @if (draft().trim().length > 0) {

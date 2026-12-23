@@ -188,6 +188,43 @@ describe('App', () => {
               binary: false,
             }),
             gitStatus: async () => ({ isRepo: true, files: [], branch: 'main' }),
+            gitRepos: async (cwd: string) => ({
+              isRepo: true,
+              repos: [
+                {
+                  path: '',
+                  root: cwd,
+                  name: 'morse',
+                  current: true,
+                  branch: 'main',
+                  changedCount: 0,
+                },
+              ],
+            }),
+            gitBranches: async () => ({
+              isRepo: true,
+              current: 'main',
+              local: ['main'],
+              remote: [],
+              tags: [],
+            }),
+            gitSync: async () => ({
+              isRepo: true,
+              branch: 'main',
+              ahead: 0,
+              behind: 0,
+            }),
+            gitLog: async () => ({
+              isRepo: true,
+              branch: 'main',
+              commits: [],
+              hasMore: false,
+            }),
+            gitCommitFiles: async (_cwd: string, hash: string) => ({
+              isRepo: true,
+              hash,
+              files: [],
+            }),
             gitDiff: async (_cwd: string, path: string) => ({ path, diff: '' }),
           },
         },

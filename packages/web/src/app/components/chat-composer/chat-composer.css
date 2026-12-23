@@ -335,9 +335,30 @@
   flex-shrink: 0;
 }
 
-.chip-pin-note-mark {
-  font-size: 10px;
-  color: var(--text-secondary);
+.chip-pin-note-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1.2;
+  opacity: 0.7;
+  cursor: pointer;
+}
+
+.chip-pin-note-btn.has-note {
+  color: var(--accent);
+  opacity: 1;
+}
+
+.chip-pin-note-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  opacity: 1;
 }
 
 .attachment-warnings {
@@ -364,252 +385,10 @@
   flex-shrink: 0;
 }
 
-/* Live Markdown Highlight Editor Surface */
-.editor-surface {
-  position: relative;
-  width: 100%;
-  min-height: 48px;
-  overflow: hidden;
-}
-
-:host(.maximized) .editor-surface {
+/* Shared MarkdownEditor host inside maximized composer */
+:host(.maximized) .composer-editor {
   flex: 1;
   min-height: 0;
-}
-
-.md-mirror,
-.prompt-input {
-  box-sizing: border-box;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  padding: 4px 6px;
-  border: 0;
-  font-family: var(--morse-font-mono);
-  font-size: 13px;
-  line-height: 1.5;
-  letter-spacing: normal;
-  tab-size: 2;
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-  word-break: break-word;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-}
-
-.md-mirror {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  color: var(--text-primary);
-  z-index: 0;
-}
-
-.editor-surface.composing .md-mirror {
-  visibility: hidden;
-}
-
-.prompt-input {
-  position: relative;
-  z-index: 1;
-  display: block;
-  resize: none;
-  outline: none;
-  background: transparent;
-  color: transparent;
-  caret-color: var(--text-primary);
-}
-
-.editor-surface.composing .prompt-input {
-  color: var(--text-primary);
-}
-
-.prompt-input::placeholder {
-  color: var(--text-muted);
-  font-family: var(--morse-font-sans, inherit);
-  opacity: 1;
-}
-
-.prompt-input::selection {
-  background: color-mix(in srgb, var(--accent) 35%, transparent);
-  color: transparent;
-}
-
-/* Subtle rounded backdrop card behind closed fenced code blocks (zero impact on text metrics) */
-.fence-backdrop-layer {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  overflow: hidden;
-}
-
-.fence-backdrop-track {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  will-change: transform;
-}
-
-.fence-backdrop-box {
-  position: absolute;
-  left: 2px;
-  right: 12px;
-  border-radius: 6px;
-  background: rgb(255 255 255 / 4%);
-  border: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
-}
-
-/* VS Code CodeLens-style sticky-bounded action chips for fenced code blocks */
-.fence-lens-layer {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  overflow: hidden;
-}
-
-.fence-lens-chip {
-  position: absolute;
-  right: 16px;
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 7px;
-  border: 1px solid color-mix(in srgb, var(--border-strong) 75%, transparent);
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--surface-elevated) 92%, transparent);
-  backdrop-filter: blur(6px);
-  color: var(--text-secondary);
-  font-family: var(--morse-font-sans, inherit);
-  font-size: 10.5px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  opacity: 0.84;
-  transition:
-    opacity 120ms ease,
-    border-color 120ms ease,
-    background-color 120ms ease,
-    color 120ms ease;
-}
-
-.fence-lens-chip:hover,
-.fence-lens-chip:focus-visible {
-  opacity: 1;
-  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface-elevated));
-  color: var(--text-primary);
-  outline: none;
-}
-
-.fence-lens-play {
-  font-size: 9px;
-  color: var(--accent);
-}
-
-.fence-lens-icon {
-  width: 12px;
-  height: 12px;
-}
-
-.fence-lens-label {
-  letter-spacing: 0.01em;
-}
-
-.fence-lens-lines {
-  font-family: var(--morse-font-mono);
-  font-size: 9.5px;
-  color: var(--text-muted);
-}
-
-/* Live markdown highlight tokens inside mirror (must remain inline to preserve exact textarea line metrics) */
-:host ::ng-deep .cm-fence-line {
-  color: var(--text-muted);
-}
-
-:host ::ng-deep .cm-fence-mark {
-  opacity: 0.6;
-}
-
-:host ::ng-deep .cm-fence-lang {
-  color: #93c5fd;
-}
-
-:host ::ng-deep .cm-code-line {
-  color: var(--text-primary);
-}
-
-:host ::ng-deep .cm-tok-keyword {
-  color: #5eead4;
-}
-
-:host ::ng-deep .cm-tok-string {
-  color: #fde68a;
-}
-
-:host ::ng-deep .cm-tok-comment {
-  color: var(--text-muted);
-  font-style: italic;
-}
-
-:host ::ng-deep .cm-tok-number {
-  color: #fda4af;
-}
-
-:host ::ng-deep .cm-heading {
-  font-weight: 700;
-  color: #f8fafc;
-}
-
-:host ::ng-deep .cm-quote {
-  color: var(--text-secondary);
-  font-style: italic;
-}
-
-:host ::ng-deep .cm-list-marker {
-  color: #93c5fd;
-}
-
-:host ::ng-deep .cm-punct {
-  color: var(--text-muted);
-}
-
-:host ::ng-deep .cm-inline-code {
-  background: rgb(255 255 255 / 8%);
-  border-radius: 3px;
-  color: #e2e8f0;
-}
-
-:host ::ng-deep .cm-bold {
-  font-weight: 700;
-}
-
-:host ::ng-deep .cm-italic {
-  font-style: italic;
-}
-
-:host ::ng-deep .cm-strike {
-  text-decoration: line-through;
-  opacity: 0.7;
-}
-
-:host ::ng-deep .cm-link {
-  color: #93c5fd;
-  text-decoration: underline;
-}
-
-:host ::ng-deep .cm-mention {
-  color: #7dd3fc;
-  background: rgb(56 189 248 / 12%);
-  border-radius: 3px;
-}
-
-:host ::ng-deep .cm-command {
-  color: #c4b5fd;
-  font-weight: 600;
 }
 
 .legend {

@@ -1,3 +1,5 @@
+import { fileExtension } from './file-tree';
+
 /**
  * Unified model for code ranges highlighted/pinned from the code viewer or diff
  * view, along with optional Markdown annotation notes.
@@ -61,12 +63,31 @@ export function formatPinBlock(pin: CodePin): string {
   const header = `@${pin.path} (${label})`;
   const parts: string[] = [header];
   if (pin.text && pin.text.trim().length > 0) {
-    parts.push('```\n' + pin.text.trimEnd() + '\n```');
+    const body = pin.text.trimEnd();
+    const fence = safeBacktickFence(body);
+    const lang = fileExtension(pin.path);
+    parts.push(`${fence}${lang}\n${body}\n${fence}`);
   }
   if (pin.note && pin.note.trim().length > 0) {
-    parts.push(`Note: ${pin.note.trim()}`);
+    const note = pin.note.trim();
+    const startsBlock =
+      note.includes('\n') ||
+      /^(?:`{3,}|~{3,}|#{1,6}\s|>\s?|[-*+]\s|\d+\.\s|\|)/.test(note);
+    parts.push(startsBlock ? `Note:\n${note}` : `Note: ${note}`);
   }
   return parts.join('\n');
+}
+
+function safeBacktickFence(text: string): string {
+  let maxRun = 0;
+  const re = /`{3,}/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    if (match[0].length > maxRun) {
+      maxRun = match[0].length;
+    }
+  }
+  return '`'.repeat(Math.max(3, maxRun + 1));
 }
 
 export function sortPins(pins: readonly CodePin[]): CodePin[] {

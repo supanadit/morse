@@ -10,7 +10,9 @@ import {
   untracked,
 } from '@angular/core';
 import { GitPanelService } from '../../services/git-panel.service';
+import { GitReposService } from '../../services/git-repos.service';
 import type { GitChangeGroup, GitChangeItem } from '../../utils/git-status';
+import { GitRepoPicker } from '../git-repo-picker/git-repo-picker';
 import { GitBranchPicker } from './git-branch-picker';
 import { GitChangeList } from './git-change-list';
 
@@ -21,7 +23,7 @@ import { GitChangeList } from './git-change-list';
 @Component({
   selector: 'app-git-panel',
   standalone: true,
-  imports: [GitBranchPicker, GitChangeList],
+  imports: [GitBranchPicker, GitChangeList, GitRepoPicker],
   templateUrl: './git-panel.html',
   styleUrl: './git-panel.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -34,6 +36,7 @@ export class GitPanel {
   readonly closePanel = output<void>();
 
   protected readonly git = inject(GitPanelService);
+  protected readonly gitRepos = inject(GitReposService);
   protected readonly branchPickerMode = signal<'closed' | 'list' | 'create'>(
     'closed',
   );
@@ -63,6 +66,13 @@ export class GitPanel {
         void this.git.load(dir);
       });
     });
+  }
+
+  protected refreshAll(): void {
+    void this.git.refresh();
+    if (this.gitRepos.isMultiRepo()) {
+      void this.gitRepos.refresh();
+    }
   }
 
   protected toggleBranchPicker(): void {

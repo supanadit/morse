@@ -13,10 +13,13 @@ import type {
   DirectoryListing,
   GitBranches,
   GitCheckoutRequest,
+  GitCommitFiles,
   GitCommitRequest,
   GitCwdRequest,
+  GitLog,
   GitMutationResult,
   GitPathsRequest,
+  GitRepos,
   GitStatus,
   GitSync,
   GitSyncMutationResult,
@@ -29,7 +32,10 @@ import {
   checkoutGitBranch,
   commitGit,
   getGitBranches,
+  getGitCommitFiles,
   getGitDiff,
+  getGitLog,
+  getGitRepos,
   getGitStatus,
   getGitSync,
   listWorkspaceDir,
@@ -98,6 +104,11 @@ export class WorkspaceController {
     return wrapRuntimeAsync(() => getGitStatus(cwd ?? process.cwd()));
   }
 
+  @Get('git-repos')
+  gitRepos(@Query('cwd') cwd?: string): Promise<GitRepos> {
+    return wrapRuntimeAsync(() => getGitRepos(cwd ?? process.cwd()));
+  }
+
   @Get('git-diff')
   gitDiff(
     @Query('cwd') cwd?: string,
@@ -117,6 +128,34 @@ export class WorkspaceController {
   @Get('git-sync')
   gitSync(@Query('cwd') cwd?: string): Promise<GitSync> {
     return wrapRuntimeAsync(() => getGitSync(cwd ?? process.cwd()));
+  }
+
+  @Get('git-log')
+  gitLog(
+    @Query('cwd') cwd?: string,
+    @Query('ref') ref?: string,
+    @Query('max') max?: string,
+    @Query('skip') skip?: string,
+  ): Promise<GitLog> {
+    const parsedMax = max !== undefined ? Number(max) : undefined;
+    const parsedSkip = skip !== undefined ? Number(skip) : undefined;
+    return wrapRuntimeAsync(() =>
+      getGitLog(cwd ?? process.cwd(), {
+        ref,
+        max: Number.isFinite(parsedMax) ? parsedMax : undefined,
+        skip: Number.isFinite(parsedSkip) ? parsedSkip : undefined,
+      }),
+    );
+  }
+
+  @Get('git-commit-files')
+  gitCommitFiles(
+    @Query('cwd') cwd?: string,
+    @Query('hash') hash?: string,
+  ): Promise<GitCommitFiles> {
+    return wrapRuntimeAsync(() =>
+      getGitCommitFiles(cwd ?? process.cwd(), hash ?? ''),
+    );
   }
 
   @Post('git-stage')

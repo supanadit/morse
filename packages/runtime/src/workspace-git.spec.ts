@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -8,6 +8,9 @@ import {
   checkoutGitBranch,
   commitGit,
   getGitBranches,
+  getGitCommitFiles,
+  getGitLog,
+  getGitRepos,
   getGitSync,
   gitExec,
   isValidBranchName,
@@ -121,5 +124,92 @@ describe('workspace-git', () => {
     await expect(stageGitPaths(dir, ['../outside.txt'])).rejects.toThrow(
       BadRequestError,
     );
+  });
+
+  it('reads paginated git log (including body, parents, refs, --all) and commit files', async () => {
+    const dir = await initTempRepo();
+    await writeFile(join(dir, 'a.ts'), 'export const a = 1;\n', 'utf8');
+    await stageGitPaths(dir, ['a.ts']);
+    await commitGit(dir, 'feat: initial commit\n\nDetailed body line.');
+
+    await writeFile(join(dir, 'b.ts'), 'export const b = 2;\n', 'utf8');
+    await stageGitPaths(dir, ['b.ts']);
+    await commitGit(dir, 'feat: add b');
+
+    const page1 = await getGitLog(dir, { max: 1, skip: 0 });
+    expect(page1.isRepo).toBe(true);
+    expect(page1.branch).toBe('main');
+    expect(page1.commits).toHaveLength(1);
+    expect(page1.hasMore).toBe(true);
+    expect(page1.commits[0]?.subject).toBe('feat: add b');
+
+    const page2 = await getGitLog(dir, { max: 5, skip: 1 });
+    expect(page2.commits).toHaveLength(1);
+    expect(page2.hasMore).toBe(false);
+    expect(page2.commits[0]?.subject).toBe('feat: initial commit');
+    expect(page2.commits[0]?.body).toBe('Detailed body line.');
+    expect(page2.commits[0]?.author).toBe('Morse Test');
+    expect(page2.commits[0]?.authorEmail).toBe('morse@example.com');
+
+    const all = await getGitLog(dir, { ref: '--all' });
+    expect(all.commits).toHaveLength(2);
+
+    const files = await getGitCommitFiles(dir, page1.commits[0]!.hash);
+    expect(files.isRepo).toBe(true);
+    expect(files.files).toEqual([{ path: 'b.ts', status: 'A ' }]);
+
+    await expect(getGitLog(dir, { ref: '--evil' })).rejects.toThrow(
+      BadRequestError,
+    );
+    await expect(getGitCommitFiles(dir, 'not-a-hash!')).rejects.toThrow(
+      BadRequestError,
+    );
+  });
+
+  it('discovers nested sibling git repositories inside a non-git parent workspace', async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'morse-multirepo-'));
+    tempDirs.push(parent);
+
+    const repoA = join(parent, 'service-a');
+    const repoB = join(parent, 'service-b');
+    await mkdir(repoA, { recursive: true });
+    await mkdir(repoB, { recursive: true });
+
+    for (const repo of [repoA, repoB]) {
+      const init = await gitExec(['init', '-b', 'main'], repo);
+      if (!init.ok) {
+        await gitExec(['init'], repo);
+        await gitExec(['checkout', '-b', 'main'], repo);
+      }
+      await gitExec(['config', 'user.name', 'Morse Test'], repo);
+      await gitExec(['config', 'user.email', 'morse@example.com'], repo);
+      await gitExec(['config', 'commit.gpgsign', 'false'], repo);
+      await writeFile(join(repo, 'README.md'), 'init\n', 'utf8');
+      await stageGitPaths(repo, ['README.md']);
+      await commitGit(repo, 'init');
+    }
+
+    // Leave repoB dirty so changedCount is populated.
+    await writeFile(join(repoB, 'README.md'), 'changed\n', 'utf8');
+
+    const discovered = await getGitRepos(parent);
+    expect(discovered.isRepo).toBe(true);
+    expect(discovered.repos).toHaveLength(2);
+    expect(discovered.repos.map((r) => r.path)).toEqual([
+      'service-a',
+      'service-b',
+    ]);
+    expect(discovered.repos[0]).toMatchObject({
+      name: 'service-a',
+      current: false,
+      branch: 'main',
+      changedCount: 0,
+    });
+    expect(discovered.repos[1]).toMatchObject({
+      name: 'service-b',
+      current: false,
+      branch: 'main',
+      changedCount: 1,
+    });
   });
 });

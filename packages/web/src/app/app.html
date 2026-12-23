@@ -729,8 +729,9 @@
               [liveSelection]="liveSelection()"
               [pinnedCodes]="activeSessionPins()"
               (dismissLiveSelection)="dismissLiveSelection()"
-              (removePin)="codePins.removePin($event)"
+              (removePin)="removeComposerPin($event)"
               (openPinFile)="onOpenPinFile($event)"
+              (editPinNote)="openComposerPinNote($event)"
               (engineChange)="onSelectEngine($event)"
               (modeChange)="onModeChange($event)"
               (modelChange)="onModelChange($event)"
@@ -749,7 +750,6 @@
               (keysRequest)="openKeysModal()"
               (requestQuota)="onRequestQuota($event)"
               (tuiActionRequest)="openTuiAction($event)"
-              (openCodeBlockEditor)="openCodeBlockModal($event)"
             />
           }
         </div>
@@ -768,19 +768,93 @@
           (pointerdown)="onGitPanelResizeStart($event)"
           (dblclick)="resetGitPanelWidth()"
         ></div>
-        <app-git-panel
-          [cwd]="activeWorkspaceCwd()"
-          [activeFilePath]="activeFileTab()?.path"
-          (openFile)="onOpenGitFile($event)"
-          (closePanel)="closeGitPanel()"
-        />
+        @defer (when gitPanelOpen()) {
+          <app-git-panel
+            [cwd]="activeGitCwd()"
+            [activeFilePath]="activeFileTab()?.path"
+            (openFile)="onOpenGitFile($event)"
+            (closePanel)="closeGitPanel()"
+          />
+        } @placeholder {
+          <div class="bottom-drawer-loading">Loading Git…</div>
+        }
       </div>
     }
   </div>
 
+  @if (showWebChrome() && gitLogOpen()) {
+    <section
+      class="bottom-drawer"
+      [class.maximized]="gitLogMaximized()"
+      [class.resizing]="resizingGitLog()"
+      [style.height.px]="gitLogMaximized() ? null : gitLogHeight()"
+      aria-label="Git Log panel"
+    >
+      @if (!gitLogMaximized()) {
+        <div
+          class="bottom-resize-handle"
+          title="Drag to resize Git Log · Double-click to reset"
+          (pointerdown)="onGitLogResizeStart($event)"
+          (dblclick)="resetGitLogHeight()"
+        ></div>
+      }
+      <header class="bottom-drawer-bar">
+        <div class="bottom-drawer-tabs">
+          <span class="bottom-drawer-tab active">
+            <span aria-hidden="true">⎇</span>
+            <span>Git</span>
+            <span class="bottom-drawer-subtab">Log</span>
+          </span>
+        </div>
+        <div class="bottom-drawer-actions">
+          <button
+            type="button"
+            class="bottom-drawer-btn"
+            [title]="gitLogMaximized() ? 'Restore panel height' : 'Maximize Git Log'"
+            [attr.aria-label]="gitLogMaximized() ? 'Restore panel height' : 'Maximize Git Log'"
+            (click)="toggleGitLogMaximized()"
+          >
+            {{ gitLogMaximized() ? '⤡' : '⤢' }}
+          </button>
+          <button
+            type="button"
+            class="bottom-drawer-btn"
+            title="Hide Git Log panel"
+            aria-label="Hide Git Log panel"
+            (click)="closeGitLog()"
+          >
+            ▾
+          </button>
+        </div>
+      </header>
+      <div class="bottom-drawer-body">
+        @defer (when gitLogOpen()) {
+          <app-git-log
+            [cwd]="activeGitCwd()"
+            (openCommitFile)="onOpenCommitFile($event)"
+          />
+        } @placeholder {
+          <div class="bottom-drawer-loading">Loading Git Log…</div>
+        }
+      </div>
+    </section>
+  }
+
   @if (showWebChrome()) {
     <footer class="statusbar">
       <div class="status-left">
+        <button
+          type="button"
+          class="status-toggle-btn"
+          [class.active]="gitLogOpen()"
+          [attr.aria-pressed]="gitLogOpen()"
+          title="Toggle Git Log panel"
+          (click)="toggleGitLog()"
+        >
+          <span aria-hidden="true">⎇</span>
+          <span>Git Log</span>
+        </button>
+        <span class="status-sep">·</span>
         <span class="status-item">
           {{ activeEngineLabel() || 'No engine' }}
         </span>
@@ -924,22 +998,38 @@
   }
 
   @if (activeTuiModal(); as tui) {
-    <app-tui-modal
-      [engineId]="tui.engineId"
-      [actionId]="tui.actionId"
-      [title]="tui.title"
-      [cwd]="tui.cwd"
-      (dismiss)="closeTuiModal()"
-    />
+    @defer (when activeTuiModal() !== null) {
+      <app-tui-modal
+        [engineId]="tui.engineId"
+        [actionId]="tui.actionId"
+        [title]="tui.title"
+        [cwd]="tui.cwd"
+        (dismiss)="closeTuiModal()"
+      />
+    }
   }
 
-  @if (activeCodeBlockModal(); as codeReq) {
-    <app-code-editor-modal
-      [block]="codeReq.block"
-      [totalBlocks]="codeReq.totalBlocks"
-      (apply)="applyCodeBlockModal($event)"
-      (dismiss)="closeCodeBlockModal()"
-    />
+  @if (editingComposerPin(); as pinEdit) {
+    @defer (when editingComposerPin() !== null) {
+      <app-pin-annotation
+        [anchor]="pinEdit.anchor"
+        [target]="editingComposerPinTarget()!"
+        [note]="pinEdit.pin.note ?? ''"
+        (save)="saveComposerPinNote($event)"
+        (dismiss)="closeComposerPinNote()"
+      />
+    }
+  }
+
+  @if (codeBlockModal.active(); as codeReq) {
+    @defer (when codeBlockModal.isOpen()) {
+      <app-code-editor-modal
+        [block]="codeReq.block"
+        [totalBlocks]="codeReq.totalBlocks"
+        (apply)="codeBlockModal.apply($event)"
+        (dismiss)="codeBlockModal.dismiss()"
+      />
+    }
   }
 
   @if (paletteOpen()) {

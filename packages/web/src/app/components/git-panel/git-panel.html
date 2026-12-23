@@ -14,7 +14,7 @@
         [disabled]="git.loading() || !cwd()"
         title="Refresh git status"
         aria-label="Refresh git status"
-        (click)="git.refresh()"
+        (click)="refreshAll()"
       >
         ↻
       </button>
@@ -29,6 +29,12 @@
       </button>
     </div>
   </header>
+
+  @if (gitRepos.isMultiRepo()) {
+    <div class="gp-repo-row">
+      <app-git-repo-picker />
+    </div>
+  }
 
   @if (!cwd()) {
     <div class="gp-state">Select a session or project to inspect Git status.</div>

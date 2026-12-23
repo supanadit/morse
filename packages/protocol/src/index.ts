@@ -468,6 +468,50 @@ export interface GitBranches {
   tags: string[];
 }
 
+export interface GitCommit {
+  hash: string;
+  shortHash: string;
+  parents: string[];
+  refs: string[];
+  author: string;
+  authorEmail?: string;
+  date: string;
+  subject: string;
+  body?: string;
+}
+
+export interface GitLog {
+  isRepo: boolean;
+  root?: string;
+  branch?: string;
+  commits: GitCommit[];
+  hasMore?: boolean;
+}
+
+export interface GitCommitFiles {
+  isRepo: boolean;
+  hash: string;
+  files: GitFileStatus[];
+}
+
+export interface GitRepoInfo {
+  /** Path relative to workspace cwd (`''` when cwd itself is the repo). */
+  path: string;
+  /** Absolute path to the repository root. */
+  root: string;
+  /** Display name (folder basename). */
+  name: string;
+  /** True when the workspace cwd itself belongs to this repository. */
+  current: boolean;
+  branch?: string;
+  changedCount?: number;
+}
+
+export interface GitRepos {
+  isRepo: boolean;
+  repos: GitRepoInfo[];
+}
+
 export interface GitMutationResult {
   ok: boolean;
   message?: string;

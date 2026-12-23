@@ -1,8 +1,10 @@
 import { Component, input, output } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
+import { CodeBlockModalService } from '../../services/code-block-modal.service';
 import { parseComposerCodeBlocks } from '../../utils/composer-code-blocks';
-import { ChatComposer, type CodeBlockEditRequest } from '../chat-composer/chat-composer';
+import { ChatComposer } from '../chat-composer/chat-composer';
+import { PinAnnotation } from '../pin-annotation/pin-annotation';
 import { CODE_EDITOR_LOADER } from './code-editor-loader';
 import {
   CodeEditorModal,
@@ -42,8 +44,8 @@ async function flushMicrotasks(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-describe('CodeEditorModal & ChatComposer CodeLens integration', () => {
-  it('mounts the lazy editor surface, guards unsaved discard, and emits apply', async () => {
+describe('CodeEditorModal & shared MarkdownEditor integration', () => {
+  it('mounts the lazy editor surface, auto-selects fence language, guards unsaved discard, and emits apply', async () => {
     await TestBed.configureTestingModule({
       imports: [CodeEditorModal],
       providers: [
@@ -127,19 +129,14 @@ describe('CodeEditorModal & ChatComposer CodeLens integration', () => {
     ]);
   });
 
-  it('renders a CodeLens chip per closed fenced block in ChatComposer and applies edits back', async () => {
+  it('opens the shared modal from ChatComposer CodeLens chip and applies edits back', async () => {
     await TestBed.configureTestingModule({
       imports: [ChatComposer],
     }).compileComponents();
 
+    const modalService = TestBed.inject(CodeBlockModalService);
     const fixture = TestBed.createComponent(ChatComposer);
     fixture.componentRef.setInput('scopeId', 'code-lens-test');
-
-    const requests: CodeBlockEditRequest[] = [];
-    fixture.componentInstance.openCodeBlockEditor.subscribe((req) =>
-      requests.push(req),
-    );
-
     fixture.detectChanges();
 
     const initialDraft = [
@@ -163,14 +160,15 @@ describe('CodeEditorModal & ChatComposer CodeLens integration', () => {
 
     chips[0]?.click();
     fixture.detectChanges();
-    expect(requests).toHaveLength(1);
-    expect(requests[0]?.block.code).toBe('function demo() {\nreturn 1;\n}');
-
-    fixture.componentInstance.applyCodeBlockEdit(
-      requests[0]!.block,
-      'function demo() {\n  return 2;\n}',
-      'js',
+    expect(modalService.isOpen()).toBe(true);
+    expect(modalService.active()?.block.code).toBe(
+      'function demo() {\nreturn 1;\n}',
     );
+
+    modalService.apply({
+      code: 'function demo() {\n  return 2;\n}',
+      language: 'js',
+    });
     fixture.detectChanges();
     await flushMicrotasks();
     fixture.detectChanges();
@@ -186,5 +184,101 @@ describe('CodeEditorModal & ChatComposer CodeLens integration', () => {
         '```',
       ].join('\n'),
     );
+  });
+
+  it('reuses MarkdownEditor in PinAnnotation with CodeLens chip and keeps popover open while modal is active', async () => {
+    await TestBed.configureTestingModule({
+      imports: [PinAnnotation],
+    }).compileComponents();
+
+    const modalService = TestBed.inject(CodeBlockModalService);
+    const fixture = TestBed.createComponent(PinAnnotation);
+    fixture.componentRef.setInput('anchor', {
+      top: 100,
+      left: 100,
+      width: 60,
+      height: 24,
+    });
+    fixture.componentRef.setInput('target', {
+      path: 'src/app.ts',
+      range: 'L10-20',
+    });
+    fixture.componentRef.setInput(
+      'note',
+      'Contoh perbaikan:\n```ts\nconst ok = false;\n```',
+    );
+
+    const saved: string[] = [];
+    let dismissed = 0;
+    fixture.componentInstance.save.subscribe((v) => saved.push(v));
+    fixture.componentInstance.dismiss.subscribe(() => {
+      dismissed += 1;
+    });
+
+    fixture.detectChanges();
+    await flushMicrotasks();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const chip = el.querySelector<HTMLButtonElement>('.fence-lens-chip');
+    expect(chip).not.toBeNull();
+    expect(chip?.textContent).toContain('Edit ts');
+
+    // Open shared Code Editor Modal from inside PinAnnotation.
+    chip?.click();
+    fixture.detectChanges();
+    expect(modalService.isOpen()).toBe(true);
+
+    // Escape and outside clicks must NOT dismiss PinAnnotation while modal is open.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(dismissed).toBe(0);
+
+    // Applying from modal updates PinAnnotation's note and preserves the popover.
+    modalService.apply({ code: 'const ok = true;', language: 'js' });
+    fixture.detectChanges();
+    await flushMicrotasks();
+    fixture.detectChanges();
+
+    const saveBtn = el.querySelector<HTMLButtonElement>('.ann-btn.primary');
+    saveBtn?.click();
+    fixture.detectChanges();
+
+    expect(saved).toEqual(['Contoh perbaikan:\n```js\nconst ok = true;\n```']);
+  });
+
+  it('emits editPinNote when clicking the note button on a pinned code chip in ChatComposer', async () => {
+    await TestBed.configureTestingModule({
+      imports: [ChatComposer],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(ChatComposer);
+    fixture.componentRef.setInput('scopeId', 'pin-chip-note-test');
+    fixture.componentRef.setInput('pinnedCodes', [
+      {
+        id: 'pin-1',
+        sessionId: 'pin-chip-note-test',
+        cwd: '/repo',
+        path: 'src/app.ts',
+        startLine: 10,
+        endLine: 20,
+        note: 'existing note',
+        createdAt: 1,
+      },
+    ]);
+
+    const requests: Array<{ pinId: string; note?: string }> = [];
+    fixture.componentInstance.editPinNote.subscribe((req) =>
+      requests.push({ pinId: req.pin.id, note: req.pin.note }),
+    );
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const noteBtn = el.querySelector<HTMLButtonElement>('.chip-pin-note-btn');
+    expect(noteBtn).not.toBeNull();
+    expect(noteBtn?.classList.contains('has-note')).toBe(true);
+    noteBtn?.click();
+
+    expect(requests).toEqual([{ pinId: 'pin-1', note: 'existing note' }]);
   });
 });
