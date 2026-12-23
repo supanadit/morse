@@ -81,4 +81,38 @@ describe('per-session file chips and pins', () => {
     tabs.setScrollTop(tab.id, 1280);
     expect(tabs.getRestorableScrollTop(tab.id)).toBe(1280);
   });
+
+  it('closes other chips and chips to the right strictly inside the owning session row', () => {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+    const tabs = TestBed.inject(WorkspaceTabsService);
+
+    const a = tabs.openFile('/repo', 'src/a.ts', { sessionId: 's1' });
+    const b = tabs.openFile('/repo', 'src/b.ts', { sessionId: 's1' });
+    const c = tabs.openFile('/repo', 'src/c.ts', { sessionId: 's1' });
+    const otherSession = tabs.openFile('/repo', 'src/d.ts', { sessionId: 's2' });
+    const standalone = tabs.openFile('/repo', 'src/e.ts');
+
+    tabs.setScrollTop(c.id, 300);
+    const rightResult = tabs.closeChipsToRight(a.id);
+    expect(rightResult).toEqual({ owner: 's1', closedIds: [b.id, c.id] });
+    expect(tabs.chipsForSession('s1').map((t) => t.id)).toEqual([a.id]);
+    expect(tabs.getRestorableScrollTop(c.id)).toBeUndefined();
+    expect(tabs.getTab(otherSession.id)).toBeDefined();
+    expect(tabs.getTab(standalone.id)).toBeDefined();
+
+    const b2 = tabs.openFile('/repo', 'src/b.ts', { sessionId: 's1' });
+    const c2 = tabs.openFile('/repo', 'src/c.ts', { sessionId: 's1' });
+    expect(tabs.closeOtherChips(b2.id)).toBe('s1');
+    expect(tabs.chipsForSession('s1').map((t) => t.id)).toEqual([b2.id]);
+    expect(tabs.getTab(c2.id)).toBeUndefined();
+    expect(tabs.getTab(otherSession.id)).toBeDefined();
+    expect(tabs.getTab(standalone.id)).toBeDefined();
+
+    // Calling chip-scoped operations on a standalone file is a no-op.
+    expect(tabs.closeOtherChips(standalone.id)).toBeUndefined();
+    expect(tabs.closeChipsToRight(standalone.id)).toBeUndefined();
+    expect(tabs.getTab(standalone.id)).toBeDefined();
+  });
 });

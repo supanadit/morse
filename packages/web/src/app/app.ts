@@ -1650,6 +1650,47 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
+  protected onCloseOtherFileChips(chipId: string): void {
+    const owner = this.workspaceTabs.closeOtherChips(chipId);
+    if (!owner) return;
+    const activeId = this.activeTabId();
+    if (activeId !== chipId) {
+      if (activeId && !isFileTabId(activeId)) {
+        this.saveTranscriptScroll();
+      }
+      this.activeTabId.set(chipId);
+    }
+  }
+
+  protected onCloseFileChipsToRight(chipId: string): void {
+    const result = this.workspaceTabs.closeChipsToRight(chipId);
+    if (!result || result.closedIds.length === 0) return;
+    const activeId = this.activeTabId();
+    if (activeId && result.closedIds.includes(activeId)) {
+      this.activeTabId.set(chipId);
+    }
+  }
+
+  protected onCloseAllFileChips(chipId: string): void {
+    const owner = this.workspaceTabs.chipOwner(chipId);
+    if (!owner) return;
+    const activeId = this.activeTabId();
+    const wasActiveInRow =
+      activeId !== null && this.workspaceTabs.chipOwner(activeId) === owner;
+    this.workspaceTabs.closeSessionChips(owner);
+    if (wasActiveInRow) {
+      if (this.openTabIds().includes(owner)) {
+        this.onSelectTab(owner);
+      } else {
+        const fallbackSessionId = this.activeSession()?.id ?? null;
+        this.activeTabId.set(fallbackSessionId);
+        if (fallbackSessionId) {
+          this.restoreTranscriptScroll(fallbackSessionId);
+        }
+      }
+    }
+  }
+
   protected onOpenPinFile(pin: CodePin): void {
     this.openWorkspaceFile(
       pin.cwd,

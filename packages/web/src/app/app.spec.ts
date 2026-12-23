@@ -1092,6 +1092,58 @@ describe('App', () => {
     expect(transcriptAfter.scrollTop).toBe(420);
   });
 
+  it('closes file chips via bulk actions without closing the owning session tab', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('.session-item') as HTMLElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const app = fixture.componentInstance as unknown as {
+      openWorkspaceFile(cwd: string, path: string): void;
+      onCloseOtherFileChips(id: string): void;
+      onCloseFileChipsToRight(id: string): void;
+      onCloseAllFileChips(id: string): void;
+      activeTabId(): string | null;
+      openTabIds(): string[];
+    };
+    const sessionId = app.activeTabId()!;
+
+    app.openWorkspaceFile('/tmp/morse', 'src/a.ts');
+    const chipA = app.activeTabId()!;
+    app.openWorkspaceFile('/tmp/morse', 'src/b.ts');
+    const chipB = app.activeTabId()!;
+    app.openWorkspaceFile('/tmp/morse', 'src/c.ts');
+    const chipC = app.activeTabId()!;
+    fixture.detectChanges();
+
+    // Close to the right from chipB removes chipC and lands on chipB.
+    app.onCloseFileChipsToRight(chipB);
+    fixture.detectChanges();
+    expect(app.activeTabId()).toBe(chipB);
+    expect(el.querySelectorAll('.file-chip')).toHaveLength(2);
+
+    // Close others from chipA leaves only chipA and focuses it.
+    app.onCloseOtherFileChips(chipA);
+    fixture.detectChanges();
+    expect(app.activeTabId()).toBe(chipA);
+    expect(el.querySelectorAll('.file-chip')).toHaveLength(1);
+    expect(chipC).not.toBe(chipA);
+
+    // Close all returns to the owning session tab without closing it.
+    app.onCloseAllFileChips(chipA);
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.file-chip')).toHaveLength(0);
+    expect(app.openTabIds()).toContain(sessionId);
+    expect(app.activeTabId()).toBe(sessionId);
+    expect(el.querySelector('.transcript')).not.toBeNull();
+  });
+
   it('isolates composer draft and dropdown selections per tab without leaking on switch or close', async () => {
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();

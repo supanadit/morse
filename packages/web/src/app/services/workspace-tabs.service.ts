@@ -284,6 +284,59 @@ export class WorkspaceTabsService {
     });
   }
 
+  /**
+   * Closes every other file chip belonging to the same session as `chipId`,
+   * keeping `chipId` itself and leaving standalone/other-session tabs alone.
+   */
+  closeOtherChips(chipId: string): string | undefined {
+    const keep = this.tabsMap().get(chipId);
+    if (!keep?.mention || !keep.sessionId) return undefined;
+    const owner = keep.sessionId;
+    this.tabsMap.update((prev) => {
+      let changed = false;
+      const next = new Map(prev);
+      for (const [id, tab] of prev) {
+        if (tab.mention && tab.sessionId === owner && id !== chipId) {
+          next.delete(id);
+          this.scrollStates.delete(id);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    return owner;
+  }
+
+  /**
+   * Closes every file chip sitting to the right of `chipId` within its owning
+   * session's chip row. Returns the closed chip ids and owning session id.
+   */
+  closeChipsToRight(
+    chipId: string,
+  ): { owner: string; closedIds: string[] } | undefined {
+    const anchor = this.tabsMap().get(chipId);
+    if (!anchor?.mention || !anchor.sessionId) return undefined;
+    const owner = anchor.sessionId;
+    const row = this.chipsForSession(owner);
+    const index = row.findIndex((chip) => chip.id === chipId);
+    if (index === -1 || index >= row.length - 1) {
+      return { owner, closedIds: [] };
+    }
+    const closedIds = row.slice(index + 1).map((chip) => chip.id);
+    const closedSet = new Set(closedIds);
+    for (const id of closedIds) {
+      this.scrollStates.delete(id);
+    }
+    this.tabsMap.update((prev) => {
+      const next = new Map(prev);
+      for (const id of closedSet) {
+        next.delete(id);
+      }
+      return next;
+    });
+    return { owner, closedIds };
+  }
+
   rekeySession(fromSessionId: string, toSessionId: string): void {
     if (fromSessionId === toSessionId) return;
     this.tabsMap.update((prev) => {

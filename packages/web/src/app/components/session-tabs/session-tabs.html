@@ -51,7 +51,7 @@
 
 @if (fileChips().length > 0) {
   <div class="chipbar" role="tablist" aria-label="Session files">
-    @for (chip of fileChips(); track chip.id) {
+    @for (chip of fileChips(); track chip.id; let i = $index) {
       <div
         role="tab"
         tabindex="0"
@@ -64,6 +64,7 @@
         (keydown.enter)="onChipClick(chip.id)"
         (keydown.space)="onChipClick(chip.id)"
         (auxclick)="onChipAuxClick($event, chip.id)"
+        (contextmenu)="onChipContextMenu($event, chip, i)"
       >
         <app-file-icon [kind]="fileIconFor(chip.path)" />
         <span class="file-chip-text">

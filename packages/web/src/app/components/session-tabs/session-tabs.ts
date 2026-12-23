@@ -35,7 +35,8 @@ export interface TabReorderEvent {
 }
 
 interface ContextMenuState {
-  tabId: string;
+  kind: 'tab' | 'chip';
+  id: string;
   index: number;
   x: number;
   y: number;
@@ -61,6 +62,9 @@ export class SessionTabs {
   readonly closeTab = output<string>();
   readonly selectChip = output<string>();
   readonly closeChip = output<string>();
+  readonly closeOtherChips = output<string>();
+  readonly closeChipsToRight = output<string>();
+  readonly closeAllChips = output<string>();
   readonly closeOthers = output<string>();
   readonly closeToRight = output<string>();
   readonly closeAll = output<void>();
@@ -75,14 +79,17 @@ export class SessionTabs {
   protected readonly dragOverEdge = signal<'left' | 'right'>('left');
   protected readonly contextMenu = signal<ContextMenuState | null>(null);
 
-  protected readonly canCloseOthers = computed(
-    () => this.tabs().length > 1,
-  );
+  protected readonly canCloseOthers = computed(() => {
+    const menu = this.contextMenu();
+    if (!menu) return false;
+    return (menu.kind === 'chip' ? this.fileChips().length : this.tabs().length) > 1;
+  });
 
   protected readonly canCloseToRight = computed(() => {
     const menu = this.contextMenu();
     if (!menu) return false;
-    return menu.index < this.tabs().length - 1;
+    const length = menu.kind === 'chip' ? this.fileChips().length : this.tabs().length;
+    return menu.index < length - 1;
   });
 
   protected onTabClick(id: string): void {
@@ -126,13 +133,30 @@ export class SessionTabs {
     tab: SessionTabItem,
     index: number,
   ): void {
+    this.openContextMenu(event, 'tab', tab.id, index);
+  }
+
+  protected onChipContextMenu(
+    event: MouseEvent,
+    chip: SessionFileChipItem,
+    index: number,
+  ): void {
+    this.openContextMenu(event, 'chip', chip.id, index);
+  }
+
+  private openContextMenu(
+    event: MouseEvent,
+    kind: 'tab' | 'chip',
+    id: string,
+    index: number,
+  ): void {
     event.preventDefault();
     event.stopPropagation();
     const menuWidth = 176;
     const menuHeight = 136;
     const x = Math.min(event.clientX, Math.max(8, window.innerWidth - menuWidth - 8));
     const y = Math.min(event.clientY, Math.max(8, window.innerHeight - menuHeight - 8));
-    this.contextMenu.set({ tabId: tab.id, index, x, y });
+    this.contextMenu.set({ kind, id, index, x, y });
   }
 
   protected closeMenu(): void {
@@ -142,26 +166,46 @@ export class SessionTabs {
   protected onMenuClose(): void {
     const menu = this.contextMenu();
     this.contextMenu.set(null);
-    if (menu) this.closeTab.emit(menu.tabId);
+    if (!menu) return;
+    if (menu.kind === 'chip') {
+      this.closeChip.emit(menu.id);
+    } else {
+      this.closeTab.emit(menu.id);
+    }
   }
 
   protected onMenuCloseOthers(): void {
     const menu = this.contextMenu();
     const allowed = this.canCloseOthers();
     this.contextMenu.set(null);
-    if (menu && allowed) this.closeOthers.emit(menu.tabId);
+    if (!menu || !allowed) return;
+    if (menu.kind === 'chip') {
+      this.closeOtherChips.emit(menu.id);
+    } else {
+      this.closeOthers.emit(menu.id);
+    }
   }
 
   protected onMenuCloseToRight(): void {
     const menu = this.contextMenu();
     const allowed = this.canCloseToRight();
     this.contextMenu.set(null);
-    if (menu && allowed) this.closeToRight.emit(menu.tabId);
+    if (!menu || !allowed) return;
+    if (menu.kind === 'chip') {
+      this.closeChipsToRight.emit(menu.id);
+    } else {
+      this.closeToRight.emit(menu.id);
+    }
   }
 
   protected onMenuCloseAll(): void {
+    const menu = this.contextMenu();
     this.contextMenu.set(null);
-    this.closeAll.emit();
+    if (menu?.kind === 'chip') {
+      this.closeAllChips.emit(menu.id);
+    } else {
+      this.closeAll.emit();
+    }
   }
 
   protected onDragStart(event: DragEvent, tab: SessionTabItem): void {
