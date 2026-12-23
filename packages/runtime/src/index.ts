@@ -33,3 +33,29 @@ export {
   TerminalsRuntime,
   type TerminalsRuntimeOptions,
 } from './terminals-runtime.js';
+export {
+  MAX_PREVIEW_BYTES,
+  ensureWorkspaceRoot,
+  getGitDiff,
+  getGitStatus,
+  gitText,
+  listWorkspaceDir,
+  listWorkspaceFiles,
+  parsePorcelainStatus,
+  readWorkspaceFile,
+  resolveWithin,
+  toPosixPath,
+} from './workspace-files.js';
+export {
+  checkoutGitBranch,
+  commitGit,
+  getGitBranches,
+  getGitSync,
+  gitExec,
+  isValidBranchName,
+  pullGit,
+  pushGit,
+  stageGitPaths,
+  unstageGitPaths,
+  type GitExecResult,
+} from './workspace-git.js';

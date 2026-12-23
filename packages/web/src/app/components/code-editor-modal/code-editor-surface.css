@@ -1,0 +1,204 @@
+/* Every selector is scoped under app-code-editor-surface (ViewEncapsulation.None). */
+
+app-code-editor-surface {
+  display: flex;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  --cv-number-width: 48px;
+  --cv-fold-width: 14px;
+  --cv-line-pad: 12px;
+  background: var(--surface-main);
+  color: var(--text-primary);
+  font-family: var(--morse-font-mono);
+  font-size: 12.5px;
+}
+
+app-code-editor-surface .ce-host {
+  flex: 1 1 100%;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+app-code-editor-surface .ce-host .cm-editor {
+  height: 100%;
+  background: transparent;
+  color: inherit;
+  font-family: var(--morse-font-mono);
+  font-size: 12.5px;
+}
+
+app-code-editor-surface .ce-host .cm-editor.cm-focused {
+  outline: none;
+}
+
+app-code-editor-surface .ce-host .cm-scroller {
+  font-family: var(--morse-font-mono);
+  line-height: 1.58;
+  overflow: auto;
+}
+
+app-code-editor-surface .ce-host .cm-content {
+  padding: 8px 0 48px;
+  caret-color: var(--text-primary);
+}
+
+app-code-editor-surface .ce-host .cm-line {
+  padding: 0 var(--cv-line-pad);
+}
+
+app-code-editor-surface .ce-host .cm-gutters {
+  background: var(--surface-sidebar);
+  border-right: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  user-select: none;
+}
+
+app-code-editor-surface .ce-host .cm-lineNumbers .cm-gutterElement {
+  min-width: var(--cv-number-width);
+  padding: 0 8px 0 6px;
+}
+
+app-code-editor-surface .ce-host .cm-foldGutter .cm-gutterElement {
+  width: var(--cv-fold-width);
+  text-align: center;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+app-code-editor-surface .ce-host .cm-activeLineGutter {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+app-code-editor-surface .ce-host .cv-caret-row {
+  background: rgb(255 255 255 / 4%);
+}
+
+app-code-editor-surface .ce-host .cm-cursor {
+  border-left-color: var(--text-primary);
+}
+
+app-code-editor-surface .ce-host .cm-cursorLayer.cv-caret-glide .cm-cursor {
+  transition:
+    transform 100ms cubic-bezier(0.22, 1, 0.36, 1),
+    left 100ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 100ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+app-code-editor-surface .ce-host .cm-selectionBackground {
+  background: var(--accent-soft) !important;
+}
+
+app-code-editor-surface .ce-host .cm-matchingBracket {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 2px;
+}
+
+app-code-editor-surface .ce-host .cm-selectionMatch {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-radius: 2px;
+}
+
+app-code-editor-surface .ce-host .cm-placeholder {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+app-code-editor-surface .ce-host .cm-panels {
+  background: var(--surface-chrome);
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+app-code-editor-surface .ce-host .cm-search {
+  font-family: var(--morse-font);
+  font-size: 11.5px;
+  padding: 6px 10px;
+}
+
+app-code-editor-surface .ce-host .cm-textfield,
+app-code-editor-surface .ce-host .cm-button {
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+}
+
+/* Indent guides scaled to selected tab size */
+app-code-editor-surface .ce-host .cv-guides {
+  --ce-guide-unit: calc(var(--ce-tab-size, 2) * 1ch);
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0,
+    transparent calc(var(--ce-guide-unit) - 1px),
+    var(--border-subtle) calc(var(--ce-guide-unit) - 1px),
+    var(--border-subtle) var(--ce-guide-unit)
+  );
+  background-size: calc(var(--cv-guides-depth, 0) * var(--ce-guide-unit)) 100%;
+  background-position: var(--cv-line-pad) 0;
+  background-repeat: no-repeat;
+}
+
+/* Rainbow brackets */
+app-code-editor-surface .ce-host .cv-bracket-1 { color: #e5c07b; }
+app-code-editor-surface .ce-host .cv-bracket-2 { color: #61afef; }
+app-code-editor-surface .ce-host .cv-bracket-3 { color: #c678dd; }
+app-code-editor-surface .ce-host .cv-bracket-4 { color: #56b6c2; }
+app-code-editor-surface .ce-host .cv-bracket-5 { color: #98c379; }
+
+/* Sticky scroll band */
+app-code-editor-surface .cv-sticky {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  background: var(--surface-sidebar);
+  border-bottom: 1px solid var(--border-strong);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 28%);
+  font-family: var(--morse-font-mono);
+  font-size: 12.5px;
+  pointer-events: auto;
+}
+
+app-code-editor-surface .cv-sticky-line {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  height: 1.58em;
+  line-height: 1.58em;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+app-code-editor-surface .cv-sticky-line:hover {
+  background: var(--surface-hover);
+}
+
+app-code-editor-surface .cv-sticky-number {
+  flex: 0 0 var(--cv-number-width);
+  padding: 0 8px 0 6px;
+  text-align: right;
+  color: var(--text-muted);
+  border-right: 1px solid var(--border-subtle);
+  user-select: none;
+}
+
+app-code-editor-surface .cv-sticky-text {
+  padding-left: calc(var(--cv-fold-width) + var(--cv-line-pad));
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

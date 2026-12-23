@@ -5,10 +5,11 @@
       class="tab-item"
       draggable="true"
       [class.active]="activeTabId() === tab.id"
+      [class.parent]="parentTabId() === tab.id"
       [class.dragging]="draggingId() === tab.id"
       [class.drop-left]="dragOverId() === tab.id && dragOverEdge() === 'left'"
       [class.drop-right]="dragOverId() === tab.id && dragOverEdge() === 'right'"
-      [title]="tab.title"
+      [title]="tab.tooltip || tab.title"
       (click)="onTabClick(tab.id)"
       (auxclick)="onTabAuxClick($event, tab.id)"
       (contextmenu)="onContextMenu($event, tab, i)"
@@ -21,6 +22,8 @@
         <span class="tab-spinner" aria-label="Running"></span>
       } @else if (tab.isDraft) {
         <span class="tab-draft-icon" aria-hidden="true">+</span>
+      } @else if (tab.isFile) {
+        <span class="tab-file-icon" aria-hidden="true"></span>
       }
       <span class="tab-label">{{ tab.title }}</span>
       <button
@@ -45,6 +48,46 @@
     + New chat
   </button>
 </div>
+
+@if (fileChips().length > 0) {
+  <div class="chipbar" role="tablist" aria-label="Session files">
+    @for (chip of fileChips(); track chip.id) {
+      <div
+        role="tab"
+        tabindex="0"
+        class="file-chip"
+        [class.active]="activeChipId() === chip.id"
+        [class.has-dir]="!!chip.dir"
+        [attr.aria-selected]="activeChipId() === chip.id"
+        [title]="activeChipId() === chip.id ? chip.path + ' — Click to return to chat transcript' : chip.path"
+        (click)="onChipClick(chip.id)"
+        (keydown.enter)="onChipClick(chip.id)"
+        (keydown.space)="onChipClick(chip.id)"
+        (auxclick)="onChipAuxClick($event, chip.id)"
+      >
+        <app-file-icon [kind]="fileIconFor(chip.path)" />
+        <span class="file-chip-text">
+          <span class="file-chip-label">{{ chip.title }}</span>
+          @if (chip.dir) {
+            <span class="file-chip-dir">{{ chip.dir }}</span>
+          }
+        </span>
+        @if (chip.badge) {
+          <span class="file-chip-badge" [attr.data-kind]="chip.badge">{{ chip.badge }}</span>
+        }
+        <button
+          type="button"
+          class="file-chip-close"
+          title="Close file"
+          [attr.aria-label]="'Close ' + chip.title"
+          (click)="onChipCloseClick($event, chip.id)"
+        >
+          ×
+        </button>
+      </div>
+    }
+  </div>
+}
 
 @if (contextMenu(); as menu) {
   <div

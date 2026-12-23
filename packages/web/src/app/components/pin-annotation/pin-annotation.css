@@ -1,0 +1,180 @@
+.annotation-card {
+  position: fixed;
+  z-index: 1250;
+  width: min(460px, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--morse-radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  box-shadow: 0 14px 36px rgb(0 0 0 / 45%);
+  overflow: hidden;
+}
+
+.annotation-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-chrome);
+}
+
+.annotation-target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-family: var(--morse-font-mono);
+  font-size: 11px;
+}
+
+.annotation-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.annotation-range {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+}
+
+.annotation-close {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.annotation-close:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.annotation-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.annotation-tabs,
+.annotation-fmt {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.annotation-tabs button,
+.annotation-fmt button {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.annotation-tabs button:hover,
+.annotation-fmt button:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.annotation-tabs button.active {
+  background: var(--surface-active);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.annotation-input {
+  width: 100%;
+  min-height: 120px;
+  max-height: 280px;
+  padding: 10px 12px;
+  border: none;
+  outline: none;
+  resize: vertical;
+  background: var(--surface-main);
+  color: var(--text-primary);
+  font-family: var(--morse-font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.annotation-preview {
+  min-height: 120px;
+  max-height: 280px;
+  padding: 10px 12px;
+  overflow: auto;
+  background: var(--surface-main);
+  font-size: 12px;
+}
+
+.annotation-empty {
+  color: var(--text-muted);
+}
+
+.annotation-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-chrome);
+}
+
+.annotation-hint {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.annotation-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ann-btn {
+  padding: 4px 10px;
+  border-radius: var(--morse-radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ann-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.ann-btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.ann-btn.danger:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}

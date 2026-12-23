@@ -293,8 +293,36 @@
         </button>
       </div>
 
-      @if (attachments().length > 0 || liveSelection()) {
+      @if (attachments().length > 0 || liveSelection() || pinnedCodes().length > 0) {
         <ul class="attachments">
+          @for (pin of pinnedCodes(); track pin.id) {
+            <li
+              class="chip chip-pinned-code"
+              [appNoteHover]="pin.note"
+              [title]="pin.path + ' (' + formatPinSpan(pin) + ') — Click to jump to file'"
+            >
+              <button
+                type="button"
+                class="chip-live-body"
+                (click)="openPinFile.emit(pin)"
+              >
+                <span class="chip-pin-dot" aria-hidden="true"></span>
+                <span class="chip-name">{{ formatPinName(pin) }}</span>
+                <span class="chip-pin-span">{{ formatPinSpan(pin) }}</span>
+                @if (pin.note) {
+                  <span class="chip-pin-note-mark" title="Has annotation">✎</span>
+                }
+              </button>
+              <button
+                type="button"
+                class="chip-remove"
+                [attr.aria-label]="'Remove pin ' + formatPinName(pin)"
+                (click)="removePin.emit(pin.id)"
+              >
+                ×
+              </button>
+            </li>
+          }
           @if (liveSelection(); as sel) {
             <li
               class="chip chip-live-selection"
@@ -394,10 +422,27 @@
       }
 
       <div
+        #editorSurfaceEl
         class="editor-surface"
         [class.composing]="composing()"
         [style.height.px]="editorHeightPx()"
       >
+        @if (codeBlockLenses().length > 0) {
+          <div class="fence-backdrop-layer" aria-hidden="true">
+            <div
+              class="fence-backdrop-track"
+              [style.transform]="'translateY(' + (-editorScrollTop()) + 'px)'"
+            >
+              @for (lens of codeBlockLenses(); track lens.block.index) {
+                <div
+                  class="fence-backdrop-box"
+                  [style.top.px]="lens.blockTop"
+                  [style.height.px]="lens.blockBottom - lens.blockTop"
+                ></div>
+              }
+            </div>
+          </div>
+        }
         <div
           #mirrorEl
           class="md-mirror"
@@ -422,6 +467,34 @@
           (compositionend)="onCompositionEnd()"
           [disabled]="disabled()"
         ></textarea>
+        @if (codeBlockLenses().length > 0) {
+          <div class="fence-lens-layer">
+            @for (lens of codeBlockLenses(); track lens.block.index) {
+              @if (lens.visible) {
+                <button
+                  type="button"
+                  class="fence-lens-chip"
+                  [style.top.px]="lens.chipTop"
+                  [style.height.px]="lens.chipHeight"
+                  [title]="
+                    'Edit ' +
+                    lens.langLabel +
+                    ' block in Code Editor (Ctrl+Shift+E)'
+                  "
+                  (mousedown)="$event.preventDefault()"
+                  (click)="openCodeBlock(lens.block)"
+                >
+                  <span class="fence-lens-play" aria-hidden="true">▷</span>
+                  <app-file-icon class="fence-lens-icon" [kind]="lens.iconKind" />
+                  <span class="fence-lens-label">Edit {{ lens.langLabel }}</span>
+                  @if (lens.block.lineCount > 0) {
+                    <span class="fence-lens-lines">{{ lens.block.lineCount }}L</span>
+                  }
+                </button>
+              }
+            }
+          </div>
+        }
       </div>
 
       @if (maximized()) {

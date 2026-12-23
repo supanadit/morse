@@ -1,0 +1,43 @@
+<div
+  class="cv-area"
+  (pointermove)="trackPointer($event)"
+  (pointerleave)="clearPointer()"
+>
+  <div class="cv-panes" [class.split]="mode() === 'split'">
+    <div class="cv-host" #host></div>
+    @if (mode() === 'split') {
+      <div class="cv-host" #rightHost></div>
+    }
+  </div>
+
+  @if (bandActions().length > 0) {
+    <div class="cv-band-track" #bandTrack>
+      @for (action of bandActions(); track action.pin.id) {
+        <app-pin-actions
+          class="cv-band-actions"
+          [attr.data-pin-id]="action.pin.id"
+          [attr.data-offscreen]="!action.visible ? '' : null"
+          [class.shown]="!dismissed() && hoveredPinId() === action.pin.id"
+          [class.pane-left]="action.pane === 'left'"
+          [style.top.px]="action.top"
+          [note]="action.pin.note"
+          [target]="'range ' + pinRangeLabel(action.pin) + ' of ' + path()"
+          (edit)="openNote(action.pin, $event)"
+          (cancel)="unpinPin(action.pin)"
+        />
+      }
+    </div>
+  }
+</div>
+
+@if (noteEditing(); as editing) {
+  @if (noteTarget(); as target) {
+    <app-pin-annotation
+      [anchor]="editing.anchor"
+      [target]="target"
+      [note]="editing.pin.note ?? ''"
+      (save)="saveNote($event)"
+      (dismiss)="noteEditing.set(undefined)"
+    />
+  }
+}

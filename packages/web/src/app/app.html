@@ -62,6 +62,20 @@
         >
           +
         </button>
+        <button
+          type="button"
+          class="chrome-btn chrome-git-btn"
+          [class.active]="gitPanelOpen()"
+          [attr.aria-pressed]="gitPanelOpen()"
+          title="Toggle Git sidebar"
+          aria-label="Toggle Git sidebar"
+          (click)="toggleGitPanel()"
+        >
+          <span aria-hidden="true">⎇</span>
+          @if (activeGitChangeCount() > 0) {
+            <span class="chrome-git-badge">{{ activeGitChangeCount() }}</span>
+          }
+        </button>
       </div>
     </header>
   } @else if (showCompactSidebarBar()) {
@@ -160,21 +174,51 @@
         [class.resizing]="resizingSidebar()"
         [style.width.px]="isVsCode ? null : sidebarWidth()"
       >
-        <app-session-sidebar
-          [sessions]="sessions()"
-          [activeSessionId]="activeSession()?.id ?? null"
-          [openTabIds]="isVsCode ? [] : openTabIds()"
-          [reconciling]="reconciling()"
-          [deletingSessionIds]="deletingSessionIds()"
-          [deletingProjectCwds]="deletingProjectCwds()"
-          (newSession)="onSidebarNewSession($event)"
-          (selectSession)="onSelectSession($event)"
-          (closeSession)="onCloseTab($event)"
-          (deleteSession)="onDeleteSession($event)"
-          (deleteProject)="onDeleteProject($event)"
-          (renameSession)="onRenameSession($event)"
-          (reconcile)="onReconcileSessions()"
-        />
+        @if (showWebChrome()) {
+          <div class="sidebar-mode-tabs" role="tablist" aria-label="Sidebar view">
+            <button
+              type="button"
+              role="tab"
+              [attr.aria-selected]="sidebarMode() === 'sessions'"
+              [class.active]="sidebarMode() === 'sessions'"
+              (click)="setSidebarMode('sessions')"
+            >
+              Sessions
+            </button>
+            <button
+              type="button"
+              role="tab"
+              [attr.aria-selected]="sidebarMode() === 'files'"
+              [class.active]="sidebarMode() === 'files'"
+              (click)="setSidebarMode('files')"
+            >
+              Files
+            </button>
+          </div>
+        }
+        @if (showWebChrome() && sidebarMode() === 'files') {
+          <app-file-explorer
+            [cwd]="activeWorkspaceCwd()"
+            [activeFilePath]="activeFileTab()?.path"
+            (openFile)="onOpenExplorerFile($event)"
+          />
+        } @else {
+          <app-session-sidebar
+            [sessions]="sessions()"
+            [activeSessionId]="activeSession()?.id ?? null"
+            [openTabIds]="isVsCode ? [] : openTabIds()"
+            [reconciling]="reconciling()"
+            [deletingSessionIds]="deletingSessionIds()"
+            [deletingProjectCwds]="deletingProjectCwds()"
+            (newSession)="onSidebarNewSession($event)"
+            (selectSession)="onSelectSession($event)"
+            (closeSession)="onCloseTab($event)"
+            (deleteSession)="onDeleteSession($event)"
+            (deleteProject)="onDeleteProject($event)"
+            (renameSession)="onRenameSession($event)"
+            (reconcile)="onReconcileSessions()"
+          />
+        }
         @if (!isVsCode) {
           <div
             class="sidebar-resize-handle"
@@ -191,9 +235,14 @@
         <app-session-tabs
           [tabs]="openTabs()"
           [activeTabId]="activeTabId()"
+          [parentTabId]="activeParentTabId()"
+          [fileChips]="activeFileChips()"
+          [activeChipId]="activeFileTab()?.mention ? activeFileTab()!.id : null"
           [isFreshSession]="false"
           (selectTab)="onSelectTab($event)"
           (closeTab)="onCloseTab($event)"
+          (selectChip)="onSelectFileChip($event)"
+          (closeChip)="onCloseFileChip($event)"
           (closeOthers)="onCloseOtherTabs($event)"
           (closeToRight)="onCloseTabsToRight($event)"
           (closeAll)="onCloseAllTabs()"
@@ -203,7 +252,9 @@
       }
 
       <div class="stage">
-        @if (loadingSession()) {
+        @if (activeFileTab(); as fileTab) {
+          <app-file-preview [tab]="fileTab" />
+        } @else if (loadingSession()) {
           <div class="fresh-stage">
             <div class="loading-session">
               <span class="typing-dots" aria-hidden="true">
@@ -220,6 +271,7 @@
               [style.paddingBottom.px]="transcriptBottomPad()"
               (scroll)="onTranscriptScroll()"
               (click)="onTranscriptClick($event)"
+              (keydown)="onTranscriptKeydown($event)"
             >
               <div class="transcript-inner">
                 @if (session.hasMoreMessages) {
@@ -581,7 +633,7 @@
           </div>
         }
 
-        <div #floatingDockEl class="floating-dock">
+        <div #floatingDockEl class="floating-dock" [class.hidden]="!!activeFileTab()">
           @if (errorMessage(); as error) {
             <div class="error-banner" role="alert">
               <span class="error-icon" aria-hidden="true">!</span>
@@ -660,6 +712,7 @@
               [engineLabel]="activeEngineLabel()"
               [engineCapabilities]="activeEngineCapabilities()"
               [workspaceLabel]="activeWorkspaceLabel()"
+              [scopeId]="contextSessionId()"
               [sessionId]="activeDisplaySessionId()"
               [sessionTitle]="activeSession()?.title"
               [usage]="activeSession()?.usage"
@@ -674,7 +727,10 @@
               [queue]="activeQueue()"
               [queuePaused]="activeQueuePaused()"
               [liveSelection]="liveSelection()"
+              [pinnedCodes]="activeSessionPins()"
               (dismissLiveSelection)="dismissLiveSelection()"
+              (removePin)="codePins.removePin($event)"
+              (openPinFile)="onOpenPinFile($event)"
               (engineChange)="onSelectEngine($event)"
               (modeChange)="onModeChange($event)"
               (modelChange)="onModelChange($event)"
@@ -693,11 +749,33 @@
               (keysRequest)="openKeysModal()"
               (requestQuota)="onRequestQuota($event)"
               (tuiActionRequest)="openTuiAction($event)"
+              (openCodeBlockEditor)="openCodeBlockModal($event)"
             />
           }
         </div>
       </div>
     </main>
+
+    @if (showWebChrome() && gitPanelOpen()) {
+      <div
+        class="right-sidebar-pane"
+        [class.resizing]="resizingGitPanel()"
+        [style.width.px]="gitPanelWidth()"
+      >
+        <div
+          class="right-resize-handle"
+          title="Drag to resize Git sidebar · Double-click to reset"
+          (pointerdown)="onGitPanelResizeStart($event)"
+          (dblclick)="resetGitPanelWidth()"
+        ></div>
+        <app-git-panel
+          [cwd]="activeWorkspaceCwd()"
+          [activeFilePath]="activeFileTab()?.path"
+          (openFile)="onOpenGitFile($event)"
+          (closePanel)="closeGitPanel()"
+        />
+      </div>
+    }
   </div>
 
   @if (showWebChrome()) {
@@ -852,6 +930,15 @@
       [title]="tui.title"
       [cwd]="tui.cwd"
       (dismiss)="closeTuiModal()"
+    />
+  }
+
+  @if (activeCodeBlockModal(); as codeReq) {
+    <app-code-editor-modal
+      [block]="codeReq.block"
+      [totalBlocks]="codeReq.totalBlocks"
+      (apply)="applyCodeBlockModal($event)"
+      (dismiss)="closeCodeBlockModal()"
     />
   }
 

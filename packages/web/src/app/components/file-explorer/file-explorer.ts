@@ -1,0 +1,246 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  untracked,
+} from '@angular/core';
+import type { WorkspaceDirItem } from '@morse/protocol';
+import { WorkspaceApiService } from '../../services/workspace-api.service';
+import { WorkspaceTabsService } from '../../services/workspace-tabs.service';
+import { fileIconKind, rankFiles, type FileIconKind } from '../../utils/file-tree';
+import type { ChangeKind } from '../../utils/git-status';
+import { FileIcon } from '../file-icon/file-icon';
+
+interface TreeRow {
+  readonly key: string;
+  readonly name: string;
+  readonly path: string;
+  readonly kind: 'dir' | 'file';
+  readonly icon: FileIconKind;
+  readonly depth: number;
+  readonly expanded: boolean;
+  readonly loading: boolean;
+  readonly badge?: ChangeKind;
+}
+
+const EXPANDED_STORAGE_PREFIX = 'morse.v2.explorerExpanded:';
+
+/**
+ * Lazy-expanding workspace file tree with flat search filtering and git status
+ * badges. Only rendered in the browser host (VS Code provides its own Explorer).
+ */
+@Component({
+  selector: 'app-file-explorer',
+  standalone: true,
+  imports: [FileIcon],
+  templateUrl: './file-explorer.html',
+  styleUrl: './file-explorer.css',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class FileExplorer {
+  readonly cwd = input<string | undefined>(undefined);
+  readonly activeFilePath = input<string | undefined>(undefined);
+
+  readonly openFile = output<string>();
+
+  private readonly api = inject(WorkspaceApiService);
+  private readonly workspaceTabs = inject(WorkspaceTabsService);
+
+  protected readonly searchQuery = signal('');
+  protected readonly loadingRoot = signal(false);
+  protected readonly rootError = signal<string | undefined>(undefined);
+
+  private readonly dirCache = signal<ReadonlyMap<string, readonly WorkspaceDirItem[]>>(
+    new Map(),
+  );
+  private readonly expandedDirs = signal<ReadonlySet<string>>(new Set());
+  private readonly loadingDirs = signal<ReadonlySet<string>>(new Set());
+
+  protected readonly statusMap = computed(() =>
+    this.workspaceTabs.statusMapFor(this.cwd()),
+  );
+  protected readonly flatFiles = computed(() =>
+    this.workspaceTabs.filesFor(this.cwd()),
+  );
+  protected readonly searchMatches = computed(() => {
+    const query = this.searchQuery().trim();
+    if (!query) return [];
+    return rankFiles(this.flatFiles(), query, 80);
+  });
+
+  protected readonly iconForPath = (path: string): FileIconKind =>
+    fileIconKind(path, false);
+
+  protected readonly rows = computed<TreeRow[]>(() => {
+    const cache = this.dirCache();
+    const expanded = this.expandedDirs();
+    const loading = this.loadingDirs();
+    const badges = this.statusMap();
+    const out: TreeRow[] = [];
+
+    const visit = (dirPath: string, depth: number) => {
+      const entries = cache.get(dirPath) ?? [];
+      for (const entry of entries) {
+        const isDir = entry.kind === 'dir';
+        const isExpanded = isDir && expanded.has(entry.path);
+        out.push({
+          key: `${entry.kind}:${entry.path}`,
+          name: entry.name,
+          path: entry.path,
+          kind: entry.kind,
+          icon: fileIconKind(entry.name, isDir, isExpanded),
+          depth,
+          expanded: isExpanded,
+          loading: loading.has(entry.path),
+          badge: badges.get(entry.path),
+        });
+        if (isExpanded) {
+          visit(entry.path, depth + 1);
+        }
+      }
+    };
+
+    visit('', 0);
+    return out;
+  });
+
+  constructor() {
+    effect(() => {
+      const cwd = this.cwd();
+      untracked(() => this.resetForCwd(cwd));
+    });
+  }
+
+  protected onSearchInput(event: Event): void {
+    const value = (event.target as HTMLInputElement).value;
+    this.searchQuery.set(value);
+    const cwd = this.cwd();
+    if (value.trim() && cwd && this.flatFiles().length === 0) {
+      void this.workspaceTabs.refreshFilesIndex(cwd);
+    }
+  }
+
+  protected refresh(): void {
+    const cwd = this.cwd();
+    if (!cwd) return;
+    this.dirCache.set(new Map());
+    void this.loadDir(cwd, '', true);
+    void this.workspaceTabs.refreshGitStatus(cwd);
+    void this.workspaceTabs.refreshFilesIndex(cwd);
+    for (const dir of this.expandedDirs()) {
+      void this.loadDir(cwd, dir, false);
+    }
+  }
+
+  protected onRowClick(row: TreeRow): void {
+    if (row.kind === 'file') {
+      this.openFile.emit(row.path);
+      return;
+    }
+    const cwd = this.cwd();
+    if (!cwd) return;
+    const next = new Set(this.expandedDirs());
+    if (next.has(row.path)) {
+      next.delete(row.path);
+    } else {
+      next.add(row.path);
+      if (!this.dirCache().has(row.path)) {
+        void this.loadDir(cwd, row.path, false);
+      }
+    }
+    this.expandedDirs.set(next);
+    this.persistExpanded(cwd, next);
+  }
+
+  protected onMatchClick(path: string): void {
+    this.openFile.emit(path);
+  }
+
+  protected indentPx(depth: number): number {
+    return 10 + depth * 12;
+  }
+
+  private resetForCwd(cwd: string | undefined): void {
+    this.dirCache.set(new Map());
+    this.rootError.set(undefined);
+    if (!cwd) {
+      this.expandedDirs.set(new Set());
+      return;
+    }
+    const restored = this.readExpanded(cwd);
+    this.expandedDirs.set(restored);
+    void this.loadDir(cwd, '', true);
+    void this.workspaceTabs.refreshGitStatus(cwd);
+    void this.workspaceTabs.refreshFilesIndex(cwd);
+    for (const dir of restored) {
+      void this.loadDir(cwd, dir, false);
+    }
+  }
+
+  private async loadDir(
+    cwd: string,
+    path: string,
+    isRoot: boolean,
+  ): Promise<void> {
+    if (isRoot) {
+      this.loadingRoot.set(true);
+      this.rootError.set(undefined);
+    } else {
+      this.loadingDirs.update((prev) => new Set(prev).add(path));
+    }
+    try {
+      const listing = await this.api.listDir(cwd, path);
+      if (this.cwd() !== cwd) return;
+      this.dirCache.update((prev) => {
+        const next = new Map(prev);
+        next.set(path, listing.entries);
+        return next;
+      });
+    } catch (error) {
+      if (isRoot && this.cwd() === cwd) {
+        this.rootError.set(
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    } finally {
+      if (isRoot) {
+        this.loadingRoot.set(false);
+      } else {
+        this.loadingDirs.update((prev) => {
+          const next = new Set(prev);
+          next.delete(path);
+          return next;
+        });
+      }
+    }
+  }
+
+  private readExpanded(cwd: string): Set<string> {
+    try {
+      const raw = localStorage.getItem(`${EXPANDED_STORAGE_PREFIX}${cwd}`);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? new Set(parsed.filter((v): v is string => typeof v === 'string'))
+        : new Set();
+    } catch {
+      return new Set();
+    }
+  }
+
+  private persistExpanded(cwd: string, set: ReadonlySet<string>): void {
+    try {
+      localStorage.setItem(
+        `${EXPANDED_STORAGE_PREFIX}${cwd}`,
+        JSON.stringify([...set]),
+      );
+    } catch {
+      // Ignore storage quota / privacy mode failures.
+    }
+  }
+}

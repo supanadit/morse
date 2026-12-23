@@ -1,0 +1,210 @@
+<aside class="gp-root" aria-label="Git sidebar">
+  <header class="gp-header">
+    <div class="gp-title-wrap">
+      <span class="gp-title">Git</span>
+      @if (git.isRepo() && git.totalChangeCount() > 0) {
+        <span class="gp-count">{{ git.totalChangeCount() }}</span>
+      }
+    </div>
+    <div class="gp-header-actions">
+      <button
+        type="button"
+        class="gp-icon-btn"
+        [class.spinning]="git.loading()"
+        [disabled]="git.loading() || !cwd()"
+        title="Refresh git status"
+        aria-label="Refresh git status"
+        (click)="git.refresh()"
+      >
+        ↻
+      </button>
+      <button
+        type="button"
+        class="gp-icon-btn"
+        title="Close Git sidebar"
+        aria-label="Close Git sidebar"
+        (click)="closePanel.emit()"
+      >
+        ×
+      </button>
+    </div>
+  </header>
+
+  @if (!cwd()) {
+    <div class="gp-state">Select a session or project to inspect Git status.</div>
+  } @else if (git.loading() && !git.loaded()) {
+    <div class="gp-state">Reading repository…</div>
+  } @else if (!git.isRepo() && git.loaded()) {
+    <div class="gp-state">This workspace is not a git repository.</div>
+  } @else {
+    <div class="gp-branch-wrap">
+      <div class="gp-branch-row">
+        <button
+          type="button"
+          class="gp-branch-btn"
+          [class.open]="branchPickerMode() === 'list'"
+          [disabled]="git.busy()"
+          [title]="'Switch branch (' + branchLabel() + ')'"
+          (click)="toggleBranchPicker()"
+        >
+          <span class="gp-branch-icon" aria-hidden="true">⎇</span>
+          <span class="gp-branch-name">{{ branchLabel() }}</span>
+          <span class="gp-branch-caret" aria-hidden="true">▾</span>
+        </button>
+        <button
+          type="button"
+          class="gp-new-branch-btn"
+          [class.open]="branchPickerMode() === 'create'"
+          [disabled]="git.busy()"
+          title="Create new branch"
+          aria-label="Create new branch"
+          (click)="openCreateBranch()"
+        >
+          +
+        </button>
+      </div>
+
+      @if (branchPickerMode() !== 'closed') {
+        <app-git-branch-picker
+          [branches]="git.branches()"
+          [busy]="git.busy()"
+          [initialMode]="branchPickerMode() === 'create' ? 'create' : 'list'"
+          (pick)="onPickBranch($event)"
+          (create)="onCreateBranch($event)"
+          (dismiss)="closeBranchPicker()"
+        />
+      }
+    </div>
+
+    <div class="gp-sync">
+      <span
+        class="gp-sync-counts"
+        [title]="
+          git.sync().upstream
+            ? git.sync().behind + ' behind, ' + git.sync().ahead + ' ahead of ' + git.sync().upstream
+            : 'No upstream branch configured'
+        "
+      >
+        <span class="gp-sync-num" [class.active]="git.sync().behind > 0">
+          ↓{{ git.sync().behind }}
+        </span>
+        <span class="gp-sync-num" [class.active]="git.sync().ahead > 0">
+          ↑{{ git.sync().ahead }}
+        </span>
+      </span>
+      <span class="gp-sync-upstream" [title]="git.sync().upstream ?? 'No upstream'">
+        {{ git.sync().upstream ?? 'no upstream' }}
+      </span>
+      <div class="gp-sync-actions">
+        <button
+          type="button"
+          class="gp-icon-btn"
+          [disabled]="git.syncing() || git.busy()"
+          title="Pull from upstream"
+          aria-label="Pull"
+          (click)="git.pull()"
+        >
+          ↓
+        </button>
+        <button
+          type="button"
+          class="gp-icon-btn"
+          [disabled]="git.syncing() || git.busy()"
+          title="Push to upstream"
+          aria-label="Push"
+          (click)="git.push()"
+        >
+          ↑
+        </button>
+      </div>
+    </div>
+
+    <div class="gp-commit">
+      <textarea
+        class="gp-commit-input"
+        rows="3"
+        [placeholder]="
+          'Message (Ctrl/Cmd+Enter to commit on ' + branchLabel() + ')'
+        "
+        aria-label="Commit message"
+        [value]="git.commitMessage()"
+        [disabled]="git.busy()"
+        (input)="onCommitInput($event)"
+        (keydown)="onCommitKeydown($event)"
+      ></textarea>
+      <div class="gp-commit-bar">
+        <label class="gp-amend">
+          <input
+            type="checkbox"
+            [checked]="git.amend()"
+            [disabled]="git.busy()"
+            (change)="onAmendChange($event)"
+          />
+          <span>Amend</span>
+        </label>
+        <button
+          type="button"
+          class="gp-commit-btn"
+          [disabled]="!git.canCommit()"
+          (click)="git.commit()"
+        >
+          {{ commitButtonLabel() }}
+        </button>
+      </div>
+    </div>
+
+    @if (git.error(); as message) {
+      <div class="gp-feedback error" role="alert">
+        <span class="gp-feedback-text">{{ message }}</span>
+        <button
+          type="button"
+          class="gp-feedback-close"
+          aria-label="Dismiss message"
+          (click)="git.clearFeedback()"
+        >
+          ×
+        </button>
+      </div>
+    } @else if (git.notice(); as message) {
+      <div class="gp-feedback notice" role="status">
+        <span class="gp-feedback-text">{{ message }}</span>
+        <button
+          type="button"
+          class="gp-feedback-close"
+          aria-label="Dismiss message"
+          (click)="git.clearFeedback()"
+        >
+          ×
+        </button>
+      </div>
+    }
+
+    @if (git.totalChangeCount() > 0) {
+      <div class="gp-filter-wrap">
+        <input
+          type="search"
+          class="gp-filter"
+          placeholder="Filter changed files…"
+          aria-label="Filter changed files"
+          [value]="git.filter()"
+          (input)="onFilterInput($event)"
+        />
+      </div>
+    }
+
+    <div class="gp-changes">
+      <app-git-change-list
+        [groups]="git.changeGroups()"
+        [stagedCollapsed]="git.stagedCollapsed()"
+        [unstagedCollapsed]="git.unstagedCollapsed()"
+        [busy]="git.busy()"
+        [activeFilePath]="activeFilePath()"
+        [emptyMessage]="emptyChangesMessage()"
+        (toggleGroup)="git.toggleGroupCollapsed($event)"
+        (toggleAll)="onToggleAll($event)"
+        (toggleRow)="onToggleRow($event)"
+        (openRow)="onOpenRow($event)"
+      />
+    </div>
+  }
+</aside>

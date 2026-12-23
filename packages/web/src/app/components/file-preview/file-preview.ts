@@ -1,0 +1,293 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  type ComponentRef,
+  type ElementRef,
+  HostListener,
+  ViewContainerRef,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  untracked,
+  viewChild,
+  type OutputEmitterRef,
+  type Type,
+} from '@angular/core';
+import type { DiffViewMode } from '@morse/protocol';
+import { CodePinsService } from '../../services/code-pins.service';
+import {
+  WorkspaceTabsService,
+  type FileTabState,
+} from '../../services/workspace-tabs.service';
+import { addedFileDiff, parseUnifiedDiff } from '../../utils/diff-parser';
+import { formatBytes } from '../../utils/file-tree';
+import {
+  noteFirstLineLabel,
+  pinRangeLabel,
+  type CodePin,
+  type PinRangeRequest,
+} from '../../utils/pin';
+import {
+  CODE_VIEWER_LOADER,
+  type CodeViewerLoader,
+} from '../code-viewer/code-viewer-loader';
+
+interface ViewerOutputs {
+  readonly pinRequested: OutputEmitterRef<PinRangeRequest>;
+  readonly noteEdited: OutputEmitterRef<{ id: string; note: string }>;
+  readonly unpinned: OutputEmitterRef<{ id: string }>;
+  readonly selectionChanged: OutputEmitterRef<PinRangeRequest | null>;
+  readonly scrollTopChanged?: OutputEmitterRef<number>;
+  clearSelection(): void;
+}
+
+interface ViewerInputs {
+  readonly text: string;
+  readonly path: string;
+  readonly mode: DiffViewMode;
+  readonly diff: string | undefined;
+  readonly line: number | undefined;
+  readonly endLine: number | undefined;
+  readonly focusNonce: number;
+  readonly initialScrollTop: number | undefined;
+  readonly pins: readonly CodePin[];
+}
+
+type MountedViewer = ComponentRef<unknown> & {
+  instance: ViewerOutputs;
+  setInput<K extends keyof ViewerInputs>(name: K, value: ViewerInputs[K]): void;
+};
+
+/**
+ * File-tab container chrome (path, git status badge, File/Unified/Split switch,
+ * diff stats, Pin selection button, range jumper, language, size, reload) that
+ * mounts `CodeViewer` lazily through `CODE_VIEWER_LOADER`.
+ */
+@Component({
+  selector: 'app-file-preview',
+  standalone: true,
+  templateUrl: './file-preview.html',
+  styleUrl: './file-preview.css',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class FilePreview {
+  readonly tab = input.required<FileTabState>();
+
+  private readonly workspaceTabs = inject(WorkspaceTabsService);
+  private readonly codePins = inject(CodePinsService);
+  private readonly loader = inject<CodeViewerLoader>(CODE_VIEWER_LOADER);
+
+  private readonly viewerHost = viewChild('viewerHost', {
+    read: ViewContainerRef,
+  });
+  private readonly pinsWrapRef = viewChild<ElementRef<HTMLElement>>('pinsWrap');
+
+  protected readonly viewerClass = signal<Type<unknown> | null>(null);
+  protected readonly viewerFailed = signal(false);
+  protected readonly pendingPin = signal<PinRangeRequest | null>(null);
+  protected readonly pinsMenuOpen = signal(false);
+  protected readonly pinRangeLabel = pinRangeLabel;
+
+  private viewerRef?: MountedViewer;
+
+  protected readonly sizeLabel = computed(() => formatBytes(this.tab().size));
+  protected readonly gitBadge = computed(() =>
+    this.workspaceTabs.statusMapFor(this.tab().cwd).get(this.tab().path),
+  );
+  protected readonly diffable = computed(
+    () => this.gitBadge() !== undefined || this.tab().commitHash !== undefined,
+  );
+  protected readonly mode = computed<DiffViewMode>(() => {
+    const tab = this.tab();
+    if (!this.diffable()) return 'file';
+    if (tab.commitHash) {
+      return tab.mode === 'split' ? 'split' : 'unified';
+    }
+    return tab.mode;
+  });
+
+  protected readonly diffText = computed(() => {
+    const tab = this.tab();
+    if (tab.diff && tab.diff.trim().length > 0) {
+      return tab.diff;
+    }
+    if (this.gitBadge() === 'U' && tab.content && !tab.binary) {
+      return addedFileDiff(tab.content);
+    }
+    return tab.diff ?? '';
+  });
+
+  protected readonly parsedDiff = computed(() => parseUnifiedDiff(this.diffText()));
+  protected readonly diffStats = computed(() => {
+    const parsed = this.parsedDiff();
+    return `+${parsed.additions} −${parsed.deletions}`;
+  });
+
+  protected readonly pins = computed(() =>
+    this.codePins.pinsForFile(
+      this.tab().sessionId,
+      this.tab().cwd,
+      this.tab().path,
+    ),
+  );
+
+  constructor() {
+    void this.loadViewer();
+
+    effect(() => {
+      const host = this.viewerHost();
+      const cls = this.viewerClass();
+      if (!host || !cls) {
+        if (this.viewerRef) {
+          this.viewerRef.destroy();
+          this.viewerRef = undefined;
+        }
+        return;
+      }
+      if (!this.viewerRef) {
+        const ref = host.createComponent(cls) as MountedViewer;
+        ref.instance.pinRequested.subscribe((req) => {
+          this.codePins.addPin(
+            this.tab().sessionId,
+            this.tab().cwd,
+            this.tab().path,
+            req,
+          );
+        });
+        ref.instance.noteEdited.subscribe(({ id, note }) => {
+          this.codePins.updateNote(id, note);
+        });
+        ref.instance.unpinned.subscribe(({ id }) => {
+          this.codePins.removePin(id);
+        });
+        ref.instance.selectionChanged.subscribe((req) => {
+          this.pendingPin.set(req);
+        });
+        ref.instance.scrollTopChanged?.subscribe((top) => {
+          this.workspaceTabs.setScrollTop(this.tab().id, top);
+        });
+        this.viewerRef = ref;
+      }
+      this.syncInputs();
+    });
+
+    effect(() => {
+      this.tab();
+      this.mode();
+      this.diffText();
+      this.pins();
+      untracked(() => this.syncInputs());
+    });
+  }
+
+  protected async loadViewer(): Promise<void> {
+    this.viewerFailed.set(false);
+    try {
+      const cls = await this.loader();
+      this.viewerClass.set(cls);
+    } catch {
+      this.viewerFailed.set(true);
+    }
+  }
+
+  protected setMode(mode: DiffViewMode): void {
+    this.pendingPin.set(null);
+    this.workspaceTabs.setMode(this.tab().id, mode);
+  }
+
+  protected reload(): void {
+    void this.workspaceTabs.reload(this.tab().id);
+  }
+
+  protected pinPending(): void {
+    const req = this.pendingPin();
+    if (!req) return;
+    this.codePins.addPin(
+      this.tab().sessionId,
+      this.tab().cwd,
+      this.tab().path,
+      req,
+    );
+    this.pendingPin.set(null);
+    this.viewerRef?.instance.clearSelection();
+  }
+
+  protected togglePinsMenu(event: MouseEvent): void {
+    event.stopPropagation();
+    this.pinsMenuOpen.update((open) => !open);
+  }
+
+  protected closePinsMenu(): void {
+    this.pinsMenuOpen.set(false);
+  }
+
+  protected jumpToPin(pin: CodePin): void {
+    this.pinsMenuOpen.set(false);
+    this.workspaceTabs.jumpToLine(this.tab().id, pin.startLine, pin.endLine);
+  }
+
+  protected removePin(event: MouseEvent, pin: CodePin): void {
+    event.stopPropagation();
+    this.codePins.removePin(pin.id);
+    if (this.pins().length === 0) {
+      this.pinsMenuOpen.set(false);
+    }
+  }
+
+  protected clearFilePins(event: MouseEvent): void {
+    event.stopPropagation();
+    for (const pin of [...this.pins()]) {
+      this.codePins.removePin(pin.id);
+    }
+    this.pinsMenuOpen.set(false);
+  }
+
+  protected pinPreviewLine(pin: CodePin): string {
+    if (pin.note && pin.note.trim().length > 0) {
+      return noteFirstLineLabel(pin.note);
+    }
+    const first = (pin.text ?? '')
+      .split('\n')
+      .map((line) => line.trim())
+      .find((line) => line.length > 0);
+    return first ?? '';
+  }
+
+  @HostListener('document:pointerdown', ['$event'])
+  protected onDocumentPointerDown(event: PointerEvent): void {
+    if (!this.pinsMenuOpen()) return;
+    const el = this.pinsWrapRef()?.nativeElement;
+    const target = event.target;
+    if (el && target instanceof Node && el.contains(target)) {
+      return;
+    }
+    this.pinsMenuOpen.set(false);
+  }
+
+  @HostListener('document:keydown.escape')
+  protected onEscape(): void {
+    if (this.pinsMenuOpen()) {
+      this.pinsMenuOpen.set(false);
+    }
+  }
+
+  private syncInputs(): void {
+    const ref = this.viewerRef;
+    if (!ref) return;
+    const tab = this.tab();
+    ref.setInput('text', tab.content);
+    ref.setInput('path', tab.path);
+    ref.setInput('mode', this.mode());
+    ref.setInput('diff', this.diffText());
+    ref.setInput('line', tab.focusLine);
+    ref.setInput('endLine', tab.focusEndLine);
+    ref.setInput('focusNonce', tab.focusNonce);
+    ref.setInput(
+      'initialScrollTop',
+      this.workspaceTabs.getRestorableScrollTop(tab.id),
+    );
+    ref.setInput('pins', this.pins());
+  }
+}

@@ -1,0 +1,84 @@
+@if (groups().length === 0) {
+  <p class="gcl-empty">{{ emptyMessage() }}</p>
+} @else {
+  @for (group of groups(); track group.id) {
+    <section class="gcl-group" [class.collapsed]="isCollapsed(group)">
+      <div class="gcl-head">
+        <button
+          type="button"
+          class="gcl-toggle"
+          [attr.aria-expanded]="!isCollapsed(group)"
+          (click)="toggleGroup.emit(group.id)"
+        >
+          <span class="gcl-caret" [class.open]="!isCollapsed(group)">›</span>
+          <span class="gcl-label">{{ group.label }}</span>
+          <span class="gcl-count">{{ group.rows.length }}</span>
+        </button>
+        <button
+          type="button"
+          class="gcl-all-btn"
+          [disabled]="busy()"
+          [title]="group.id === 'staged' ? 'Unstage all' : 'Stage all'"
+          [attr.aria-label]="group.id === 'staged' ? 'Unstage all' : 'Stage all'"
+          (click)="toggleAll.emit(group)"
+        >
+          {{ group.id === 'staged' ? '−' : '+' }}
+        </button>
+      </div>
+
+      @if (!isCollapsed(group)) {
+        <div class="gcl-rows">
+          @for (row of group.rows; track row.path) {
+            <div
+              class="gcl-row"
+              [class.active]="activeFilePath() === row.path"
+              [title]="row.path"
+            >
+              <input
+                type="checkbox"
+                class="gcl-check"
+                [checked]="group.id === 'staged'"
+                [disabled]="busy()"
+                [attr.aria-label]="
+                  (group.id === 'staged' ? 'Unstage ' : 'Stage ') + row.path
+                "
+                (change)="onCheckboxChange(row, $event)"
+              />
+              <button
+                type="button"
+                class="gcl-open"
+                (click)="openRow.emit(row)"
+              >
+                <app-file-icon [kind]="iconFor(row.path)" />
+                <span class="gcl-name">{{ baseName(row.path) }}</span>
+                @if (dirName(row.path); as dir) {
+                  <span class="gcl-dir">{{ dir }}</span>
+                }
+              </button>
+              <button
+                type="button"
+                class="gcl-quick-btn"
+                [disabled]="busy()"
+                [title]="group.id === 'staged' ? 'Unstage file' : 'Stage file'"
+                [attr.aria-label]="
+                  (group.id === 'staged' ? 'Unstage ' : 'Stage ') + row.path
+                "
+                (click)="
+                  toggleRow.emit({
+                    path: row.path,
+                    staged: group.id !== 'staged',
+                  })
+                "
+              >
+                {{ group.id === 'staged' ? '−' : '+' }}
+              </button>
+              <span class="gcl-badge" [attr.data-kind]="row.kind">
+                {{ row.kind }}
+              </span>
+            </div>
+          }
+        </div>
+      }
+    </section>
+  }
+}

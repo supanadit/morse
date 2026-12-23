@@ -1,0 +1,84 @@
+<div class="fe-root">
+  <div class="fe-top">
+    <input
+      type="search"
+      class="fe-search"
+      placeholder="Filter files..."
+      [value]="searchQuery()"
+      [disabled]="!cwd()"
+      (input)="onSearchInput($event)"
+    />
+    <button
+      type="button"
+      class="fe-refresh"
+      [disabled]="!cwd() || loadingRoot()"
+      title="Refresh workspace files"
+      aria-label="Refresh workspace files"
+      (click)="refresh()"
+    >
+      ↻
+    </button>
+  </div>
+
+  <div class="fe-list" role="tree" aria-label="Workspace files">
+    @if (!cwd()) {
+      <div class="fe-empty">Open a session to browse project files.</div>
+    } @else if (searchQuery().trim()) {
+      @for (match of searchMatches(); track match.path) {
+        <button
+          type="button"
+          class="fe-row fe-match"
+          [class.active]="match.path === activeFilePath()"
+          [title]="match.path"
+          (click)="onMatchClick(match.path)"
+        >
+          <app-file-icon [kind]="iconForPath(match.path)" />
+          <span class="fe-match-main">
+            <span class="fe-name">{{ match.name }}</span>
+            @if (match.dir) {
+              <span class="fe-dir">{{ match.dir }}</span>
+            }
+          </span>
+          @if (statusMap().get(match.path); as badge) {
+            <span class="fe-badge" [attr.data-kind]="badge">{{ badge }}</span>
+          }
+        </button>
+      } @empty {
+        <div class="fe-empty">No matching files.</div>
+      }
+    } @else if (rootError(); as err) {
+      <div class="fe-empty fe-error">{{ err }}</div>
+    } @else if (loadingRoot() && rows().length === 0) {
+      <div class="fe-empty">Loading files…</div>
+    } @else {
+      @for (row of rows(); track row.key) {
+        <button
+          type="button"
+          class="fe-row"
+          role="treeitem"
+          [attr.aria-expanded]="row.kind === 'dir' ? row.expanded : null"
+          [class.active]="row.kind === 'file' && row.path === activeFilePath()"
+          [class.is-dir]="row.kind === 'dir'"
+          [style.padding-left.px]="indentPx(row.depth)"
+          [title]="row.path"
+          (click)="onRowClick(row)"
+        >
+          @if (row.kind === 'dir') {
+            <span class="fe-chevron" [class.open]="row.expanded">›</span>
+          } @else {
+            <span class="fe-chevron-spacer"></span>
+          }
+          <app-file-icon [kind]="row.icon" />
+          <span class="fe-name">{{ row.name }}</span>
+          @if (row.loading) {
+            <span class="fe-loading">…</span>
+          } @else if (row.badge) {
+            <span class="fe-badge" [attr.data-kind]="row.badge">{{ row.badge }}</span>
+          }
+        </button>
+      } @empty {
+        <div class="fe-empty">Empty folder.</div>
+      }
+    }
+  </div>
+</div>

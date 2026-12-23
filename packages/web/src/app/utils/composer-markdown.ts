@@ -1,3 +1,5 @@
+import { parseComposerCodeBlocks } from './composer-code-blocks';
+
 /**
  * Metric-preserving live Markdown syntax highlighter for the composer textarea mirror.
  *
@@ -121,33 +123,61 @@ export function highlightComposerMarkdown(source: string): string {
     return '';
   }
 
+  const closedByOpenLine = new Map<number, number>();
+  const closedByCloseLine = new Map<number, number>();
+  for (const block of parseComposerCodeBlocks(source)) {
+    closedByOpenLine.set(block.openLineIndex, block.index);
+    closedByCloseLine.set(block.closeLineIndex, block.index);
+  }
+
   const lines = source.split('\n');
   const out: string[] = [];
   let inFence = false;
+  let fenceChar: '`' | '~' = '`';
+  let fenceLen = 0;
   let fenceLang = '';
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
-    const fenceMatch = /^(\s*)(`{3,}|~{3,})(.*)$/.exec(line);
+    const fenceMatch = /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(line);
 
     if (fenceMatch) {
       const indent = escapeHtml(fenceMatch[1] ?? '');
-      const ticks = escapeHtml(fenceMatch[2] ?? '');
-      const info = escapeHtml(fenceMatch[3] ?? '');
+      const rawTicks = fenceMatch[2] ?? '';
+      const rawInfo = fenceMatch[3] ?? '';
+      const ticks = escapeHtml(rawTicks);
+      const info = escapeHtml(rawInfo);
+      const ch = rawTicks[0] as '`' | '~';
       if (!inFence) {
-        inFence = true;
-        fenceLang = (fenceMatch[3] ?? '').trim().toLowerCase();
-        out.push(
-          `<span class="cm-fence-line cm-fence-open">${indent}<span class="cm-fence-mark">${ticks}</span><span class="cm-fence-lang">${info}</span></span>`,
-        );
-      } else {
+        if (ch !== '`' || !rawInfo.includes('`')) {
+          inFence = true;
+          fenceChar = ch;
+          fenceLen = rawTicks.length;
+          fenceLang = rawInfo.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+          const blockIdx = closedByOpenLine.get(i);
+          const idxAttr =
+            blockIdx !== undefined ? ` data-code-block-index="${blockIdx}"` : '';
+          out.push(
+            `<span class="cm-fence-line cm-fence-open"${idxAttr}>${indent}<span class="cm-fence-mark">${ticks}</span><span class="cm-fence-lang">${info}</span></span>`,
+          );
+          continue;
+        }
+      } else if (
+        ch === fenceChar &&
+        rawTicks.length >= fenceLen &&
+        rawInfo.trim().length === 0
+      ) {
         inFence = false;
+        fenceLen = 0;
         fenceLang = '';
+        const closeIdx = closedByCloseLine.get(i);
+        const closeAttr =
+          closeIdx !== undefined ? ` data-code-block-close="${closeIdx}"` : '';
         out.push(
-          `<span class="cm-fence-line cm-fence-close">${indent}<span class="cm-fence-mark">${ticks}</span>${info}</span>`,
+          `<span class="cm-fence-line cm-fence-close"${closeAttr}>${indent}<span class="cm-fence-mark">${ticks}</span>${info}</span>`,
         );
+        continue;
       }
-      continue;
     }
 
     if (inFence) {

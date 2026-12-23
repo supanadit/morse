@@ -1,0 +1,306 @@
+/* Every selector is scoped under app-code-viewer (ViewEncapsulation.None). */
+
+app-code-viewer {
+  display: flex;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  --cv-number-width: 48px;
+  --cv-fold-width: 14px;
+  --cv-line-pad: 12px;
+  background: var(--surface-main);
+  color: var(--text-primary);
+  font-family: var(--morse-font-mono);
+  font-size: 12px;
+}
+
+app-code-viewer .cv-area {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+app-code-viewer .cv-panes {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+}
+
+app-code-viewer .cv-host {
+  flex: 1 1 100%;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+app-code-viewer .cv-panes.split .cv-host {
+  flex: 1 1 50%;
+}
+
+app-code-viewer .cv-panes.split .cv-host + .cv-host {
+  border-left: 1px solid var(--border-subtle);
+}
+
+app-code-viewer .cv-host .cm-editor {
+  height: 100%;
+  background: transparent;
+  color: inherit;
+  font-family: var(--morse-font-mono);
+  font-size: 12px;
+}
+
+app-code-viewer .cv-host .cm-editor.cm-focused {
+  outline: none;
+}
+
+app-code-viewer .cv-host .cm-scroller {
+  font-family: var(--morse-font-mono);
+  line-height: 1.55;
+  overflow: auto;
+}
+
+app-code-viewer .cv-host .cm-content {
+  padding: 6px 0 40px;
+}
+
+app-code-viewer .cv-host .cm-line {
+  padding: 0 var(--cv-line-pad);
+}
+
+app-code-viewer .cv-host .cm-gutters {
+  background: var(--surface-sidebar);
+  border-right: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  user-select: none;
+}
+
+app-code-viewer .cv-host .cm-lineNumbers .cm-gutterElement {
+  min-width: var(--cv-number-width);
+  padding: 0 8px 0 6px;
+  cursor: pointer;
+}
+
+app-code-viewer .cv-host .cm-foldGutter .cm-gutterElement {
+  width: var(--cv-fold-width);
+  text-align: center;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+app-code-viewer .cv-host .cm-activeLineGutter {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+app-code-viewer .cv-host .cv-caret-row {
+  background: rgb(255 255 255 / 3.5%);
+}
+
+app-code-viewer .cv-host .cm-cursorLayer.cv-caret-glide .cm-cursor {
+  transition:
+    transform 110ms cubic-bezier(0.22, 1, 0.36, 1),
+    left 110ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+app-code-viewer .cv-host .cm-selectionBackground {
+  background: var(--accent-soft) !important;
+}
+
+app-code-viewer .cv-host .cm-panels {
+  background: var(--surface-chrome);
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+app-code-viewer .cv-host .cm-search {
+  font-family: var(--morse-font);
+  font-size: 11.5px;
+  padding: 6px 10px;
+}
+
+app-code-viewer .cv-host .cm-textfield,
+app-code-viewer .cv-host .cm-button {
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+}
+
+/* Indent guides */
+app-code-viewer .cv-host .cv-guides {
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0,
+    transparent calc(2ch - 1px),
+    var(--border-subtle) calc(2ch - 1px),
+    var(--border-subtle) 2ch
+  );
+  background-size: calc(var(--cv-guides-depth, 0) * 2ch) 100%;
+  background-position: var(--cv-line-pad) 0;
+  background-repeat: no-repeat;
+}
+
+/* Rainbow brackets */
+app-code-viewer .cv-host .cv-bracket-1 { color: #e5c07b; }
+app-code-viewer .cv-host .cv-bracket-2 { color: #61afef; }
+app-code-viewer .cv-host .cv-bracket-3 { color: #c678dd; }
+app-code-viewer .cv-host .cv-bracket-4 { color: #56b6c2; }
+app-code-viewer .cv-host .cv-bracket-5 { color: #98c379; }
+
+/* Sticky scroll band */
+app-code-viewer .cv-sticky {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  background: var(--surface-sidebar);
+  border-bottom: 1px solid var(--border-strong);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 28%);
+  font-family: var(--morse-font-mono);
+  font-size: 12.5px;
+  pointer-events: auto;
+}
+
+app-code-viewer .cv-sticky-line {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  height: 1.55em;
+  line-height: 1.55em;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+app-code-viewer .cv-sticky-line:hover {
+  background: var(--surface-hover);
+}
+
+app-code-viewer .cv-sticky-number {
+  flex: 0 0 var(--cv-number-width);
+  padding: 0 8px 0 6px;
+  text-align: right;
+  color: var(--text-muted);
+  border-right: 1px solid var(--border-subtle);
+  user-select: none;
+}
+
+app-code-viewer .cv-sticky-text {
+  padding-left: calc(var(--cv-fold-width) + var(--cv-line-pad));
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Transcript jump / referenced line range highlight */
+app-code-viewer .cv-host .cv-jump-line {
+  background: rgb(245 158 11 / 14%);
+  box-shadow: inset 2px 0 0 var(--warning);
+}
+
+app-code-viewer .cv-host .cv-jump-pulse {
+  animation: cv-flash 900ms ease-out;
+}
+
+@keyframes cv-flash {
+  0% { background: rgb(245 158 11 / 38%); }
+  100% { background: rgb(245 158 11 / 14%); }
+}
+
+/* Pinned line tint */
+app-code-viewer .cv-host .cv-pin-line {
+  background: rgb(59 130 246 / 12%);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* Diff styling */
+app-code-viewer .cv-host .cv-diff-hunk {
+  padding: 3px 12px;
+  background: var(--surface-chrome);
+  color: var(--accent);
+  font-size: 11px;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+app-code-viewer .cv-host .cv-diff-add {
+  background: rgb(34 197 94 / 12%);
+}
+
+app-code-viewer .cv-host .cv-diff-del {
+  background: rgb(239 68 68 / 12%);
+}
+
+app-code-viewer .cv-host .cv-diff-blank {
+  background: rgb(255 255 255 / 2%);
+}
+
+app-code-viewer .cv-host .cv-diff-clickable {
+  cursor: pointer;
+}
+
+app-code-viewer .cv-host .cv-diff-pinned {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+app-code-viewer .cv-host .cv-diff-gutter .cm-gutterElement {
+  min-width: 36px;
+  padding: 0 6px;
+  text-align: right;
+  font-size: 11px;
+}
+
+app-code-viewer .cv-host .cv-diff-gutter-sign .cm-gutterElement {
+  min-width: 18px;
+  text-align: center;
+  padding: 0 2px;
+}
+
+app-code-viewer .cv-host .cv-sign-add { color: var(--success); }
+app-code-viewer .cv-host .cv-sign-del { color: var(--danger); }
+
+/* Floating band actions */
+app-code-viewer .cv-band-track {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 6;
+}
+
+app-code-viewer .cv-band-actions {
+  position: absolute;
+  right: 12px;
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 100ms ease;
+}
+
+app-code-viewer .cv-band-actions[data-offscreen] {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+app-code-viewer .cv-band-actions.shown,
+app-code-viewer .cv-band-actions:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+app-code-viewer .cv-band-actions.pane-left {
+  right: auto;
+  left: calc(50% - 12px);
+  transform: translate(-100%, -50%);
+}

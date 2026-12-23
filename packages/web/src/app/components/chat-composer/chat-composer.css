@@ -314,6 +314,32 @@
   flex-shrink: 0;
 }
 
+.chip-pinned-code {
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--accent-soft);
+  gap: 4px;
+}
+
+.chip-pin-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.chip-pin-span {
+  font-family: var(--morse-font-mono);
+  font-size: 10.5px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.chip-pin-note-mark {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
 .attachment-warnings {
   display: flex;
   flex-direction: column;
@@ -409,13 +435,99 @@
   color: transparent;
 }
 
-/* Live markdown highlight tokens inside mirror */
-:host ::ng-deep .cm-fence-line {
-  display: inline-block;
+/* Subtle rounded backdrop card behind closed fenced code blocks (zero impact on text metrics) */
+.fence-backdrop-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.fence-backdrop-track {
+  position: relative;
   width: 100%;
-  color: var(--text-muted);
+  height: 100%;
+  will-change: transform;
+}
+
+.fence-backdrop-box {
+  position: absolute;
+  left: 2px;
+  right: 12px;
+  border-radius: 6px;
   background: rgb(255 255 255 / 4%);
-  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
+}
+
+/* VS Code CodeLens-style sticky-bounded action chips for fenced code blocks */
+.fence-lens-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.fence-lens-chip {
+  position: absolute;
+  right: 16px;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 75%, transparent);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--surface-elevated) 92%, transparent);
+  backdrop-filter: blur(6px);
+  color: var(--text-secondary);
+  font-family: var(--morse-font-sans, inherit);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0.84;
+  transition:
+    opacity 120ms ease,
+    border-color 120ms ease,
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.fence-lens-chip:hover,
+.fence-lens-chip:focus-visible {
+  opacity: 1;
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface-elevated));
+  color: var(--text-primary);
+  outline: none;
+}
+
+.fence-lens-play {
+  font-size: 9px;
+  color: var(--accent);
+}
+
+.fence-lens-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.fence-lens-label {
+  letter-spacing: 0.01em;
+}
+
+.fence-lens-lines {
+  font-family: var(--morse-font-mono);
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+/* Live markdown highlight tokens inside mirror (must remain inline to preserve exact textarea line metrics) */
+:host ::ng-deep .cm-fence-line {
+  color: var(--text-muted);
 }
 
 :host ::ng-deep .cm-fence-mark {
@@ -427,9 +539,7 @@
 }
 
 :host ::ng-deep .cm-code-line {
-  display: inline-block;
-  width: 100%;
-  background: rgb(255 255 255 / 4%);
+  color: var(--text-primary);
 }
 
 :host ::ng-deep .cm-tok-keyword {

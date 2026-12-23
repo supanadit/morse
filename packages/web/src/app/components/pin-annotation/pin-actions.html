@@ -1,0 +1,22 @@
+<div class="pin-actions-pair" role="group" [attr.aria-label]="'Actions for ' + target()">
+  <button
+    type="button"
+    class="pin-action-btn"
+    [class.has-note]="hasNote()"
+    [appNoteHover]="note()"
+    [title]="hasNote() ? 'Edit note for ' + target() : 'Add note for ' + target()"
+    (click)="onEdit($event)"
+  >
+    <span class="pin-action-icon" aria-hidden="true">✎</span>
+    <span class="pin-action-label">{{ label() }}</span>
+  </button>
+  <button
+    type="button"
+    class="pin-action-btn cancel"
+    [title]="'Remove pin on ' + target()"
+    [attr.aria-label]="'Remove pin on ' + target()"
+    (click)="onCancel($event)"
+  >
+    ×
+  </button>
+</div>

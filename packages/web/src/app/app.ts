@@ -12,7 +12,9 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
 import type {
+  DiffViewMode,
   EditorSelectionPayload,
   EngineInfo,
   EngineQuota,
@@ -31,10 +33,18 @@ import type {
 } from '@morse/protocol';
 import {
   ChatComposer,
+  type CodeBlockEditRequest,
   type ComposerSubmitEvent,
   type ModelOption,
 } from './components/chat-composer/chat-composer';
+import {
+  CodeEditorModal,
+  type CodeEditorApplyEvent,
+} from './components/code-editor-modal/code-editor-modal';
 import { CommandPalette } from './components/command-palette/command-palette';
+import { FileExplorer } from './components/file-explorer/file-explorer';
+import { FilePreview } from './components/file-preview/file-preview';
+import { GitPanel } from './components/git-panel/git-panel';
 import { TuiModal } from './components/tui-modal/tui-modal';
 import {
   InteractionCard,
@@ -47,6 +57,7 @@ import {
 import { SessionSidebar } from './components/session-sidebar/session-sidebar';
 import {
   SessionTabs,
+  type SessionFileChipItem,
   type SessionTabItem,
   type TabReorderEvent,
 } from './components/session-tabs/session-tabs';
@@ -58,10 +69,24 @@ import { TurnTrace } from './components/turn-trace/turn-trace';
 import { NotificationToast } from './components/notification-toast/notification-toast';
 import type { MorseToast } from './services/notification.service';
 import { NotificationService } from './services/notification.service';
+import { CodePinsService } from './services/code-pins.service';
+import {
+  ComposerStateService,
+  type SessionComposerControls,
+} from './services/composer-state.service';
+import { GitPanelService } from './services/git-panel.service';
 import {
   MorseApiService,
   type GlobalSessionEvent,
 } from './services/morse-api.service';
+import {
+  FILE_TAB_PREFIX,
+  WorkspaceTabsService,
+  duplicateBasenames,
+  isFileTabId,
+  isMentionTabId,
+  relativePathWithinWorkspace,
+} from './services/workspace-tabs.service';
 import { ShortcutService } from './services/shortcut.service';
 import { ShortcutKeys } from './services/shortcut-keys';
 import {
@@ -87,7 +112,9 @@ import {
   normalizeDisplayCwd,
   projectBaseName,
 } from './utils/cwd';
+import { fileBaseName, fileDirName } from './utils/file-tree';
 import { renderMarkdown } from './utils/markdown';
+import { parseLineRangeFragment, type CodePin } from './utils/pin';
 
 const MESSAGE_PAGE_SIZE = 30;
 const STORAGE_OPEN_TABS_KEY = 'morse.v2.openTabs';
@@ -97,6 +124,11 @@ const STORAGE_SIDEBAR_WIDTH_KEY = 'morse.v2.sidebarWidth';
 const DEFAULT_SIDEBAR_WIDTH = 256;
 const MIN_SIDEBAR_WIDTH = 200;
 const MAX_SIDEBAR_WIDTH = 480;
+const STORAGE_GIT_PANEL_OPEN_KEY = 'morse.v2.gitPanelOpen';
+const STORAGE_GIT_PANEL_WIDTH_KEY = 'morse.v2.gitPanelWidth';
+const DEFAULT_GIT_PANEL_WIDTH = 300;
+const MIN_GIT_PANEL_WIDTH = 240;
+const MAX_GIT_PANEL_WIDTH = 520;
 const DRAFT_TAB_PREFIX = 'draft:';
 const PENDING_SESSION_PREFIX = 'pending:';
 const OPTIMISTIC_USER_PREFIX = 'optimistic-user-';
@@ -106,6 +138,13 @@ interface DraftTabMeta {
   engineId?: string;
 }
 
+interface SessionScrollSnapshot {
+  scrollTop: number;
+  atBottom: boolean;
+  activeTurnId: string | null;
+  firstMessageIndex: number;
+}
+
 export type OpenTab = SessionTabItem;
 
 @Component({
@@ -113,8 +152,12 @@ export type OpenTab = SessionTabItem;
   standalone: true,
   imports: [
     SessionSidebar,
+    FileExplorer,
+    FilePreview,
+    GitPanel,
     SessionTabs,
     ChatComposer,
+    CodeEditorModal,
     CommandPalette,
     TuiModal,
     InteractionCard,
@@ -129,13 +172,27 @@ export type OpenTab = SessionTabItem;
 })
 export class App implements OnInit, OnDestroy {
   private readonly api = inject(MorseApiService);
+  private readonly sanitizer = inject(DomSanitizer);
   private readonly vscode = inject(VsCodeBridgeService);
   private readonly shortcuts = inject(ShortcutService);
   protected readonly notifications = inject(NotificationService);
+  protected readonly workspaceTabs = inject(WorkspaceTabsService);
+  protected readonly codePins = inject(CodePinsService);
+  protected readonly gitPanel = inject(GitPanelService);
+  private readonly composerState = inject(ComposerStateService);
+  private readonly engineCatalogDefaults = new Map<
+    string,
+    SessionComposerControls
+  >();
   private unsubscribeStream?: () => void;
   private unsubscribeGlobalEvents?: () => void;
   private readonly vscodeDisposables: Array<() => void> = [];
   private readonly pendingPromptStarts = new Set<string>();
+  private readonly safeHtmlCache = new Map<string, SafeHtml>();
+  private readonly sessionScrollPositions = new Map<
+    string,
+    SessionScrollSnapshot
+  >();
   private scrollRafId: number | null = null;
   private userScrolledAway = false;
   private modelLoadSeq = 0;
@@ -277,10 +334,66 @@ export class App implements OnInit, OnDestroy {
   private dismissedSelectionKey: string | null = null;
 
   protected readonly sidebarOpen = signal(!this.vscode.isVsCode);
+  protected readonly sidebarMode = signal<'sessions' | 'files'>('sessions');
   protected readonly sidebarWidth = signal(readStoredSidebarWidth());
+  protected readonly gitPanelOpen = signal(
+    !this.vscode.isVsCode && readStoredGitPanelOpen(),
+  );
+  protected readonly gitPanelWidth = signal(readStoredGitPanelWidth());
+  protected readonly activeWorkspaceCwd = computed(
+    () => this.activeSession()?.cwd || this.selectedCwd() || undefined,
+  );
+  protected readonly activeGitChangeCount = computed(
+    () =>
+      this.workspaceTabs.gitStatusFor(this.activeWorkspaceCwd())?.files
+        .length ?? 0,
+  );
+  protected readonly activeFileTab = computed(() => {
+    const id = this.activeTabId();
+    return isFileTabId(id) ? this.workspaceTabs.getTab(id) : undefined;
+  });
+  protected readonly contextSessionId = computed<string | undefined>(() => {
+    const fileTab = this.activeFileTab();
+    if (fileTab?.mention && fileTab.sessionId) {
+      return fileTab.sessionId;
+    }
+    const tabId = this.activeTabId();
+    if (tabId && !isFileTabId(tabId)) {
+      return tabId;
+    }
+    return this.activeSession()?.id;
+  });
+  protected readonly activeParentTabId = computed<string | null>(() => {
+    const fileTab = this.activeFileTab();
+    return fileTab?.mention && fileTab.sessionId ? fileTab.sessionId : null;
+  });
+  protected readonly activeFileChips = computed<SessionFileChipItem[]>(() => {
+    const owner = this.contextSessionId();
+    const chips = this.workspaceTabs.chipsForSession(owner);
+    if (chips.length === 0) return [];
+    const dupes = duplicateBasenames(chips);
+    return chips.map((chip) => {
+      const badge = this.workspaceTabs.statusMapFor(chip.cwd).get(chip.path);
+      return {
+        id: chip.id,
+        title: chip.title,
+        ...(dupes.has(chip.title.toLowerCase())
+          ? { dir: this.workspaceTabs.directoryLabel(chip) || undefined }
+          : {}),
+        path: chip.path,
+        ...(badge ? { badge } : {}),
+      };
+    });
+  });
+  protected readonly activeSessionPins = computed(() =>
+    this.codePins.pinsForSession(this.contextSessionId()),
+  );
   protected readonly resizingSidebar = signal(false);
   private sidebarResizeStartX = 0;
   private sidebarResizeStartWidth = DEFAULT_SIDEBAR_WIDTH;
+  protected readonly resizingGitPanel = signal(false);
+  private gitPanelResizeStartX = 0;
+  private gitPanelResizeStartWidth = DEFAULT_GIT_PANEL_WIDTH;
   protected readonly engines = signal<EngineInfo[]>([]);
   protected readonly loadingEngines = signal(true);
   protected readonly loadingModels = signal(false);
@@ -304,6 +417,9 @@ export class App implements OnInit, OnDestroy {
     title: string;
     cwd?: string;
   } | null>(null);
+  protected readonly activeCodeBlockModal = signal<CodeBlockEditRequest | null>(
+    null,
+  );
 
   protected readonly sessions = signal<SessionSummary[]>([]);
   protected readonly openTabIds = signal<string[]>([]);
@@ -380,7 +496,21 @@ export class App implements OnInit, OnDestroy {
     const active = this.activeSession();
     const drafts = this.draftTabs();
     return this.openTabIds()
-      .map((id) => {
+      .map((id): OpenTab | null => {
+        if (isFileTabId(id)) {
+          const fileTab = this.workspaceTabs.getTab(id);
+          if (!fileTab) {
+            return null;
+          }
+          return {
+            id,
+            title: fileTab.title,
+            engineId: fileTab.language,
+            streaming: false,
+            isFile: true,
+            tooltip: fileTab.path,
+          };
+        }
         if (id.startsWith(DRAFT_TAB_PREFIX)) {
           if (active && active.id === id) {
             return {
@@ -622,8 +752,8 @@ export class App implements OnInit, OnDestroy {
     if (event.key !== 'Escape') {
       return;
     }
-    // Let Escape pass straight through to the running TUI inside the modal.
-    if (this.activeTuiModal()) {
+    // Let Escape pass straight through to the running TUI or Code Editor modal.
+    if (this.activeTuiModal() || this.activeCodeBlockModal()) {
       return;
     }
     if (this.paletteOpen()) {
@@ -651,6 +781,7 @@ export class App implements OnInit, OnDestroy {
   protected anyModalOpen(): boolean {
     return (
       this.activeTuiModal() !== null ||
+      this.activeCodeBlockModal() !== null ||
       this.paletteOpen() ||
       this.keysModalOpen() ||
       this.projectPickerOpen() ||
@@ -722,6 +853,20 @@ export class App implements OnInit, OnDestroy {
         run: () => this.toggleSidebar(),
       });
     }
+    if (this.showWebChrome()) {
+      items.push({
+        id: 'command:git.toggle',
+        kind: 'command',
+        label: this.gitPanelOpen() ? 'Hide Git sidebar' : 'Show Git sidebar',
+        description:
+          'Stage, unstage, commit, and switch or create Git branches',
+        badge: 'git',
+        icon: '⎇',
+        keywords:
+          'git stage unstage commit branch checkout right sidebar panel',
+        run: () => this.toggleGitPanel(),
+      });
+    }
     if (!this.reconciling()) {
       items.push({
         id: 'command:sessions.reconcile',
@@ -777,6 +922,38 @@ export class App implements OnInit, OnDestroy {
         keywords: 'notifications test alert',
         run: () => this.notifications.sendTestNotification(),
       });
+      items.push({
+        id: 'command:explorer.toggle',
+        kind: 'command',
+        label:
+          this.sidebarMode() === 'files'
+            ? 'Show Sessions in sidebar'
+            : 'Show Files Explorer in sidebar',
+        description: 'Switch sidebar between sessions and project files',
+        badge: 'files',
+        icon: '›',
+        keywords: 'explorer files tree sidebar browse code',
+        run: () => {
+          this.sidebarOpen.set(true);
+          this.sidebarMode.update((m) => (m === 'files' ? 'sessions' : 'files'));
+        },
+      });
+
+      const cwd = this.activeWorkspaceCwd();
+      if (cwd) {
+        for (const filePath of this.workspaceTabs.filesFor(cwd).slice(0, 500)) {
+          items.push({
+            id: `file:${filePath}`,
+            kind: 'file',
+            label: fileBaseName(filePath),
+            description: fileDirName(filePath) || undefined,
+            badge: 'file',
+            icon: '▸',
+            keywords: filePath,
+            run: () => this.openWorkspaceFile(cwd, filePath),
+          });
+        }
+      }
     }
 
     // 3. Open tabs (web workbench)
@@ -1095,6 +1272,27 @@ export class App implements OnInit, OnDestroy {
     this.sidebarOpen.update((v) => !v);
   }
 
+  protected toggleGitPanel(): void {
+    if (!this.showWebChrome()) return;
+    this.setGitPanelOpen(!this.gitPanelOpen());
+  }
+
+  protected closeGitPanel(): void {
+    this.setGitPanelOpen(false);
+  }
+
+  private setGitPanelOpen(open: boolean): void {
+    this.gitPanelOpen.set(open);
+    try {
+      globalThis.localStorage?.setItem(
+        STORAGE_GIT_PANEL_OPEN_KEY,
+        open ? '1' : '0',
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
   protected closeSidebarDrawer(): void {
     if (this.isVsCode) {
       this.sidebarOpen.set(false);
@@ -1124,20 +1322,45 @@ export class App implements OnInit, OnDestroy {
     this.setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
   }
 
+  protected onGitPanelResizeStart(event: PointerEvent): void {
+    event.preventDefault();
+    this.resizingGitPanel.set(true);
+    this.gitPanelResizeStartX = event.clientX;
+    this.gitPanelResizeStartWidth = this.gitPanelWidth();
+  }
+
+  protected resetGitPanelWidth(): void {
+    this.setGitPanelWidth(DEFAULT_GIT_PANEL_WIDTH);
+  }
+
   @HostListener('window:pointermove', ['$event'])
   protected onSidebarResizeMove(event: PointerEvent): void {
-    if (!this.resizingSidebar()) return;
-    const next = Math.min(
-      MAX_SIDEBAR_WIDTH,
-      Math.max(
-        MIN_SIDEBAR_WIDTH,
-        Math.round(
-          this.sidebarResizeStartWidth +
-            (event.clientX - this.sidebarResizeStartX),
+    if (this.resizingSidebar()) {
+      const next = Math.min(
+        MAX_SIDEBAR_WIDTH,
+        Math.max(
+          MIN_SIDEBAR_WIDTH,
+          Math.round(
+            this.sidebarResizeStartWidth +
+              (event.clientX - this.sidebarResizeStartX),
+          ),
         ),
-      ),
-    );
-    this.setSidebarWidth(next);
+      );
+      this.setSidebarWidth(next);
+    }
+    if (this.resizingGitPanel()) {
+      const next = Math.min(
+        MAX_GIT_PANEL_WIDTH,
+        Math.max(
+          MIN_GIT_PANEL_WIDTH,
+          Math.round(
+            this.gitPanelResizeStartWidth -
+              (event.clientX - this.gitPanelResizeStartX),
+          ),
+        ),
+      );
+      this.setGitPanelWidth(next);
+    }
   }
 
   @HostListener('window:pointerup')
@@ -1145,12 +1368,27 @@ export class App implements OnInit, OnDestroy {
     if (this.resizingSidebar()) {
       this.resizingSidebar.set(false);
     }
+    if (this.resizingGitPanel()) {
+      this.resizingGitPanel.set(false);
+    }
   }
 
   private setSidebarWidth(width: number): void {
     this.sidebarWidth.set(width);
     try {
       globalThis.localStorage?.setItem(STORAGE_SIDEBAR_WIDTH_KEY, String(width));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private setGitPanelWidth(width: number): void {
+    this.gitPanelWidth.set(width);
+    try {
+      globalThis.localStorage?.setItem(
+        STORAGE_GIT_PANEL_WIDTH_KEY,
+        String(width),
+      );
     } catch {
       // Ignore storage errors
     }
@@ -1164,6 +1402,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected onNewSession(cwd?: string): void {
+    this.saveTranscriptScroll();
     const resolvedCwd = cwd ?? this.vscode.context.workspaceCwd;
     const draftId = `${DRAFT_TAB_PREFIX}${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const engineId = this.selectedEngineId() ?? undefined;
@@ -1179,10 +1418,106 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected onSelectTab(id: string): void {
+    if (this.activeTabId() !== id) {
+      this.saveTranscriptScroll();
+    }
+    if (isFileTabId(id)) {
+      this.activeTabId.set(id);
+      return;
+    }
     if (id.startsWith(DRAFT_TAB_PREFIX)) {
       this.activateDraftTab(id);
     } else {
       void this.onSelectSession(id);
+    }
+  }
+
+  protected openWorkspaceFile(
+    cwd: string,
+    path: string,
+    line?: number,
+    explicitSessionId?: string,
+    endLine?: number,
+    mode?: DiffViewMode,
+  ): void {
+    this.saveTranscriptScroll();
+    const sessionId = explicitSessionId ?? this.contextSessionId();
+    const tab = this.workspaceTabs.openFile(cwd, path, {
+      ...(sessionId ? { sessionId } : {}),
+      ...(line !== undefined ? { line } : {}),
+      ...(endLine !== undefined ? { endLine } : {}),
+      ...(mode ? { mode } : {}),
+    });
+    if (!tab.mention) {
+      // Standalone file (no owning session) sits on the main tab row.
+      this.ensureTabOpen(tab.id);
+    }
+    this.activeTabId.set(tab.id);
+  }
+
+  protected onSelectFileChip(chipId: string): void {
+    if (!this.workspaceTabs.getTab(chipId)) return;
+    if (this.activeTabId() === chipId) {
+      const owner = this.workspaceTabs.chipOwner(chipId);
+      if (owner) {
+        this.onSelectTab(owner);
+      }
+      return;
+    }
+    this.saveTranscriptScroll();
+    this.activeTabId.set(chipId);
+  }
+
+  protected onCloseFileChip(chipId: string): void {
+    const owner = this.workspaceTabs.chipOwner(chipId);
+    const wasActive = this.activeTabId() === chipId;
+    this.workspaceTabs.closeTab(chipId);
+    if (wasActive) {
+      if (owner && this.openTabIds().includes(owner)) {
+        this.onSelectTab(owner);
+      } else {
+        const remaining = this.workspaceTabs.chipsForSession(owner);
+        const nextChip = remaining.at(-1);
+        if (nextChip) {
+          this.activeTabId.set(nextChip.id);
+        } else {
+          const fallbackSessionId = this.activeSession()?.id ?? null;
+          this.activeTabId.set(fallbackSessionId);
+          if (fallbackSessionId) {
+            this.restoreTranscriptScroll(fallbackSessionId);
+          }
+        }
+      }
+    }
+  }
+
+  protected onOpenPinFile(pin: CodePin): void {
+    this.openWorkspaceFile(
+      pin.cwd,
+      pin.path,
+      pin.startLine,
+      pin.sessionId,
+      pin.endLine,
+    );
+  }
+
+  protected onOpenExplorerFile(path: string): void {
+    const cwd = this.activeWorkspaceCwd();
+    if (!cwd) return;
+    this.openWorkspaceFile(cwd, path);
+  }
+
+  protected onOpenGitFile(path: string): void {
+    const cwd = this.activeWorkspaceCwd();
+    if (!cwd) return;
+    this.openWorkspaceFile(cwd, path, undefined, undefined, undefined, 'unified');
+  }
+
+  protected setSidebarMode(mode: 'sessions' | 'files'): void {
+    this.sidebarMode.set(mode);
+    const cwd = this.activeWorkspaceCwd();
+    if (mode === 'files' && cwd) {
+      void this.workspaceTabs.refreshFilesIndex(cwd);
     }
   }
 
@@ -1198,6 +1533,9 @@ export class App implements OnInit, OnDestroy {
         ...current,
         [activeTab]: { ...current[activeTab], engineId },
       });
+      this.composerState.replaceControls(activeTab, { engineId });
+    } else if (!this.activeSession()) {
+      this.composerState.replaceControls(undefined, { engineId });
     }
     void this.loadEngineModels(engineId);
   }
@@ -1247,7 +1585,18 @@ export class App implements OnInit, OnDestroy {
     if (this.isVsCode) {
       this.sidebarOpen.set(false);
     }
-    if (!force && this.activeSession()?.id === id && !this.loadingSession()) {
+    const prevSessionId = this.activeSession()?.id;
+    if (prevSessionId && prevSessionId !== id) {
+      this.saveTranscriptScroll(prevSessionId);
+    }
+    if (!force && prevSessionId === id && !this.loadingSession()) {
+      const returningFromOtherTab = this.activeTabId() !== id;
+      if (returningFromOtherTab) {
+        this.ensureTabOpen(id);
+        this.activeTabId.set(id);
+        this.persistActiveTab(id);
+        this.restoreTranscriptScroll(id);
+      }
       return;
     }
     this.cancelEditUserMessage();
@@ -1292,7 +1641,7 @@ export class App implements OnInit, OnDestroy {
       }
       this.subscribeToSession(id);
       this.loadingSession.set(false);
-      this.scrollTranscriptToBottom(true);
+      this.restoreTranscriptScroll(id);
     } catch (error) {
       if (this.activeTabId() !== id) {
         return;
@@ -1312,10 +1661,19 @@ export class App implements OnInit, OnDestroy {
     }
     const nextTabs = tabs.filter((tabId) => tabId !== id);
     this.setOpenTabIds(nextTabs);
-    if (id.startsWith(DRAFT_TAB_PREFIX)) {
+    if (isFileTabId(id)) {
+      this.workspaceTabs.closeTab(id);
+    } else if (id.startsWith(DRAFT_TAB_PREFIX)) {
+      this.workspaceTabs.closeSessionChips(id);
+      this.codePins.clearSession(id);
+      this.composerState.deleteSession(id);
       const nextDrafts = { ...this.draftTabs() };
       delete nextDrafts[id];
       this.setDraftTabs(nextDrafts);
+    } else {
+      this.workspaceTabs.closeSessionChips(id);
+      this.codePins.clearSession(id);
+      this.sessionScrollPositions.delete(id);
     }
 
     if (this.activeTabId() === id) {
@@ -1331,6 +1689,11 @@ export class App implements OnInit, OnDestroy {
   protected onCloseOtherTabs(id: string): void {
     const tabs = this.openTabIds();
     if (!tabs.includes(id)) return;
+    for (const tabId of tabs) {
+      if (tabId !== id && tabId.startsWith(DRAFT_TAB_PREFIX)) {
+        this.composerState.deleteSession(tabId);
+      }
+    }
     this.setOpenTabIds([id]);
     const nextDrafts: Record<string, DraftTabMeta> = {};
     if (id.startsWith(DRAFT_TAB_PREFIX) && this.draftTabs()[id]) {
@@ -1347,8 +1710,13 @@ export class App implements OnInit, OnDestroy {
     const idx = tabs.indexOf(id);
     if (idx < 0 || idx === tabs.length - 1) return;
     const nextTabs = tabs.slice(0, idx + 1);
-    this.setOpenTabIds(nextTabs);
     const keepSet = new Set(nextTabs);
+    for (const tabId of tabs) {
+      if (!keepSet.has(tabId) && tabId.startsWith(DRAFT_TAB_PREFIX)) {
+        this.composerState.deleteSession(tabId);
+      }
+    }
+    this.setOpenTabIds(nextTabs);
     const nextDrafts: Record<string, DraftTabMeta> = {};
     for (const [k, v] of Object.entries(this.draftTabs())) {
       if (keepSet.has(k)) nextDrafts[k] = v;
@@ -1361,6 +1729,17 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected onCloseAllTabs(): void {
+    for (const id of this.openTabIds()) {
+      if (isFileTabId(id)) {
+        this.workspaceTabs.closeTab(id);
+      } else {
+        this.workspaceTabs.closeSessionChips(id);
+        this.codePins.clearSession(id);
+        if (id.startsWith(DRAFT_TAB_PREFIX)) {
+          this.composerState.deleteSession(id);
+        }
+      }
+    }
     this.setOpenTabIds([]);
     this.setDraftTabs({});
     this.clearActiveView();
@@ -1400,6 +1779,10 @@ export class App implements OnInit, OnDestroy {
       this.sessions.update((list) =>
         list.filter((item) => !removedIds.has(item.id)),
       );
+      for (const removedId of removedIds) {
+        this.composerState.deleteSession(removedId);
+        this.sessionScrollPositions.delete(removedId);
+      }
       const nextTabs = this.openTabIds().filter(
         (tabId) => !removedIds.has(tabId),
       );
@@ -1465,6 +1848,10 @@ export class App implements OnInit, OnDestroy {
       this.sessions.update((list) =>
         list.filter((item) => !removed.has(item.id) && item.cwd !== cwd),
       );
+      for (const removedId of removed) {
+        this.composerState.deleteSession(removedId);
+        this.sessionScrollPositions.delete(removedId);
+      }
       const nextTabs = this.openTabIds().filter((tabId) => !removed.has(tabId));
       this.setOpenTabIds(nextTabs);
       const activeId = this.activeSession()?.id;
@@ -1489,9 +1876,24 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
-  protected async onSubmitPrompt(payload: ComposerSubmitEvent): Promise<void> {
+  protected async onSubmitPrompt(rawPayload: ComposerSubmitEvent): Promise<void> {
+    const scopeId = this.contextSessionId();
+    const pinContext = this.codePins.formatForPrompt(scopeId);
+    const payload: ComposerSubmitEvent = pinContext
+      ? {
+          ...rawPayload,
+          text: rawPayload.text.trim()
+            ? `${pinContext}\n\n${rawPayload.text}`
+            : pinContext,
+        }
+      : rawPayload;
+    if (pinContext) {
+      this.codePins.clearSession(scopeId);
+    }
     this.errorMessage.set(null);
     const chosenModel = this.selectedModel();
+    const chosenMode = this.selectedMode();
+    const chosenThinking = this.selectedThinking();
     const nowIso = new Date().toISOString();
     const optimisticText = formatOptimisticPromptText(payload);
     const imageAttachments = payload.attachments.filter(
@@ -1566,6 +1968,14 @@ export class App implements OnInit, OnDestroy {
         } else {
           this.ensureTabOpen(current.id);
         }
+        this.composerState.patchControls(current.id, {
+          engineId: current.engineId,
+          ...(chosenModel && chosenModel !== 'default'
+            ? { modelId: chosenModel }
+            : {}),
+          ...(chosenMode ? { modeId: chosenMode } : {}),
+          ...(chosenThinking ? { thinkingLevel: chosenThinking } : {}),
+        });
 
         const initialTitle =
           !current.titlePinned &&
@@ -1601,15 +2011,7 @@ export class App implements OnInit, OnDestroy {
           this.activeTabId.set(current.id);
           this.persistActiveTab(current.id);
           this.startSessionRunClock(current.id, hydratedSession.messages);
-          const hasChosen =
-            chosenModel !== 'default' &&
-            (!current.models?.length ||
-              current.models.some((m) => m.id === chosenModel));
-          if (hasChosen) {
-            this.selectedModel.set(chosenModel);
-          } else {
-            this.syncSelectedModel(current);
-          }
+          this.syncControlsForScope(current.id, current.engineId, current);
           this.activity.set({
             sessionId: current.id,
             status: 'thinking',
@@ -1733,8 +2135,12 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected async onModelChange(modelId: string): Promise<void> {
-    this.selectedModel.set(modelId);
     const current = this.activeSession();
+    const targetScopeId = current?.id ?? this.contextSessionId();
+    this.selectedModel.set(modelId);
+    if (modelId !== 'default') {
+      this.composerState.patchControls(targetScopeId, { modelId });
+    }
     if (!current || modelId === 'default') {
       return;
     }
@@ -1750,8 +2156,10 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected async onModeChange(modeId: string): Promise<void> {
-    this.selectedMode.set(modeId);
     const current = this.activeSession();
+    const targetScopeId = current?.id ?? this.contextSessionId();
+    this.selectedMode.set(modeId);
+    this.composerState.patchControls(targetScopeId, { modeId });
     if (!current) {
       return;
     }
@@ -1767,8 +2175,10 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected async onThinkingChange(level: string): Promise<void> {
-    this.selectedThinking.set(level);
     const current = this.activeSession();
+    const targetScopeId = current?.id ?? this.contextSessionId();
+    this.selectedThinking.set(level);
+    this.composerState.patchControls(targetScopeId, { thinkingLevel: level });
     if (!current) {
       return;
     }
@@ -1905,7 +2315,20 @@ export class App implements OnInit, OnDestroy {
     );
   }
 
-  protected async onQueuePrompt(payload: ComposerSubmitEvent): Promise<void> {
+  protected async onQueuePrompt(rawPayload: ComposerSubmitEvent): Promise<void> {
+    const scopeId = this.contextSessionId();
+    const pinContext = this.codePins.formatForPrompt(scopeId);
+    const payload: ComposerSubmitEvent = pinContext
+      ? {
+          ...rawPayload,
+          text: rawPayload.text.trim()
+            ? `${pinContext}\n\n${rawPayload.text}`
+            : pinContext,
+        }
+      : rawPayload;
+    if (pinContext) {
+      this.codePins.clearSession(scopeId);
+    }
     const active = this.activeSession();
     if (
       !active ||
@@ -2092,6 +2515,26 @@ export class App implements OnInit, OnDestroy {
     this.activeTuiModal.set(null);
   }
 
+  protected openCodeBlockModal(req: CodeBlockEditRequest): void {
+    this.activeCodeBlockModal.set(req);
+  }
+
+  protected applyCodeBlockModal(event: CodeEditorApplyEvent): void {
+    const active = this.activeCodeBlockModal();
+    this.activeCodeBlockModal.set(null);
+    if (!active) return;
+    this.composerRef()?.applyCodeBlockEdit(
+      active.block,
+      event.code,
+      event.language,
+    );
+  }
+
+  protected closeCodeBlockModal(): void {
+    this.activeCodeBlockModal.set(null);
+    this.composerRef()?.focusInput();
+  }
+
   private async loadEngineTuiActions(engineId: string): Promise<void> {
     try {
       const actions = await this.api.getEngineTuiActions(engineId);
@@ -2182,12 +2625,29 @@ export class App implements OnInit, OnDestroy {
     return String(Math.round(tokens));
   }
 
-  protected renderMessageHtml(text: string): string {
-    return renderMarkdown(text);
+  protected renderMessageHtml(text: string): SafeHtml {
+    if (!text) return '';
+    const cached = this.safeHtmlCache.get(text);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const safe = this.sanitizer.bypassSecurityTrustHtml(renderMarkdown(text));
+    if (this.safeHtmlCache.size >= 400) {
+      const oldest = this.safeHtmlCache.keys().next().value;
+      if (oldest !== undefined) {
+        this.safeHtmlCache.delete(oldest);
+      }
+    }
+    this.safeHtmlCache.set(text, safe);
+    return safe;
   }
 
   protected onTranscriptClick(event: MouseEvent): void {
     const target = event.target as HTMLElement | null;
+    if (this.tryOpenTranscriptFileChip(target, event)) {
+      return;
+    }
+
     const copyBtn = target?.closest('.md-copy-btn') as HTMLElement | null;
     if (!copyBtn) {
       return;
@@ -2203,6 +2663,57 @@ export class App implements OnInit, OnDestroy {
         copyBtn.textContent = 'Copy';
       }, 1500);
     });
+  }
+
+  protected onTranscriptKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Enter' && event.key !== ' ') {
+      return;
+    }
+    const target = event.target as HTMLElement | null;
+    this.tryOpenTranscriptFileChip(target, event);
+  }
+
+  private tryOpenTranscriptFileChip(
+    target: HTMLElement | null,
+    event: Event,
+  ): boolean {
+    const fileChip = target?.closest('.md-file-chip') as HTMLElement | null;
+    if (!fileChip || !this.showWebChrome()) {
+      return false;
+    }
+    let rawPath = fileChip.getAttribute('data-file-path') ?? '';
+    let rawLine = fileChip.getAttribute('data-file-line') ?? undefined;
+    if (!rawPath) {
+      // Fallback: parse `title` (`/abs/path.ts:10-25`) if data-* was stripped.
+      const title = fileChip.getAttribute('title') ?? '';
+      const titleMatch = /^(.*?)(?::(L?\d+(?:-L?\d+)?))?$/i.exec(title.trim());
+      if (titleMatch?.[1]) {
+        rawPath = titleMatch[1];
+        rawLine ??= titleMatch[2];
+      }
+    }
+    const cwd = this.activeWorkspaceCwd();
+    if (!rawPath || !cwd) {
+      return false;
+    }
+    const rel =
+      relativePathWithinWorkspace(rawPath, cwd) ??
+      (!rawPath.startsWith('/') && !/^[a-zA-Z]:/.test(rawPath)
+        ? rawPath
+        : undefined);
+    if (!rel) {
+      return false;
+    }
+    event.preventDefault();
+    const range = parseLineRangeFragment(rawLine);
+    this.openWorkspaceFile(
+      cwd,
+      rel,
+      range?.startLine,
+      undefined,
+      range?.endLine,
+    );
+    return true;
   }
 
   protected onTranscriptScroll(): void {
@@ -2254,6 +2765,7 @@ export class App implements OnInit, OnDestroy {
       if (this.activeTurnId() !== currentId) {
         this.activeTurnId.set(currentId);
       }
+      this.saveTranscriptScroll();
     });
   }
 
@@ -2556,7 +3068,11 @@ export class App implements OnInit, OnDestroy {
       });
       this.upsertSessionSummary(result.session);
       await this.onSelectSession(result.session.id, true);
-      this.composerRef()?.seedDraft(result.seedText, result.seedAttachments);
+      this.composerRef()?.seedDraft(
+        result.seedText,
+        result.seedAttachments,
+        result.session.id,
+      );
     } catch (error) {
       this.errorMessage.set(
         extractApiErrorMessage(error, 'Failed to fork from message'),
@@ -2585,8 +3101,10 @@ export class App implements OnInit, OnDestroy {
     this.activeTabId.set(draftId);
     this.persistActiveTab(draftId);
     this.selectedCwd.set(meta?.cwd);
-    if (meta?.engineId) {
-      this.selectedEngineId.set(meta.engineId);
+    const saved = this.composerState.getControls(draftId);
+    const draftEngineId = saved?.engineId ?? meta?.engineId;
+    if (draftEngineId) {
+      this.selectedEngineId.set(draftEngineId);
     }
     this.loadingSession.set(false);
     this.streaming.set(false);
@@ -2594,9 +3112,12 @@ export class App implements OnInit, OnDestroy {
     this.errorMessage.set(null);
     const engineId = this.selectedEngineId();
     if (engineId) {
+      this.syncControlsForScope(draftId, engineId, null);
       void this.loadEngineModels(engineId);
     } else {
       this.selectedModel.set('default');
+      this.selectedMode.set(undefined);
+      this.selectedThinking.set(undefined);
     }
   }
 
@@ -2610,9 +3131,13 @@ export class App implements OnInit, OnDestroy {
     this.streaming.set(false);
     this.activity.set(null);
     this.errorMessage.set(null);
+    this.syncControlsForScope(undefined, this.selectedEngineId(), null);
   }
 
   private promoteDraftTab(draftId: string, sessionId: string): void {
+    this.workspaceTabs.rekeySession(draftId, sessionId);
+    this.codePins.rekeySession(draftId, sessionId);
+    this.composerState.rekeySession(draftId, sessionId);
     const tabs = this.openTabIds();
     const replaced = tabs.map((t) => (t === draftId ? sessionId : t));
     this.setOpenTabIds([...new Set(replaced)]);
@@ -2643,7 +3168,13 @@ export class App implements OnInit, OnDestroy {
   private setOpenTabIds(ids: string[]): void {
     this.openTabIds.set(ids);
     try {
-      globalThis.localStorage?.setItem(STORAGE_OPEN_TABS_KEY, JSON.stringify(ids));
+      const persistable = ids.filter(
+        (id) => !id.startsWith(FILE_TAB_PREFIX) && !isMentionTabId(id),
+      );
+      globalThis.localStorage?.setItem(
+        STORAGE_OPEN_TABS_KEY,
+        JSON.stringify(persistable),
+      );
     } catch {
       // Ignore storage quota or private-mode errors
     }
@@ -2734,34 +3265,58 @@ export class App implements OnInit, OnDestroy {
   }
 
   private syncSelectedModel(detail: SessionDetail): void {
+    this.syncControlsForScope(detail.id, detail.engineId, detail);
+  }
+
+  private syncControlsForScope(
+    scopeId: string | undefined,
+    engineId: string | null,
+    detail: SessionDetail | null | undefined,
+  ): void {
+    const saved = this.composerState.getControls(scopeId);
+    const defaults = engineId
+      ? this.engineCatalogDefaults.get(engineId)
+      : undefined;
+
     const modelOptions = this.controlOptionsForSession(
-      detail.models,
+      detail?.models,
       this.engineModels(),
-      detail.engineId,
+      engineId ?? '',
     );
     this.selectedModel.set(
-      this.resolveSelectedControlId(modelOptions, detail.currentModelId) ??
-        'default',
+      this.resolveSelectedControlId(
+        modelOptions,
+        saved?.modelId,
+        detail?.currentModelId,
+        defaults?.modelId,
+      ) ?? 'default',
     );
 
     const modeOptions = this.controlOptionsForSession(
-      detail.modes,
+      detail?.modes,
       this.engineModes(),
-      detail.engineId,
+      engineId ?? '',
     );
     this.selectedMode.set(
-      this.resolveSelectedControlId(modeOptions, detail.currentModeId),
+      this.resolveSelectedControlId(
+        modeOptions,
+        saved?.modeId,
+        detail?.currentModeId,
+        defaults?.modeId,
+      ),
     );
 
     const thinkingOptions = this.controlOptionsForSession(
-      detail.thinkingLevels,
+      detail?.thinkingLevels,
       this.engineThinkingLevels(),
-      detail.engineId,
+      engineId ?? '',
     );
     this.selectedThinking.set(
       this.resolveSelectedControlId(
         thinkingOptions,
-        detail.currentThinkingLevel,
+        saved?.thinkingLevel,
+        detail?.currentThinkingLevel,
+        defaults?.thinkingLevel,
       ),
     );
   }
@@ -2793,6 +3348,11 @@ export class App implements OnInit, OnDestroy {
       this.engineModels().length > 0
     ) {
       this.loadingModels.set(false);
+      const active = this.activeSession();
+      const targetEngine = active?.engineId ?? this.selectedEngineId();
+      if (targetEngine === engineId) {
+        this.syncControlsForScope(this.contextSessionId(), engineId, active);
+      }
       return;
     }
 
@@ -2811,6 +3371,13 @@ export class App implements OnInit, OnDestroy {
         return;
       }
       this.engineCatalogForId.set(engineId);
+      this.engineCatalogDefaults.set(engineId, {
+        ...(response.currentModelId ? { modelId: response.currentModelId } : {}),
+        ...(response.currentModeId ? { modeId: response.currentModeId } : {}),
+        ...(response.currentThinkingLevel
+          ? { thinkingLevel: response.currentThinkingLevel }
+          : {}),
+      });
       const options = response.models.map((m) => ({
         id: m.id,
         label: m.name,
@@ -2821,16 +3388,6 @@ export class App implements OnInit, OnDestroy {
         capabilities: m.capabilities,
       }));
       this.engineModels.set(options);
-      const activeModelId = this.activeSession()?.currentModelId;
-      if (!activeModelId || !options.some((option) => option.id === activeModelId)) {
-        this.selectedModel.set(
-          this.resolveSelectedControlId(
-            options,
-            activeModelId,
-            response.currentModelId,
-          ) ?? 'default',
-        );
-      }
 
       const modeOpts = (response.modes ?? []).map((m) => ({
         id: m.id,
@@ -2838,16 +3395,6 @@ export class App implements OnInit, OnDestroy {
         description: m.description,
       }));
       this.engineModes.set(modeOpts);
-      const activeModeId = this.activeSession()?.currentModeId;
-      if (!activeModeId || !modeOpts.some((option) => option.id === activeModeId)) {
-        this.selectedMode.set(
-          this.resolveSelectedControlId(
-            modeOpts,
-            activeModeId,
-            response.currentModeId,
-          ),
-        );
-      }
 
       const thinkingOpts = (response.thinkingLevels ?? []).map((t) => ({
         id: t.id,
@@ -2855,18 +3402,11 @@ export class App implements OnInit, OnDestroy {
       }));
       this.engineThinkingLevels.set(thinkingOpts);
       this.engineCommands.set(response.commands ?? []);
-      const activeThinkingId = this.activeSession()?.currentThinkingLevel;
-      if (
-        !activeThinkingId ||
-        !thinkingOpts.some((option) => option.id === activeThinkingId)
-      ) {
-        this.selectedThinking.set(
-          this.resolveSelectedControlId(
-            thinkingOpts,
-            activeThinkingId,
-            response.currentThinkingLevel,
-          ),
-        );
+
+      const active = this.activeSession();
+      const targetEngine = active?.engineId ?? this.selectedEngineId();
+      if (targetEngine === engineId) {
+        this.syncControlsForScope(this.contextSessionId(), engineId, active);
       }
     } catch (error) {
       if (seq !== this.modelLoadSeq) {
@@ -3158,6 +3698,60 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
+  private saveTranscriptScroll(
+    sessionId: string | undefined = this.activeSession()?.id,
+  ): void {
+    if (!sessionId) return;
+    const el = this.transcriptRef()?.nativeElement;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    this.sessionScrollPositions.set(sessionId, {
+      scrollTop: el.scrollTop,
+      atBottom: distanceFromBottom <= 80,
+      activeTurnId: this.activeTurnId(),
+      firstMessageIndex: this.activeSession()?.firstMessageIndex ?? 0,
+    });
+  }
+
+  private restoreTranscriptScroll(sessionId: string): void {
+    const saved = this.sessionScrollPositions.get(sessionId);
+    if (!saved || saved.atBottom) {
+      this.scrollTranscriptToBottom(true);
+      return;
+    }
+    this.userScrolledAway = true;
+    if (saved.activeTurnId) {
+      this.activeTurnId.set(saved.activeTurnId);
+    }
+    const restore = () => {
+      if (this.activeTabId() !== sessionId) return;
+      const el = this.transcriptRef()?.nativeElement;
+      if (!el) return;
+      const currentFirst = this.activeSession()?.firstMessageIndex ?? 0;
+      if (currentFirst === saved.firstMessageIndex) {
+        const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+        el.scrollTop = Math.min(saved.scrollTop, maxTop);
+      } else if (saved.activeTurnId) {
+        const target = el.querySelector<HTMLElement>(
+          `[data-user-turn-id="${saved.activeTurnId}"]`,
+        );
+        if (target) {
+          target.scrollIntoView({ behavior: 'auto', block: 'start' });
+        } else {
+          const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+          el.scrollTop = Math.min(saved.scrollTop, maxTop);
+        }
+      }
+      if (saved.activeTurnId) {
+        this.activeTurnId.set(saved.activeTurnId);
+      }
+    };
+    requestAnimationFrame(() => {
+      restore();
+      requestAnimationFrame(restore);
+    });
+  }
+
   private scrollTranscriptToBottom(force = false): void {
     if (force) {
       this.userScrolledAway = false;
@@ -3356,6 +3950,29 @@ function readStoredSidebarWidth(): number {
     return Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, Math.round(parsed)));
   } catch {
     return DEFAULT_SIDEBAR_WIDTH;
+  }
+}
+
+function readStoredGitPanelOpen(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(STORAGE_GIT_PANEL_OPEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function readStoredGitPanelWidth(): number {
+  try {
+    const raw = globalThis.localStorage?.getItem(STORAGE_GIT_PANEL_WIDTH_KEY);
+    if (!raw) return DEFAULT_GIT_PANEL_WIDTH;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return DEFAULT_GIT_PANEL_WIDTH;
+    return Math.min(
+      MAX_GIT_PANEL_WIDTH,
+      Math.max(MIN_GIT_PANEL_WIDTH, Math.round(parsed)),
+    );
+  } catch {
+    return DEFAULT_GIT_PANEL_WIDTH;
   }
 }
 

@@ -1,0 +1,100 @@
+<div
+  #card
+  class="annotation-card"
+  role="dialog"
+  aria-label="Pin annotation"
+  [style.top.px]="spot().top"
+  [style.left.px]="spot().left"
+  (click)="$event.stopPropagation()"
+>
+  <header class="annotation-head">
+    <div class="annotation-target">
+      <span class="annotation-path" [title]="target().path">{{ target().path }}</span>
+      @if (target().range; as range) {
+        <span class="annotation-range">{{ range }}</span>
+      }
+    </div>
+    <button
+      type="button"
+      class="annotation-close"
+      aria-label="Close"
+      (click)="dismiss.emit()"
+    >
+      ×
+    </button>
+  </header>
+
+  <div class="annotation-toolbar">
+    <div class="annotation-tabs" role="tablist">
+      <button
+        type="button"
+        role="tab"
+        [attr.aria-selected]="tab() === 'write'"
+        [class.active]="tab() === 'write'"
+        (click)="setTab('write')"
+      >
+        Write
+      </button>
+      <button
+        type="button"
+        role="tab"
+        [attr.aria-selected]="tab() === 'preview'"
+        [class.active]="tab() === 'preview'"
+        (click)="setTab('preview')"
+      >
+        Preview
+      </button>
+    </div>
+    <div class="annotation-fmt">
+      <button type="button" title="Bold (Ctrl+B)" (click)="applyFormat('bold')">
+        <strong>B</strong>
+      </button>
+      <button type="button" title="Italic (Ctrl+I)" (click)="applyFormat('italic')">
+        <em>I</em>
+      </button>
+      <button type="button" title="Code (Ctrl+E)" (click)="applyFormat('code')">
+        <code>&lt;/&gt;</code>
+      </button>
+      <button type="button" title="Bullet list" (click)="applyFormat('list')">
+        •
+      </button>
+    </div>
+  </div>
+
+  @if (tab() === 'write') {
+    <textarea
+      #editor
+      class="annotation-input"
+      rows="6"
+      placeholder="Add a note for this highlighted code..."
+      [value]="draft()"
+      (input)="onInput($event)"
+      (keydown)="onKeydown($event)"
+    ></textarea>
+  } @else {
+    <div class="annotation-preview md-content">
+      @if (draft().trim().length > 0) {
+        <div [innerHTML]="previewHtml()"></div>
+      } @else {
+        <span class="annotation-empty">Nothing to preview.</span>
+      }
+    </div>
+  }
+
+  <footer class="annotation-foot">
+    <span class="annotation-hint">Markdown · Ctrl+Enter saves</span>
+    <div class="annotation-btns">
+      @if (note().trim().length > 0) {
+        <button type="button" class="ann-btn danger" (click)="clear()">
+          Clear
+        </button>
+      }
+      <button type="button" class="ann-btn" (click)="dismiss.emit()">
+        Cancel
+      </button>
+      <button type="button" class="ann-btn primary" (click)="commit()">
+        Save
+      </button>
+    </div>
+  </footer>
+</div>

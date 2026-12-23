@@ -151,6 +151,152 @@
   color: var(--text-primary);
 }
 
+.tab-file-icon {
+  position: relative;
+  display: inline-block;
+  width: 8px;
+  height: 10px;
+  flex-shrink: 0;
+  border: 1.1px solid var(--text-muted);
+  border-radius: 1.5px;
+}
+
+.tab-file-icon::after {
+  content: '';
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 3px;
+  height: 3px;
+  background: var(--surface-sidebar);
+  border-left: 1.1px solid var(--text-muted);
+  border-bottom: 1.1px solid var(--text-muted);
+}
+
+/* Owning session tab while one of its attached file chips is in front */
+.tab-item.parent {
+  background: color-mix(in srgb, var(--surface-main) 65%, var(--surface-sidebar));
+  color: var(--text-primary);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--accent) 65%, transparent);
+}
+
+/* Second row: file chips scoped to the active session */
+.chipbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: var(--surface-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  height: 22px;
+  max-width: 190px;
+  padding: 0 5px 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--morse-radius-sm);
+  background: var(--surface-bubble);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 100ms ease, border-color 100ms ease, color 100ms ease;
+}
+
+.file-chip.has-dir {
+  height: auto;
+  min-height: 30px;
+  padding: 3px 5px 3px 8px;
+}
+
+.file-chip:hover {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.file-chip.active {
+  max-width: none;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.file-chip-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.file-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-chip.active .file-chip-label {
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.file-chip-dir {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-chip-badge {
+  flex-shrink: 0;
+  font-family: var(--morse-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--warning);
+}
+
+.file-chip-badge[data-kind='A'],
+.file-chip-badge[data-kind='U'] {
+  color: var(--success);
+}
+
+.file-chip-badge[data-kind='D'],
+.file-chip-badge[data-kind='C'] {
+  color: var(--danger);
+}
+
+.file-chip-close {
+  width: 15px;
+  height: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+}
+
+.file-chip-close:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
 .menu-scrim {
   position: fixed;
   inset: 0;

@@ -7,6 +7,8 @@ import {
   output,
   signal,
 } from '@angular/core';
+import { fileIconKind, type FileIconKind } from '../../utils/file-tree';
+import { FileIcon } from '../file-icon/file-icon';
 
 export interface SessionTabItem {
   id: string;
@@ -14,6 +16,17 @@ export interface SessionTabItem {
   engineId: string;
   streaming: boolean;
   isDraft?: boolean;
+  isFile?: boolean;
+  tooltip?: string;
+}
+
+export interface SessionFileChipItem {
+  id: string;
+  title: string;
+  /** Shown on a second line only when another open chip shares `title`. */
+  dir?: string;
+  path: string;
+  badge?: string;
 }
 
 export interface TabReorderEvent {
@@ -31,6 +44,7 @@ interface ContextMenuState {
 @Component({
   selector: 'app-session-tabs',
   standalone: true,
+  imports: [FileIcon],
   templateUrl: './session-tabs.html',
   styleUrl: './session-tabs.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -38,15 +52,23 @@ interface ContextMenuState {
 export class SessionTabs {
   readonly tabs = input<SessionTabItem[]>([]);
   readonly activeTabId = input<string | null>(null);
+  readonly parentTabId = input<string | null>(null);
+  readonly fileChips = input<SessionFileChipItem[]>([]);
+  readonly activeChipId = input<string | null>(null);
   readonly isFreshSession = input<boolean>(false);
 
   readonly selectTab = output<string>();
   readonly closeTab = output<string>();
+  readonly selectChip = output<string>();
+  readonly closeChip = output<string>();
   readonly closeOthers = output<string>();
   readonly closeToRight = output<string>();
   readonly closeAll = output<void>();
   readonly reorderTabs = output<TabReorderEvent>();
   readonly newTab = output<void>();
+
+  protected readonly fileIconFor = (path: string): FileIconKind =>
+    fileIconKind(path, false);
 
   protected readonly draggingId = signal<string | null>(null);
   protected readonly dragOverId = signal<string | null>(null);
@@ -79,6 +101,24 @@ export class SessionTabs {
     event.stopPropagation();
     this.contextMenu.set(null);
     this.closeTab.emit(id);
+  }
+
+  protected onChipClick(id: string): void {
+    this.contextMenu.set(null);
+    this.selectChip.emit(id);
+  }
+
+  protected onChipAuxClick(event: MouseEvent, id: string): void {
+    if (event.button === 1) {
+      event.preventDefault();
+      this.closeChip.emit(id);
+    }
+  }
+
+  protected onChipCloseClick(event: MouseEvent, id: string): void {
+    event.stopPropagation();
+    this.contextMenu.set(null);
+    this.closeChip.emit(id);
   }
 
   protected onContextMenu(

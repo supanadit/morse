@@ -1,0 +1,149 @@
+<div
+  class="ce-backdrop"
+  role="dialog"
+  aria-modal="true"
+  [attr.aria-label]="modalTitle()"
+  (click)="requestClose()"
+>
+  <div class="ce-card" (click)="$event.stopPropagation()">
+    <header class="ce-head">
+      <div class="ce-title-group">
+        <app-file-icon [kind]="iconKind()" />
+        <span class="ce-title">{{ modalTitle() }}</span>
+        @if (dirty()) {
+          <span
+            class="ce-dirty-dot"
+            title="Unsaved changes"
+            aria-label="Unsaved changes"
+          ></span>
+        }
+
+        <label class="ce-lang-wrap" title="Syntax language for this code block">
+          <span class="sr-only">Language</span>
+          <select
+            class="ce-lang-select"
+            [ngModel]="language()"
+            (ngModelChange)="onLanguageChange($event)"
+          >
+            @for (opt of languageOptions(); track opt.id) {
+              <option [value]="opt.id" [selected]="opt.id === language()">
+                {{ opt.id ? opt.label + ' (' + opt.id + ')' : opt.label }}
+              </option>
+            }
+          </select>
+        </label>
+      </div>
+
+      <div class="ce-tools">
+        <button
+          type="button"
+          class="ce-tool-btn"
+          title="Toggle indentation width (2 or 4 spaces)"
+          (click)="toggleTabSize()"
+        >
+          Spaces: {{ tabSize() }}
+        </button>
+
+        <button
+          type="button"
+          class="ce-tool-btn"
+          [class.on]="wrap()"
+          [attr.aria-pressed]="wrap()"
+          title="Toggle word wrap"
+          (click)="toggleWrap()"
+        >
+          Wrap
+        </button>
+
+        <span class="ce-stat">
+          {{ lineCount() }} {{ lineCount() === 1 ? 'line' : 'lines' }} ·
+          {{ charCount() }} chars
+        </span>
+
+        <button
+          type="button"
+          class="ce-close-btn"
+          title="Close (Esc)"
+          aria-label="Close code editor"
+          (click)="requestClose()"
+        >
+          ×
+        </button>
+      </div>
+    </header>
+
+    @if (confirmDiscard()) {
+      <div class="ce-discard-bar" role="alert">
+        <span>You have unsaved edits to this code block.</span>
+        <div class="ce-discard-actions">
+          <button
+            type="button"
+            class="ce-btn subtle"
+            (click)="keepEditing()"
+          >
+            Keep editing
+          </button>
+          <button
+            type="button"
+            class="ce-btn danger"
+            (click)="forceDiscard()"
+          >
+            Discard changes
+          </button>
+        </div>
+      </div>
+    }
+
+    <div class="ce-body">
+      @if (surfaceClass()) {
+        <ng-container #editorHost></ng-container>
+      } @else {
+        <textarea
+          class="ce-fallback"
+          spellcheck="false"
+          [value]="code()"
+          (input)="onFallbackInput($event)"
+          (keydown)="onFallbackKeydown($event)"
+        ></textarea>
+        @if (surfaceFailed()) {
+          <button
+            type="button"
+            class="ce-retry-btn"
+            (click)="loadSurface()"
+          >
+            Reload code editor
+          </button>
+        }
+      }
+    </div>
+
+    <footer class="ce-foot">
+      <div class="ce-foot-left">
+        <span class="ce-cursor">Ln {{ cursor().line }}, Col {{ cursor().col }}</span>
+        <span class="ce-foot-sep" aria-hidden="true">·</span>
+        <span class="ce-hint">
+          <kbd>Tab</kbd> indent · <kbd>Shift+Tab</kbd> outdent · <kbd>Ctrl+F</kbd> find
+        </span>
+      </div>
+
+      <div class="ce-foot-actions">
+        <button
+          type="button"
+          class="ce-btn"
+          (click)="requestClose()"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="ce-btn primary"
+          title="Apply changes back to chat composer (Ctrl+Enter)"
+          (click)="commit()"
+        >
+          Apply to Composer
+          <kbd class="ce-btn-kbd">Ctrl+↵</kbd>
+        </button>
+      </div>
+    </footer>
+  </div>
+</div>

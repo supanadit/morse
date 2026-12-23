@@ -1,0 +1,121 @@
+<div class="gbp-backdrop" (click)="dismiss.emit()"></div>
+<div class="gbp-menu" role="dialog" aria-label="Switch or create branch">
+  @if (mode() === 'create') {
+    <div class="gbp-create">
+      <div class="gbp-create-head">
+        <span class="gbp-create-title">New branch</span>
+        <button
+          type="button"
+          class="gbp-back-btn"
+          title="Back to branch list"
+          (click)="backToList()"
+        >
+          Back
+        </button>
+      </div>
+      <div class="gbp-create-row">
+        <input
+          #createInput
+          class="gbp-input"
+          type="text"
+          placeholder="feature/my-branch"
+          aria-label="New branch name"
+          [value]="newBranchName()"
+          [disabled]="busy()"
+          (input)="onNewBranchInput($event)"
+          (keydown.enter)="confirmCreate()"
+          (keydown.escape)="dismiss.emit()"
+        />
+        <button
+          type="button"
+          class="gbp-primary"
+          [disabled]="busy() || newBranchName().trim().length === 0"
+          (click)="confirmCreate()"
+        >
+          Create
+        </button>
+      </div>
+    </div>
+  } @else {
+    <div class="gbp-filter-wrap">
+      <input
+        #filterInput
+        class="gbp-input"
+        type="search"
+        placeholder="Filter branches or tags…"
+        aria-label="Filter branches or tags"
+        [value]="filter()"
+        (input)="onFilterInput($event)"
+        (keydown.escape)="dismiss.emit()"
+      />
+    </div>
+
+    <div class="gbp-list">
+      <button
+        type="button"
+        class="gbp-row gbp-action-row"
+        [disabled]="busy()"
+        (click)="startCreate()"
+      >
+        <span class="gbp-icon" aria-hidden="true">+</span>
+        <span class="gbp-name">Create new branch…</span>
+      </button>
+
+      @if (locals().length > 0) {
+        <div class="gbp-group">Local</div>
+        @for (name of locals(); track name) {
+          <button
+            type="button"
+            class="gbp-row"
+            [class.current]="name === branches().current"
+            [disabled]="busy()"
+            [title]="name"
+            (click)="choose(name)"
+          >
+            <span class="gbp-icon" aria-hidden="true">
+              {{ name === branches().current ? '✓' : '⎇' }}
+            </span>
+            <span class="gbp-name">{{ name }}</span>
+          </button>
+        }
+      }
+
+      @if (remotes().length > 0) {
+        <div class="gbp-group">Remote</div>
+        @for (name of remotes(); track name) {
+          <button
+            type="button"
+            class="gbp-row"
+            [disabled]="busy()"
+            [title]="name"
+            (click)="choose(remoteShortName(name))"
+          >
+            <span class="gbp-icon" aria-hidden="true">⎇</span>
+            <span class="gbp-name">{{ remoteShortName(name) }}</span>
+            <span class="gbp-remote">{{ name }}</span>
+          </button>
+        }
+      }
+
+      @if (tags().length > 0) {
+        <div class="gbp-group">Tags</div>
+        @for (name of tags(); track name) {
+          <button
+            type="button"
+            class="gbp-row"
+            [disabled]="busy()"
+            [title]="name"
+            (click)="choose(name)"
+          >
+            <span class="gbp-icon" aria-hidden="true">#</span>
+            <span class="gbp-name">{{ name }}</span>
+          </button>
+        }
+      }
+
+      @if (!hasMatches() && filter().trim().length > 0) {
+        <div class="gbp-empty">No branch matches “{{ filter() }}”.</div>
+      }
+    </div>
+  }
+</div>

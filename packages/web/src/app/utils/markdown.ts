@@ -1,3 +1,5 @@
+import { highlightCode } from './highlight';
+
 const MARKDOWN_CACHE_LIMIT = 400;
 const markdownCache = new Map<string, string>();
 
@@ -49,8 +51,13 @@ function renderMarkdownUncached(source: string): string {
         i += 1;
       }
       const langLabel = lang || 'text';
+      const highlighted = highlightCode(codeLines.join('\n'), fence.lang);
+      const codeClass =
+        highlighted.language !== 'text'
+          ? ` class="hljs language-${escapeHtml(highlighted.language)}"`
+          : '';
       out.push(
-        `<div class="md-code-block"><div class="md-code-head"><span class="md-code-lang">${langLabel}</span><span role="button" tabindex="0" class="md-copy-btn">Copy</span></div><pre class="md-pre"><code>${escapeHtml(codeLines.join('\n'))}</code></pre></div>`,
+        `<div class="md-code-block"><div class="md-code-head"><span class="md-code-lang">${langLabel}</span><span role="button" tabindex="0" class="md-copy-btn">Copy</span></div><pre class="md-pre"><code${codeClass}>${highlighted.html}</code></pre></div>`,
       );
       continue;
     }
@@ -323,8 +330,8 @@ function renderInline(raw: string): string {
       stash(renderFileChip(rawLabel, rawUri)),
   );
 
-  // 2. Inline code spans: `code`
-  work = work.replace(/`([^`]+)`/g, (_match, code: string) =>
+  // 2. Inline code spans (CommonMark: matches equal-length backtick runs, e.g. `x`, `` `x` ``, ```` ```ts ````)
+  work = replaceInlineCodeSpans(work, (code) =>
     stash(`<code class="md-inline-code">${escapeHtml(code)}</code>`),
   );
 
@@ -379,6 +386,71 @@ function renderFileChip(rawLabel: string, rawUri: string): string {
     lineBadge +
     `</span>`
   );
+}
+
+function replaceInlineCodeSpans(
+  input: string,
+  renderCode: (code: string) => string,
+): string {
+  if (!input.includes('`')) {
+    return input;
+  }
+  let out = '';
+  let i = 0;
+  while (i < input.length) {
+    if (input[i] !== '`') {
+      out += input[i]!;
+      i += 1;
+      continue;
+    }
+
+    let openEnd = i;
+    while (openEnd < input.length && input[openEnd] === '`') {
+      openEnd += 1;
+    }
+    const tickCount = openEnd - i;
+
+    // Scan forward for a matching backtick run of exact length `tickCount`.
+    let closeStart = -1;
+    let j = openEnd;
+    while (j < input.length) {
+      if (input[j] !== '`') {
+        j += 1;
+        continue;
+      }
+      let runEnd = j;
+      while (runEnd < input.length && input[runEnd] === '`') {
+        runEnd += 1;
+      }
+      if (runEnd - j === tickCount) {
+        closeStart = j;
+        break;
+      }
+      j = runEnd;
+    }
+
+    if (closeStart === -1) {
+      out += input.slice(i, openEnd);
+      i = openEnd;
+      continue;
+    }
+
+    let content = input.slice(openEnd, closeStart);
+    // CommonMark §6.1: strip one single leading & trailing space if both exist
+    // and content is not entirely spaces.
+    if (
+      content.length >= 2 &&
+      content.startsWith(' ') &&
+      content.endsWith(' ') &&
+      /[^ ]/.test(content)
+    ) {
+      content = content.slice(1, -1);
+    }
+
+    out += renderCode(content);
+    i = closeStart + tickCount;
+  }
+  return out;
 }
 
 function escapeHtml(value: string): string {

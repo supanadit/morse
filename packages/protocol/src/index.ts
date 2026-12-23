@@ -411,6 +411,100 @@ export interface DirectoryListing {
   roots: DirectoryEntry[];
 }
 
+export interface WorkspaceDirItem {
+  name: string;
+  /** Project-relative POSIX path. */
+  path: string;
+  kind: 'dir' | 'file';
+  size?: number;
+}
+
+export interface WorkspaceDirListing {
+  /** Project-relative POSIX path (`''` for root). */
+  path: string;
+  entries: WorkspaceDirItem[];
+}
+
+export interface WorkspaceFilesListing {
+  cwd: string;
+  files: string[];
+  truncated: boolean;
+}
+
+export interface WorkspaceFilePreview {
+  path: string;
+  content: string;
+  size: number;
+  truncated: boolean;
+  binary: boolean;
+}
+
+export interface GitFileStatus {
+  path: string;
+  /** Two-letter `git status --porcelain=v1` code (e.g. ` M`, `M `, `??`, `A `). */
+  status: string;
+}
+
+export interface GitStatus {
+  isRepo: boolean;
+  files: GitFileStatus[];
+  branch?: string;
+  refs?: string;
+}
+
+export interface GitSync {
+  isRepo: boolean;
+  branch?: string;
+  upstream?: string;
+  ahead: number;
+  behind: number;
+}
+
+export interface GitBranches {
+  isRepo: boolean;
+  current?: string;
+  local: string[];
+  remote: string[];
+  tags: string[];
+}
+
+export interface GitMutationResult {
+  ok: boolean;
+  message?: string;
+}
+
+export interface GitSyncMutationResult extends GitMutationResult {
+  sync: GitSync;
+}
+
+export interface GitCwdRequest {
+  cwd?: string;
+}
+
+export interface GitPathsRequest {
+  cwd?: string;
+  paths: string[];
+}
+
+export interface GitCommitRequest {
+  cwd?: string;
+  message: string;
+  amend?: boolean;
+}
+
+export interface GitCheckoutRequest {
+  cwd?: string;
+  branch: string;
+  create?: boolean;
+}
+
+export interface WorkspaceGitDiff {
+  path: string;
+  diff: string;
+}
+
+export type DiffViewMode = 'file' | 'unified' | 'split';
+
 export interface ForkMessageRequest {
   messageId: string;
 }

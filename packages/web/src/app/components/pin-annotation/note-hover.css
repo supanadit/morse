@@ -1,0 +1,16 @@
+.note-hover-card {
+  position: fixed;
+  z-index: 1200;
+  max-width: 380px;
+  max-height: 240px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--morse-radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 35%);
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
+}

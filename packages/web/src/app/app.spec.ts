@@ -11,6 +11,8 @@ import {
   type GlobalSessionEvent,
   type SessionStreamEvent,
 } from './services/morse-api.service';
+import { WorkspaceApiService } from './services/workspace-api.service';
+import { CODE_VIEWER_LOADER } from './components/code-viewer/code-viewer-loader';
 
 describe('App', () => {
   const mockEngines: EngineInfo[] = [
@@ -172,6 +174,26 @@ describe('App', () => {
               };
             },
           },
+        },
+        {
+          provide: WorkspaceApiService,
+          useValue: {
+            listDir: async () => ({ path: '', entries: [] }),
+            listFiles: async () => ({ cwd: '/tmp/morse', files: [], truncated: false }),
+            readFile: async (_cwd: string, path: string) => ({
+              path,
+              content: 'export const ok = true;\n',
+              size: 24,
+              truncated: false,
+              binary: false,
+            }),
+            gitStatus: async () => ({ isRepo: true, files: [], branch: 'main' }),
+            gitDiff: async (_cwd: string, path: string) => ({ path, diff: '' }),
+          },
+        },
+        {
+          provide: CODE_VIEWER_LOADER,
+          useValue: () => Promise.reject(new Error('disabled in app shell spec')),
         },
       ],
     }).compileComponents();
@@ -894,5 +916,228 @@ describe('App', () => {
 
     expect(el.querySelector('app-command-palette')).toBeNull();
     expect(el.querySelector('.welcome-empty')).toBeNull();
+  });
+
+  it('toggles between session transcript and attached file chip, and restores active session tab on close', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('.session-item') as HTMLElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const app = fixture.componentInstance as unknown as {
+      openWorkspaceFile(cwd: string, path: string): void;
+      activeTabId(): string | null;
+    };
+
+    // Open a file chip under the active session
+    app.openWorkspaceFile('/tmp/morse', 'src/index.ts');
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(el.querySelector('app-file-preview')).not.toBeNull();
+    expect(el.querySelector('.file-chip.active')).not.toBeNull();
+    expect(el.querySelector('.tab-item.parent')).not.toBeNull();
+
+    // Clicking the active file chip toggles back to the owning session transcript
+    (el.querySelector('.file-chip') as HTMLElement).click();
+    fixture.detectChanges();
+    expect(app.activeTabId()).toBe('sess-1');
+    expect(el.querySelector('app-file-preview')).toBeNull();
+    expect(el.querySelector('.tab-item.active')).not.toBeNull();
+    expect(el.querySelector('.file-chip.active')).toBeNull();
+
+    // Clicking the inactive file chip focuses the file viewer again
+    (el.querySelector('.file-chip') as HTMLElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('app-file-preview')).not.toBeNull();
+    expect(el.querySelector('.file-chip.active')).not.toBeNull();
+
+    // Closing the active chip returns focus and active styling to the session tab
+    (el.querySelector('.file-chip-close') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(app.activeTabId()).toBe('sess-1');
+    expect(el.querySelector('app-file-preview')).toBeNull();
+    expect(el.querySelector('.tab-item.active')).not.toBeNull();
+    expect(el.querySelector('.file-chip')).toBeNull();
+
+    // Clicking a REAL rendered transcript file:// chip (via [innerHTML]) opens
+    // the file and highlights its referenced line range.
+    streamListener?.({
+      type: 'session/message',
+      message: {
+        id: 'm-chip',
+        role: 'assistant',
+        text: 'Check [index.ts](file:///tmp/morse/src/index.ts#L10-L25) for details.',
+        createdAt: '2026-12-10T00:00:01.000Z',
+      },
+    });
+    fixture.detectChanges();
+
+    const renderedChip = el.querySelector(
+      '.transcript .md-file-chip',
+    ) as HTMLElement | null;
+    expect(renderedChip).not.toBeNull();
+    expect(renderedChip?.getAttribute('data-file-path')).toBe(
+      '/tmp/morse/src/index.ts',
+    );
+    expect(renderedChip?.getAttribute('data-file-line')).toBe('10-25');
+    renderedChip!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const activeFileTab = (
+      fixture.componentInstance as unknown as {
+        activeFileTab(): { path: string; focusLine?: number; focusEndLine?: number } | undefined;
+      }
+    ).activeFileTab();
+    expect(activeFileTab?.path).toBe('src/index.ts');
+    expect(activeFileTab?.focusLine).toBe(10);
+    expect(activeFileTab?.focusEndLine).toBe(25);
+  });
+
+  it('preserves transcript scroll position when toggling or closing a file chip', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('.session-item') as HTMLElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const transcriptBefore = el.querySelector('.transcript') as HTMLElement;
+    expect(transcriptBefore).not.toBeNull();
+    Object.defineProperty(transcriptBefore, 'scrollHeight', {
+      configurable: true,
+      value: 2000,
+    });
+    Object.defineProperty(transcriptBefore, 'clientHeight', {
+      configurable: true,
+      value: 500,
+    });
+    transcriptBefore.scrollTop = 420;
+
+    const app = fixture.componentInstance as unknown as {
+      openWorkspaceFile(cwd: string, path: string): void;
+      onCloseFileChip(id: string): void;
+      activeTabId(): string | null;
+    };
+    app.openWorkspaceFile('/tmp/morse', 'src/index.ts');
+    fixture.detectChanges();
+    expect(el.querySelector('.transcript')).toBeNull();
+
+    const chipId = app.activeTabId()!;
+    app.onCloseFileChip(chipId);
+    fixture.detectChanges();
+
+    const transcriptAfter = el.querySelector('.transcript') as HTMLElement;
+    expect(transcriptAfter).not.toBeNull();
+    Object.defineProperty(transcriptAfter, 'scrollHeight', {
+      configurable: true,
+      value: 2000,
+    });
+    Object.defineProperty(transcriptAfter, 'clientHeight', {
+      configurable: true,
+      value: 500,
+    });
+
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+    expect(transcriptAfter.scrollTop).toBe(420);
+  });
+
+  it('isolates composer draft and dropdown selections per tab without leaking on switch or close', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('.session-item') as HTMLElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const app = fixture.componentInstance as unknown as {
+      onNewSession(cwd?: string): void;
+      onCloseTab(id: string): void;
+      onSelectSession(id: string): Promise<void>;
+      onModelChange(modelId: string): Promise<void>;
+      onModeChange(modeId: string): Promise<void>;
+      onThinkingChange(level: string): Promise<void>;
+      selectedModel(): string;
+      selectedMode(): string | undefined;
+      selectedThinking(): string | undefined;
+      activeTabId(): string | null;
+    };
+
+    // Type a draft and pick non-default model/mode/thinking on sess-1
+    // (mock defaults are gemini-4-neon / build / high)
+    const textarea = el.querySelector(
+      'app-chat-composer textarea',
+    ) as HTMLTextAreaElement;
+    textarea.value = 'Unsent draft on sess-1';
+    textarea.dispatchEvent(new Event('input'));
+    await app.onModelChange('claude-opus-5-5');
+    await app.onModeChange('plan');
+    await app.onThinkingChange('low');
+    fixture.detectChanges();
+
+    // Open a brand new draft tab: neither draft text nor model/mode/thinking should leak
+    app.onNewSession('/tmp/morse');
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const draftTabId = app.activeTabId()!;
+    const draftTextarea = el.querySelector(
+      'app-chat-composer textarea',
+    ) as HTMLTextAreaElement;
+    expect(draftTextarea.value).toBe('');
+    expect(app.selectedModel()).toBe('gemini-4-neon');
+    expect(app.selectedMode()).toBe('build');
+    expect(app.selectedThinking()).toBe('high');
+
+    // Type something different in the draft tab, then switch back to sess-1
+    draftTextarea.value = 'Draft in new tab';
+    draftTextarea.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    await app.onSelectSession('sess-1');
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const restoredTextarea = el.querySelector(
+      'app-chat-composer textarea',
+    ) as HTMLTextAreaElement;
+    expect(restoredTextarea.value).toBe('Unsent draft on sess-1');
+    expect(app.selectedModel()).toBe('claude-opus-5-5');
+    expect(app.selectedMode()).toBe('plan');
+    expect(app.selectedThinking()).toBe('low');
+
+    // Close sess-1 tab and reopen it from sidebar: draft & dropdowns are still preserved
+    app.onCloseTab(draftTabId);
+    app.onCloseTab('sess-1');
+    fixture.detectChanges();
+
+    await app.onSelectSession('sess-1');
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const reopenedTextarea = el.querySelector(
+      'app-chat-composer textarea',
+    ) as HTMLTextAreaElement;
+    expect(reopenedTextarea.value).toBe('Unsent draft on sess-1');
+    expect(app.selectedModel()).toBe('claude-opus-5-5');
+    expect(app.selectedMode()).toBe('plan');
+    expect(app.selectedThinking()).toBe('low');
   });
 });

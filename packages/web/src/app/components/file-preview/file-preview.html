@@ -1,0 +1,160 @@
+<div class="fp-shell">
+  <header class="fp-head">
+    <div class="fp-path-wrap">
+      <span class="fp-path" [title]="tab().path">{{ tab().path }}</span>
+      @if (gitBadge(); as badge) {
+        <span class="fp-git-badge" [attr.data-kind]="badge">{{ badge }}</span>
+      }
+      @if (tab().commitHash; as hash) {
+        <span class="fp-commit">{{ hash.slice(0, 7) }}</span>
+      }
+    </div>
+
+    <div class="fp-meta">
+      @if (diffable()) {
+        <div class="fp-modes" role="group" aria-label="Preview mode">
+          @if (!tab().commitHash) {
+            <button
+              type="button"
+              [class.on]="mode() === 'file'"
+              (click)="setMode('file')"
+            >
+              File
+            </button>
+          }
+          <button
+            type="button"
+            [class.on]="mode() === 'unified'"
+            (click)="setMode('unified')"
+          >
+            Unified
+          </button>
+          <button
+            type="button"
+            [class.on]="mode() === 'split'"
+            (click)="setMode('split')"
+          >
+            Split
+          </button>
+        </div>
+        @if (mode() !== 'file') {
+          <span class="fp-stat">{{ diffStats() }}</span>
+        }
+      }
+
+      @if (pendingPin(); as pending) {
+        <button
+          type="button"
+          class="fp-pin-btn"
+          title="Highlight & attach selected lines to chat"
+          (click)="pinPending()"
+        >
+          ⧉ Pin {{ pinRangeLabel(pending) }}
+        </button>
+      }
+
+      @if (pins().length > 0) {
+        <div class="fp-pins-wrap" #pinsWrap>
+          <button
+            type="button"
+            class="fp-range-btn"
+            [class.open]="pinsMenuOpen()"
+            aria-haspopup="menu"
+            [attr.aria-expanded]="pinsMenuOpen()"
+            title="Manage pins (jump or remove)"
+            (click)="togglePinsMenu($event)"
+          >
+            {{ pins().length === 1 ? '1 pin' : pins().length + ' pins' }}
+          </button>
+
+          @if (pinsMenuOpen()) {
+            <div class="fp-pins-popover" role="menu" aria-label="Pinned ranges">
+              <div class="fp-pins-head">
+                <span>Highlighted ranges</span>
+                @if (pins().length > 1) {
+                  <button
+                    type="button"
+                    class="fp-pins-clear"
+                    (click)="clearFilePins($event)"
+                  >
+                    Clear all
+                  </button>
+                }
+              </div>
+              <div class="fp-pins-list">
+                @for (pin of pins(); track pin.id) {
+                  <div class="fp-pin-row" role="menuitem">
+                    <button
+                      type="button"
+                      class="fp-pin-jump"
+                      [title]="'Jump to ' + pinRangeLabel(pin)"
+                      (click)="jumpToPin(pin)"
+                    >
+                      <span class="fp-pin-range">{{ pinRangeLabel(pin) }}</span>
+                      @if (pinPreviewLine(pin); as preview) {
+                        <span class="fp-pin-snippet" [class.has-note]="!!pin.note">
+                          {{ preview }}
+                        </span>
+                      }
+                    </button>
+                    <button
+                      type="button"
+                      class="fp-pin-del"
+                      [title]="'Remove pin ' + pinRangeLabel(pin)"
+                      [attr.aria-label]="'Remove pin ' + pinRangeLabel(pin)"
+                      (click)="removePin($event, pin)"
+                    >
+                      ×
+                    </button>
+                  </div>
+                }
+              </div>
+            </div>
+          }
+        </div>
+      }
+
+      <span class="fp-badge">{{ tab().language }}</span>
+      <span class="fp-stat">{{ sizeLabel() }}</span>
+      <button
+        type="button"
+        class="fp-icon-btn"
+        title="Reload from disk"
+        aria-label="Reload from disk"
+        (click)="reload()"
+      >
+        ↻
+      </button>
+    </div>
+  </header>
+
+  <div class="fp-body">
+    @if (mode() !== 'file' && tab().diffLoading && diffText().length === 0) {
+      <p class="fp-hint">Loading diff…</p>
+    } @else if (mode() !== 'file' && tab().diffError; as diffErr) {
+      <p class="fp-hint error">{{ diffErr }}</p>
+    } @else if (mode() !== 'file' && parsedDiff().binary) {
+      <p class="fp-hint">Binary file · {{ sizeLabel() }} · no textual diff.</p>
+    } @else if (mode() !== 'file' && parsedDiff().hunks.length === 0) {
+      <p class="fp-hint">No changes against HEAD.</p>
+    } @else if (mode() === 'file' && tab().loading) {
+      <p class="fp-hint">Reading {{ tab().title }}…</p>
+    } @else if (mode() === 'file' && tab().error; as err) {
+      <p class="fp-hint error">{{ err }}</p>
+    } @else if (mode() === 'file' && tab().binary) {
+      <p class="fp-hint">Binary file · {{ sizeLabel() }} · no text preview.</p>
+    } @else if (viewerClass()) {
+      @if (mode() === 'file' && tab().truncated) {
+        <div class="fp-banner">Showing the first 512 KB of {{ sizeLabel() }}.</div>
+      }
+      <ng-container #viewerHost></ng-container>
+    } @else {
+      <pre class="fp-fallback">{{ mode() === 'file' ? tab().content : diffText() }}</pre>
+      @if (viewerFailed()) {
+        <button type="button" class="fp-retry-btn" (click)="loadViewer()">
+          Reload code viewer
+        </button>
+      }
+    }
+  </div>
+</div>

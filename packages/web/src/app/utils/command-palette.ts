@@ -9,6 +9,7 @@
 export type PaletteKind =
   | 'command'
   | 'tab'
+  | 'file'
   | 'session'
   | 'project'
   | 'model'
@@ -36,6 +37,7 @@ export interface PalettePrefixSpec {
 
 export const PALETTE_PREFIXES: readonly PalettePrefixSpec[] = [
   { prefix: '>', kind: 'command', label: 'commands' },
+  { prefix: '@', kind: 'file', label: 'files' },
   { prefix: '#', kind: 'session', label: 'sessions' },
   { prefix: ':', kind: 'project', label: 'projects' },
 ];
@@ -43,6 +45,7 @@ export const PALETTE_PREFIXES: readonly PalettePrefixSpec[] = [
 export const PALETTE_KIND_ORDER: readonly PaletteKind[] = [
   'command',
   'tab',
+  'file',
   'session',
   'project',
   'model',
@@ -53,6 +56,7 @@ export const PALETTE_KIND_ORDER: readonly PaletteKind[] = [
 export const PALETTE_KIND_TITLES: Record<PaletteKind, string> = {
   command: 'Commands',
   tab: 'Open tabs',
+  file: 'Files',
   session: 'Sessions',
   project: 'Projects',
   model: 'Models',

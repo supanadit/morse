@@ -1,0 +1,344 @@
+import { execFile } from 'node:child_process';
+import { open, readdir, stat } from 'node:fs/promises';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import type {
+  GitFileStatus,
+  GitStatus,
+  WorkspaceDirItem,
+  WorkspaceDirListing,
+  WorkspaceFilePreview,
+  WorkspaceFilesListing,
+  WorkspaceGitDiff,
+} from '@morse/protocol';
+import { BadRequestError, NotFoundError } from './errors.js';
+
+/** Maximum bytes loaded for a single code-viewer preview tab (512 KB). */
+export const MAX_PREVIEW_BYTES = 512 * 1024;
+
+/** How many leading bytes are inspected for NUL bytes to detect binary files. */
+const SNIFF_BYTES = 8 * 1024;
+
+/** Maximum flat file paths returned for search/quick-open indexing. */
+const MAX_INDEX_FILES = 5_000;
+
+/** Directories skipped during non-git fallback recursive file indexing. */
+const FALLBACK_SKIP_DIRS = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'build',
+  'out',
+  '.next',
+  '.nuxt',
+  '.angular',
+  '.turbo',
+  '.cache',
+  'coverage',
+  '__pycache__',
+  '.venv',
+  'venv',
+]);
+
+/** Convert platform path separators to POSIX `/` for wire consistency. */
+export function toPosixPath(path: string): string {
+  return path.split('\\').join('/');
+}
+
+/**
+ * Resolve a client-supplied relative path under `cwd`, rejecting absolute paths
+ * and any traversal that escapes the workspace root.
+ */
+export function resolveWithin(
+  cwd: string,
+  requested: string,
+  options: { allowRoot?: boolean } = {},
+): string {
+  const trimmed = requested.trim();
+  if (!trimmed || trimmed === '.') {
+    if (options.allowRoot) {
+      return resolve(cwd);
+    }
+    throw new BadRequestError('A relative file path is required.');
+  }
+  if (isAbsolute(trimmed)) {
+    throw new BadRequestError('Path must be relative to the workspace.');
+  }
+  const root = resolve(cwd);
+  const target = resolve(root, trimmed);
+  const rel = relative(root, target);
+  if (rel.startsWith('..') || isAbsolute(rel)) {
+    throw new BadRequestError('Path escapes the workspace root.');
+  }
+  if (rel.length === 0 && !options.allowRoot) {
+    throw new BadRequestError('Path must point to a file inside the workspace.');
+  }
+  return target;
+}
+
+/**
+ * Require a valid existing directory root for workspace operations.
+ */
+export async function ensureWorkspaceRoot(cwd: string): Promise<string> {
+  const trimmed = cwd.trim();
+  if (!trimmed || !isAbsolute(trimmed)) {
+    throw new BadRequestError(`Workspace path must be absolute: ${cwd}`);
+  }
+  const root = resolve(trimmed);
+  let info;
+  try {
+    info = await stat(root);
+  } catch (error) {
+    throw new NotFoundError(
+      `Cannot read workspace ${root}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (!info.isDirectory()) {
+    throw new BadRequestError(`Workspace path is not a directory: ${root}`);
+  }
+  return root;
+}
+
+/**
+ * Read a single file for the code viewer. Caps content at `MAX_PREVIEW_BYTES`
+ * and marks NUL-containing files as binary with empty content.
+ */
+export async function readWorkspaceFile(
+  cwd: string,
+  requested: string,
+): Promise<WorkspaceFilePreview> {
+  const root = await ensureWorkspaceRoot(cwd);
+  const target = resolveWithin(root, requested);
+  const info = await stat(target).catch(() => undefined);
+  if (!info) {
+    throw new NotFoundError(`No such file: ${requested}`);
+  }
+  if (info.isDirectory()) {
+    throw new BadRequestError(`${requested} is a directory, not a file.`);
+  }
+  const handle = await open(target, 'r');
+  try {
+    const length = Math.min(info.size, MAX_PREVIEW_BYTES);
+    const buffer = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(buffer, 0, length, 0);
+    const slice = buffer.subarray(0, bytesRead);
+    const binary = slice
+      .subarray(0, Math.min(bytesRead, SNIFF_BYTES))
+      .includes(0);
+    return {
+      path: toPosixPath(relative(root, target)),
+      content: binary ? '' : slice.toString('utf8'),
+      size: info.size,
+      truncated: info.size > bytesRead,
+      binary,
+    };
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * List immediate children (folders and files) of one directory inside `cwd`.
+ * Only skips `.git` so hidden configs (`.env`, etc.) remain viewable.
+ */
+export async function listWorkspaceDir(
+  cwd: string,
+  requested = '',
+): Promise<WorkspaceDirListing> {
+  const root = await ensureWorkspaceRoot(cwd);
+  const target = resolveWithin(root, requested, { allowRoot: true });
+  let dirEntries;
+  try {
+    dirEntries = await readdir(target, { withFileTypes: true });
+  } catch (error) {
+    throw new NotFoundError(
+      `Cannot list directory ${requested || '.'}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
+  const items: WorkspaceDirItem[] = [];
+  for (const entry of dirEntries) {
+    if (entry.name === '.git') {
+      continue;
+    }
+    const fullPath = join(target, entry.name);
+    const relPath = toPosixPath(relative(root, fullPath));
+    if (entry.isDirectory()) {
+      items.push({ name: entry.name, path: relPath, kind: 'dir' });
+    } else if (entry.isFile()) {
+      const info = await stat(fullPath).catch(() => undefined);
+      items.push({
+        name: entry.name,
+        path: relPath,
+        kind: 'file',
+        ...(info ? { size: info.size } : {}),
+      });
+    }
+  }
+
+  items.sort((a, b) => {
+    if (a.kind !== b.kind) {
+      return a.kind === 'dir' ? -1 : 1;
+    }
+    return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  });
+
+  return {
+    path: toPosixPath(relative(root, target)),
+    entries: items,
+  };
+}
+
+/**
+ * Return a flat list of project-relative file paths for quick-open & search.
+ * Uses `git ls-files` inside git repositories and falls back to a filtered walk.
+ */
+export async function listWorkspaceFiles(
+  cwd: string,
+): Promise<WorkspaceFilesListing> {
+  const root = await ensureWorkspaceRoot(cwd);
+  const gitOutput = await gitText(
+    ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+    root,
+  );
+  if (gitOutput !== undefined) {
+    const all = gitOutput
+      .split('\0')
+      .map((item) => toPosixPath(item))
+      .filter((item) => item.length > 0);
+    const truncated = all.length > MAX_INDEX_FILES;
+    return {
+      cwd: root,
+      files: truncated ? all.slice(0, MAX_INDEX_FILES) : all,
+      truncated,
+    };
+  }
+
+  const files: string[] = [];
+  let truncated = false;
+  async function walk(dir: string): Promise<void> {
+    if (files.length >= MAX_INDEX_FILES) {
+      truncated = true;
+      return;
+    }
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (files.length >= MAX_INDEX_FILES) {
+        truncated = true;
+        return;
+      }
+      if (entry.isDirectory()) {
+        if (!FALLBACK_SKIP_DIRS.has(entry.name)) {
+          await walk(join(dir, entry.name));
+        }
+      } else if (entry.isFile()) {
+        files.push(toPosixPath(relative(root, join(dir, entry.name))));
+      }
+    }
+  }
+  await walk(root);
+  files.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  return { cwd: root, files, truncated };
+}
+
+/** Run a read-only `git` command, returning stdout or `undefined` on error. */
+export function gitText(
+  args: string[],
+  cwd: string,
+): Promise<string | undefined> {
+  return new Promise((resolvePromise) => {
+    execFile(
+      'git',
+      args,
+      {
+        cwd,
+        timeout: 5_000,
+        maxBuffer: 16 * 1024 * 1024,
+        windowsHide: true,
+      },
+      (error, stdout) => resolvePromise(error ? undefined : stdout),
+    );
+  });
+}
+
+/**
+ * Parse `git status --porcelain=v1 -z -uall` output into normalized entries.
+ */
+export function parsePorcelainStatus(output: string): GitFileStatus[] {
+  const files: GitFileStatus[] = [];
+  const records = output.split('\0');
+  for (let i = 0; i < records.length; i += 1) {
+    const rec = records[i];
+    if (!rec || rec.length < 4) {
+      continue;
+    }
+    const status = rec.slice(0, 2);
+    const path = toPosixPath(rec.slice(3));
+    if (status[0] === 'R' || status[0] === 'C') {
+      // `-z` outputs the original path as the next NUL-separated record.
+      i += 1;
+    }
+    files.push({ path, status });
+  }
+  return files;
+}
+
+/** Read working-tree git status and current branch name for `cwd`. */
+export async function getGitStatus(cwd: string): Promise<GitStatus> {
+  const root = await ensureWorkspaceRoot(cwd);
+  const statusOut = await gitText(
+    ['status', '--porcelain=v1', '-z', '-uall'],
+    root,
+  );
+  if (statusOut === undefined) {
+    return { isRepo: false, files: [] };
+  }
+  const branchOut = await gitText(['branch', '--show-current'], root);
+  const branch = branchOut?.trim() || undefined;
+  return {
+    isRepo: true,
+    files: parsePorcelainStatus(statusOut),
+    ...(branch ? { branch } : {}),
+  };
+}
+
+/**
+ * Read the unified diff for one file against `HEAD`, or within a specific commit
+ * when `commitHash` is provided.
+ */
+export async function getGitDiff(
+  cwd: string,
+  requested: string,
+  commitHash?: string,
+): Promise<WorkspaceGitDiff> {
+  const root = await ensureWorkspaceRoot(cwd);
+  const target = resolveWithin(root, requested);
+  const relPath = toPosixPath(relative(root, target));
+  const cleanCommit = commitHash?.trim();
+  if (cleanCommit && !/^[0-9a-f]{4,40}$/i.test(cleanCommit)) {
+    throw new BadRequestError(`Invalid commit hash: ${cleanCommit}`);
+  }
+
+  let diff: string | undefined;
+  if (cleanCommit) {
+    diff = await gitText(
+      ['show', '--format=', '--no-color', cleanCommit, '--', relPath],
+      root,
+    );
+  } else {
+    diff = await gitText(['diff', '--no-color', 'HEAD', '--', relPath], root);
+    if (diff === undefined) {
+      // Unborn HEAD (no commits yet): fall back to index vs worktree.
+      diff = await gitText(['diff', '--no-color', '--', relPath], root);
+    }
+  }
+
+  return {
+    path: relPath,
+    diff: diff ?? '',
+  };
+}

@@ -284,6 +284,24 @@
   color: var(--accent);
 }
 
+.chrome-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.chrome-git-btn {
+  width: auto;
+  min-width: 26px;
+  gap: 4px;
+  padding: 0 6px;
+}
+
+.chrome-git-badge {
+  font-family: var(--morse-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+}
+
 .command-trigger {
   height: 26px;
   display: flex;
@@ -451,10 +469,46 @@
 
 .sidebar-pane {
   position: relative;
+  display: flex;
+  flex-direction: column;
   flex-shrink: 0;
   height: 100%;
   min-width: 200px;
   max-width: 480px;
+  background: var(--surface-sidebar);
+}
+
+.sidebar-mode-tabs {
+  display: flex;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-chrome);
+}
+
+.sidebar-mode-tabs button {
+  flex: 1;
+  height: 28px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sidebar-mode-tabs button:hover {
+  color: var(--text-primary);
+}
+
+.sidebar-mode-tabs button.active {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent);
+}
+
+.floating-dock.hidden {
+  display: none;
 }
 
 .sidebar-pane.drawer {
@@ -482,8 +536,32 @@
 }
 
 .sidebar-resize-handle:hover,
-.sidebar-pane.resizing .sidebar-resize-handle {
+.sidebar-pane.resizing .sidebar-resize-handle,
+.right-resize-handle:hover,
+.right-sidebar-pane.resizing .right-resize-handle {
   background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.right-sidebar-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  height: 100%;
+  min-width: 240px;
+  max-width: 520px;
+  background: var(--surface-sidebar);
+}
+
+.right-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 6px;
+  z-index: 20;
+  cursor: ew-resize;
+  touch-action: none;
 }
 
 .workspace {

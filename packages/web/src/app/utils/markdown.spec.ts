@@ -95,12 +95,9 @@ describe('renderMarkdown', () => {
       '<span role="button" tabindex="0" class="md-copy-btn">Copy</span>',
     );
     expect(html).not.toContain('<button');
-    expect(html).toContain(
-      '<code>npm version 0.35.0 --workspaces</code>',
-    );
-    expect(html).toContain(
-      '<code>git add -A\n  git commit -m &quot;chore(release): v0.35.0&quot;</code>',
-    );
+    expect(html).toContain('class="hljs language-bash"');
+    expect(html).toContain('npm version 0.35.0 <span class="hljs-attr">--workspaces</span>');
+    expect(html).toContain('  git commit <span class="hljs-attr">-m</span> <span class="hljs-string">&quot;chore(release): v0.35.0&quot;</span>');
     expect(html).toContain('<ol class="md-list md-ol" start="2">');
     expect(html).not.toContain('```sh');
   });
@@ -112,14 +109,29 @@ describe('renderMarkdown', () => {
 
     const withInfo = renderMarkdown('```ts title="app.ts"\nconst x = 1;\n```');
     expect(withInfo).toContain('<span class="md-code-lang">ts</span>');
-    expect(withInfo).toContain('<code>const x = 1;</code>');
+    expect(withInfo).toContain('class="hljs language-typescript"');
+    expect(withInfo).toContain('hljs-keyword">const</span>');
 
     const fourTicks = renderMarkdown('````md\n```sh\necho hi\n```\n````');
     expect(fourTicks).toContain('<span class="md-code-lang">md</span>');
-    expect(fourTicks).toContain('<code>```sh\necho hi\n```</code>');
+    expect(fourTicks).toContain('echo hi');
 
     const tildes = renderMarkdown('  ~~~unknownlang\nhello\n  ~~~');
     expect(tildes).toContain('<span class="md-code-lang">unknownlang</span>');
     expect(tildes).toContain('<code>hello</code>');
+  });
+
+  it('renders CommonMark multi-backtick inline code spans without corrupting surrounding prose', () => {
+    const md =
+      'Pilih bahasa (dari kosong ```` ``` ```` → ```` ```ts ````, ganti ```` ```ts ```` → ```` ```py ````) atau **bold** setelah ```` ```typescript ````.';
+    const html = renderMarkdown(md);
+    expect(html).toContain('<code class="md-inline-code">```</code>');
+    expect(html).toContain('<code class="md-inline-code">```ts</code>');
+    expect(html).toContain('<code class="md-inline-code">```py</code>');
+    expect(html).toContain('<code class="md-inline-code">```typescript</code>');
+    expect(html).toContain(' → ');
+    expect(html).toContain(', ganti ');
+    expect(html).toContain('<strong>bold</strong>');
+    expect(html).not.toContain('<code class="md-inline-code">, ganti</code>');
   });
 });
