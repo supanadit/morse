@@ -42,6 +42,17 @@ describe('shortcuts.catalog', () => {
   it('print labels per platform', () => {
     expect(bindingLabel({ key: 'n', mod: true, alt: true }, false)).toBe('Ctrl+Alt+N');
     expect(bindingLabel({ key: 'n', mod: true, alt: true }, true)).toBe('⌘⌥N');
+    expect(bindingLabel({ key: 'f', mod: true, shift: true }, false)).toBe('Ctrl+Shift+F');
+    expect(bindingLabel({ key: 'f', mod: true, shift: true }, true)).toBe('⌘⇧F');
+  });
+
+  it('requires Shift for find.inFiles and does not hijack plain Ctrl+F', () => {
+    const spec = SHORTCUTS.find((s) => s.id === 'find.inFiles');
+    expect(spec).toBeDefined();
+    expect(isManagedShortcut(spec!)).toBe(true);
+    const binding = isManagedShortcut(spec!) ? spec.binding : [];
+    expect(matches(binding, keyEvent({ key: 'f', ctrlKey: true }))).toBe(false);
+    expect(matches(binding, keyEvent({ key: 'f', ctrlKey: true, shiftKey: true }))).toBe(true);
   });
 });
 
@@ -133,6 +144,31 @@ describe('ShortcutService', () => {
       true,
     );
     expect(palette).toBe(1);
+    off();
+  });
+
+  it('allows Ctrl+Shift+F to toggle its own overlay closed, but stands down over other modals', () => {
+    let find = 0;
+    const off = service.bind('find.inFiles', () => {
+      find += 1;
+    });
+    service.dispatch(
+      keyEvent({ key: 'f', ctrlKey: true, shiftKey: true }),
+      true,
+      false,
+      false,
+      false,
+    );
+    expect(find).toBe(0);
+
+    service.dispatch(
+      keyEvent({ key: 'f', ctrlKey: true, shiftKey: true }),
+      true,
+      false,
+      false,
+      true,
+    );
+    expect(find).toBe(1);
     off();
   });
 

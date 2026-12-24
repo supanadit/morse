@@ -66,6 +66,15 @@ export {
   toPosixPath,
 } from './workspace-files.js';
 export {
+  DEFAULT_MAX_SEARCH_MATCHES,
+  HARD_MAX_SEARCH_MATCHES,
+  MAX_SEARCH_FILE_BYTES,
+  buildSearchRegExp,
+  matchesFileMask,
+  parseFileMask,
+  searchWorkspaceText,
+} from './workspace-search.js';
+export {
   checkoutGitBranch,
   commitGit,
   getGitBranches,

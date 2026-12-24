@@ -27,6 +27,8 @@ import type {
   WorkspaceFilePreview,
   WorkspaceFilesListing,
   WorkspaceGitDiff,
+  WorkspaceSearchRequest,
+  WorkspaceSearchResponse,
 } from '@morse/protocol';
 import {
   checkoutGitBranch,
@@ -43,6 +45,7 @@ import {
   pullGit,
   pushGit,
   readWorkspaceFile,
+  searchWorkspaceText,
   stageGitPaths,
   unstageGitPaths,
 } from '@morse/runtime';
@@ -96,6 +99,17 @@ export class WorkspaceController {
   ): Promise<WorkspaceFilePreview> {
     return wrapRuntimeAsync(() =>
       readWorkspaceFile(cwd ?? process.cwd(), path ?? ''),
+    );
+  }
+
+  @Post('search')
+  @HttpCode(HttpStatus.OK)
+  search(@Body() dto: WorkspaceSearchRequest): Promise<WorkspaceSearchResponse> {
+    return wrapRuntimeAsync(() =>
+      searchWorkspaceText({
+        ...dto,
+        cwd: dto?.cwd ?? process.cwd(),
+      }),
     );
   }
 

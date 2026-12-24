@@ -43,6 +43,10 @@ import {
 } from './components/chat-composer/chat-composer';
 import { CodeEditorModal } from './components/code-editor-modal/code-editor-modal';
 import { CommandPalette } from './components/command-palette/command-palette';
+import {
+  FindInFilesModal,
+  type OpenSearchMatchEvent,
+} from './components/find-in-files-modal/find-in-files-modal';
 import { FileExplorer } from './components/file-explorer/file-explorer';
 import { FilePreview } from './components/file-preview/file-preview';
 import {
@@ -188,6 +192,7 @@ export type OpenTab = SessionTabItem;
     PinDetailModal,
     NoteHoverDirective,
     CommandPalette,
+    FindInFilesModal,
     TuiModal,
     InteractionCard,
     TurnMinimap,
@@ -241,12 +246,21 @@ export class App implements OnInit, OnDestroy {
       modalOpen: () => this.anyModalOpen(),
       shortcutsOpen: () => this.keysModalOpen(),
       paletteOpen: () => this.paletteOpen(),
+      findOpen: () => this.findInFilesOpen(),
     });
     const unbind = [
       this.shortcuts.bind('command.palette', () =>
         this.paletteOpen()
           ? this.closeCommandPalette()
           : this.openCommandPalette(),
+      ),
+      this.shortcuts.bind(
+        'find.inFiles',
+        () =>
+          this.findInFilesOpen()
+            ? this.closeFindInFiles()
+            : this.openFindInFiles(),
+        () => this.showWebChrome() && Boolean(this.activeWorkspaceCwd()),
       ),
       this.shortcuts.bind(
         'session.new',
@@ -694,6 +708,22 @@ export class App implements OnInit, OnDestroy {
   private switchPrepareSeq = 0;
   protected readonly paletteOpen = signal(false);
   protected readonly paletteInitialQuery = signal('');
+  protected readonly findInFilesOpen = signal(false);
+  protected readonly findInFilesInitialQuery = signal('');
+  protected readonly findInFilesInitialDir = signal('');
+  protected readonly findInFilesOpenFiles = computed<readonly string[]>(() => {
+    const cwd = this.activeWorkspaceCwd();
+    if (!cwd) return [];
+    const seen = new Set<string>();
+    const paths: string[] = [];
+    for (const tab of this.workspaceTabs.tabs()) {
+      if (tab.cwd === cwd && !seen.has(tab.path)) {
+        seen.add(tab.path);
+        paths.push(tab.path);
+      }
+    }
+    return paths;
+  });
   protected readonly keysModalOpen = signal(false);
   protected readonly projectPickerOpen = signal(false);
   protected readonly projectPickerOptions = computed<ProjectPickerOption[]>(
@@ -857,6 +887,11 @@ export class App implements OnInit, OnDestroy {
       this.closeCommandPalette();
       return;
     }
+    if (this.findInFilesOpen()) {
+      event.preventDefault();
+      this.closeFindInFiles();
+      return;
+    }
     if (this.keysModalOpen()) {
       event.preventDefault();
       this.closeKeysModal();
@@ -883,6 +918,7 @@ export class App implements OnInit, OnDestroy {
       this.codeBlockModal.isOpen() ||
       this.editingComposerPin() !== null ||
       this.paletteOpen() ||
+      this.findInFilesOpen() ||
       this.keysModalOpen() ||
       this.projectPickerOpen() ||
       this.previewingImage() !== null ||
@@ -898,6 +934,15 @@ export class App implements OnInit, OnDestroy {
     return spec && isManagedShortcut(spec)
       ? bindingLabel(spec.binding)
       : 'Ctrl+K';
+  });
+
+  protected readonly findInFilesShortcut = computed(() => {
+    const spec = SHORTCUTS.find(
+      (candidate) => candidate.id === 'find.inFiles',
+    );
+    return spec && isManagedShortcut(spec)
+      ? bindingLabel(spec.binding)
+      : 'Ctrl+Shift+F';
   });
 
   protected readonly paletteItems = computed<PaletteItem[]>(() => {
@@ -3050,6 +3095,35 @@ export class App implements OnInit, OnDestroy {
     // Close first so commands that open another modal never stack behind it.
     this.closeCommandPalette();
     item.run();
+  }
+
+  protected openFindInFiles(): void {
+    if (!this.showWebChrome() || !this.activeWorkspaceCwd()) return;
+    const selected = globalThis.getSelection?.()?.toString().trim() ?? '';
+    const seedQuery =
+      selected.length > 0 && selected.length <= 120 && !selected.includes('\n')
+        ? selected
+        : '';
+    const activeTab = this.activeFileTab();
+    this.findInFilesInitialQuery.set(seedQuery);
+    this.findInFilesInitialDir.set(
+      activeTab ? fileDirName(activeTab.path) : '',
+    );
+    this.findInFilesOpen.set(true);
+  }
+
+  protected closeFindInFiles(): void {
+    this.findInFilesOpen.set(false);
+    this.findInFilesInitialQuery.set('');
+  }
+
+  protected onOpenSearchMatch(event: OpenSearchMatchEvent): void {
+    const cwd = this.activeWorkspaceCwd();
+    if (!cwd) return;
+    this.openWorkspaceFile(cwd, event.path, event.line);
+    if (!event.keepOpen) {
+      this.closeFindInFiles();
+    }
   }
 
   protected openKeysModal(): void {

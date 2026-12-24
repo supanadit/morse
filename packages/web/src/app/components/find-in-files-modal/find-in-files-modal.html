@@ -1,0 +1,350 @@
+<div class="fif-backdrop" (click)="close()">
+  <div
+    class="fif-card"
+    [class.resizing]="resizingSplit()"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Find in Files"
+    (click)="$event.stopPropagation()"
+  >
+    <header class="fif-header">
+      <div class="fif-title-wrap">
+        <span class="fif-title">Find in Files</span>
+        @if (summaryLabel(); as summary) {
+          <span class="fif-summary">{{ summary }}</span>
+        }
+        @if (searchError(); as err) {
+          <span class="fif-error-pill" [title]="err">{{ err }}</span>
+        }
+      </div>
+
+      <div class="fif-header-right">
+        <label class="fif-mask-toggle" [title]="'File mask (' + altLabel + 'M)'">
+          <input
+            type="checkbox"
+            [checked]="fileMaskEnabled()"
+            (change)="toggleMaskEnabled()"
+          />
+          <span>File mask:</span>
+        </label>
+
+        <div class="fif-mask-wrap" (click)="$event.stopPropagation()">
+          <input
+            #maskInput
+            type="text"
+            class="fif-mask-input"
+            [class.enabled]="fileMaskEnabled()"
+            placeholder="*.ts, !*.spec.ts"
+            aria-label="File mask"
+            [value]="fileMask()"
+            (input)="onMaskInput($event)"
+          />
+          <button
+            type="button"
+            class="fif-mask-caret"
+            title="File mask presets"
+            aria-label="File mask presets"
+            (click)="toggleMaskMenu($event)"
+          >
+            ▾
+          </button>
+          @if (maskMenuOpen()) {
+            <div class="fif-mask-menu" role="menu">
+              @for (preset of fileMasks; track preset) {
+                <button
+                  type="button"
+                  class="fif-mask-option"
+                  role="menuitem"
+                  [class.active]="fileMask() === preset"
+                  (click)="pickMask(preset)"
+                >
+                  {{ preset }}
+                </button>
+              }
+            </div>
+          }
+        </div>
+
+        <button
+          type="button"
+          class="fif-icon-btn"
+          [class.active]="pinned()"
+          [attr.aria-pressed]="pinned()"
+          [title]="'Keep modal open when opening a file (' + altLabel + 'L)'"
+          aria-label="Pin modal open"
+          (click)="togglePinned()"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.35"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M9.5 2.5 13.5 6.5 12 8l-1.5-.5L7.5 10.5l.5 1.5L6.5 13.5 2.5 9.5 4 8l1.5.5 3-3L8 4z" />
+            <path d="M4.5 11.5 2 14" />
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          class="fif-icon-btn"
+          title="Close (Esc)"
+          aria-label="Close Find in Files"
+          (click)="close()"
+        >
+          ×
+        </button>
+      </div>
+    </header>
+
+    <div class="fif-search-row">
+      <div class="fif-search-box">
+        <svg
+          class="fif-search-icon"
+          viewBox="0 0 16 16"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <circle cx="7" cy="7" r="4.5" />
+          <path d="m10.5 10.5 3 3" />
+        </svg>
+
+        <input
+          #searchInput
+          type="text"
+          class="fif-input"
+          role="combobox"
+          aria-expanded="true"
+          aria-autocomplete="list"
+          aria-controls="fif-results-list"
+          [attr.aria-activedescendant]="rows().length > 0 ? optionDomId(activeIndex()) : null"
+          placeholder="Search text in files…"
+          [value]="query()"
+          (input)="onQueryInput($event)"
+        />
+
+        @if (query().length > 0) {
+          <button
+            type="button"
+            class="fif-clear-btn"
+            title="Clear query"
+            aria-label="Clear query"
+            (click)="clearQuery()"
+          >
+            ×
+          </button>
+        }
+
+        <div class="fif-toggles" role="group" aria-label="Search options">
+          <button
+            type="button"
+            class="fif-toggle"
+            [class.active]="matchCase()"
+            [attr.aria-pressed]="matchCase()"
+            [title]="'Match Case (' + altLabel + 'C)'"
+            aria-label="Match Case"
+            (click)="toggleMatchCase()"
+          >
+            Cc
+          </button>
+          <button
+            type="button"
+            class="fif-toggle"
+            [class.active]="wholeWord()"
+            [attr.aria-pressed]="wholeWord()"
+            [title]="'Words (' + altLabel + 'W)'"
+            aria-label="Match Whole Word"
+            (click)="toggleWholeWord()"
+          >
+            W
+          </button>
+          <button
+            type="button"
+            class="fif-toggle fif-toggle-regex"
+            [class.active]="regex()"
+            [attr.aria-pressed]="regex()"
+            [title]="'Regex (' + altLabel + 'X)'"
+            aria-label="Use Regular Expression"
+            (click)="toggleRegex()"
+          >
+            .*
+          </button>
+        </div>
+      </div>
+
+      <div class="fif-scope-row">
+        <div class="fif-scopes" role="tablist" aria-label="Search scope">
+          <button
+            type="button"
+            role="tab"
+            class="fif-scope-tab"
+            [class.active]="scope() === 'project'"
+            [attr.aria-selected]="scope() === 'project'"
+            (click)="setScope('project')"
+          >
+            In Project
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="fif-scope-tab"
+            [class.active]="scope() === 'directory'"
+            [attr.aria-selected]="scope() === 'directory'"
+            (click)="setScope('directory')"
+          >
+            Directory
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="fif-scope-tab"
+            [class.active]="scope() === 'open'"
+            [attr.aria-selected]="scope() === 'open'"
+            (click)="setScope('open')"
+          >
+            Open Files
+            @if (openFiles().length > 0) {
+              <span class="fif-scope-count">{{ openFiles().length }}</span>
+            }
+          </button>
+        </div>
+
+        @if (scope() === 'directory') {
+          <input
+            type="text"
+            class="fif-dir-input"
+            placeholder="Relative directory (e.g. packages/web/src)"
+            aria-label="Search directory"
+            [value]="directory()"
+            (input)="onDirectoryInput($event)"
+          />
+        }
+      </div>
+    </div>
+
+    <div #splitPane class="fif-split">
+      <div
+        #resultsList
+        id="fif-results-list"
+        class="fif-results"
+        [style.flexBasis]="resultsFlexPercent()"
+        role="listbox"
+        aria-label="Search results"
+      >
+        @for (row of rows(); track row.key) {
+          <button
+            type="button"
+            class="fif-row"
+            role="option"
+            [id]="optionDomId(row.index)"
+            [class.active]="row.index === activeIndex()"
+            [attr.aria-selected]="row.index === activeIndex()"
+            [title]="row.result.path + ':' + row.result.line"
+            (click)="selectRow(row.index)"
+            (dblclick)="openRow(row)"
+          >
+            <span class="fif-row-code">@for (seg of row.segments; track $index) {@if (seg.hit) {<mark class="fif-match">{{ seg.text }}</mark>} @else {{{ seg.text }}}}</span>
+            <span class="fif-row-meta">
+              @if (row.showDir) {
+                <span class="fif-row-dir">{{ row.dirName }}/</span>
+              }
+              <span class="fif-row-file">{{ row.baseName }}</span>
+              <span class="fif-row-line">{{ row.result.line }}</span>
+            </span>
+          </button>
+        } @empty {
+          <div class="fif-empty" [class.error]="searchError() !== undefined">
+            {{ emptyMessage() }}
+          </div>
+        }
+      </div>
+
+      <div
+        class="fif-splitter"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize results and preview"
+        title="Drag to resize · Double-click to reset"
+        (pointerdown)="onSplitResizeStart($event)"
+        (dblclick)="resetSplitRatio()"
+      ></div>
+
+      <div class="fif-preview" [style.flexBasis]="previewFlexPercent()">
+        <div class="fif-preview-header">
+          @if (activeRow(); as row) {
+            <app-file-icon [kind]="activeIcon()" />
+            <span class="fif-preview-path" [title]="row.result.path">
+              {{ row.result.path }}
+            </span>
+            <span class="fif-preview-loc">:{{ row.result.line }}</span>
+          } @else {
+            <span class="fif-preview-path muted">Preview</span>
+          }
+        </div>
+
+        <div #previewBody class="fif-preview-body">
+          @if (!activeRow()) {
+            <div class="fif-preview-empty">Select a match to preview the file.</div>
+          } @else if (previewLoading() && !previewFile()) {
+            <div class="fif-preview-empty">Loading preview…</div>
+          } @else if (previewError(); as err) {
+            <div class="fif-preview-empty error">{{ err }}</div>
+          } @else if (previewFile()?.binary) {
+            <div class="fif-preview-empty">Binary file preview is not available.</div>
+          } @else {
+            <div class="fif-code-table">
+              @for (line of previewMeta().lines; track line.lineNumber) {
+                <div
+                  class="fif-code-line"
+                  [class.active]="line.isActive"
+                  [attr.data-line]="line.lineNumber"
+                >
+                  <span class="fif-gutter">{{ line.lineNumber }}</span>
+                  <span class="fif-code-text" [innerHTML]="line.html"></span>
+                </div>
+              }
+            </div>
+            @if (previewMeta().truncatedNotice) {
+              <div class="fif-preview-note">
+                Showing lines around match — open the file to view the full contents.
+              </div>
+            }
+          }
+        </div>
+      </div>
+    </div>
+
+    <footer class="fif-footer">
+      <div class="fif-hints">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
+        <span><kbd>Enter</kbd> open</span>
+        <span><kbd>{{ altLabel }}C</kbd> case</span>
+        <span><kbd>{{ altLabel }}W</kbd> word</span>
+        <span><kbd>{{ altLabel }}X</kbd> regex</span>
+        <span><kbd>{{ altLabel }}P</kbd> scope</span>
+        <span><kbd>Esc</kbd> close</span>
+      </div>
+      <div class="fif-footer-actions">
+        <span class="fif-open-hint">{{ openInNewHint }} keeps open</span>
+        <button
+          type="button"
+          class="fif-primary-btn"
+          [disabled]="!activeRow()"
+          (click)="openActive()"
+        >
+          Open at line
+        </button>
+      </div>
+    </footer>
+  </div>
+</div>

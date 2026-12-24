@@ -10,6 +10,7 @@
 /** Every action the keyboard can run. The catalog and its owners meet here. */
 export type ActionId =
   | 'command.palette'
+  | 'find.inFiles'
   | 'session.new'
   | 'session.search'
   | 'model.pick'
@@ -41,6 +42,7 @@ export interface Binding {
   readonly key: string;
   readonly mod?: true;
   readonly alt?: true;
+  readonly shift?: true;
 }
 
 interface ShortcutBase {
@@ -102,6 +104,15 @@ export const SHORTCUTS: readonly ShortcutSpec[] = [
     label: 'Command palette',
     detail: 'Run commands, switch tabs, open sessions, start in a project, or change model, mode, and thinking level. Prefix with >, #, or : to filter.',
     binding: { key: 'k', mod: true },
+    overlay: true,
+    whileTyping: true,
+  },
+  {
+    id: 'find.inFiles',
+    group: 'Navigate',
+    label: 'Find in files',
+    detail: 'Search text across project files with file mask, scopes, options, and live code preview.',
+    binding: { key: 'f', mod: true, shift: true },
     overlay: true,
     whileTyping: true,
   },
@@ -206,6 +217,9 @@ function labelOne(binding: Binding, apple: boolean): string {
   if (binding.alt === true) {
     parts.push(apple ? '⌥' : 'Alt');
   }
+  if (binding.shift === true) {
+    parts.push(apple ? '⇧' : 'Shift');
+  }
   parts.push(binding.key.length === 1 && /[a-z]/.test(binding.key) ? binding.key.toUpperCase() : binding.key);
   return apple ? parts.join('') : parts.join('+');
 }
@@ -229,6 +243,9 @@ function matchesOne(binding: Binding, event: KeyboardEvent): boolean {
     return false;
   }
   if ((binding.mod === true) !== (isApple() ? event.metaKey : event.ctrlKey)) {
+    return false;
+  }
+  if (binding.shift === true && !event.shiftKey) {
     return false;
   }
   return (binding.alt === true) === event.altKey;

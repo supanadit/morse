@@ -109,6 +109,7 @@ export class ShortcutService {
     modalOpen = false,
     shortcutsOpen = false,
     paletteOpen = false,
+    findOpen = false,
   ): void {
     if (event.defaultPrevented || event.isComposing) {
       return;
@@ -128,12 +129,13 @@ export class ShortcutService {
     if (spec.whileTyping !== true && isEditable(event.target)) {
       return;
     }
-    // `?` and `Ctrl+K` are the exceptions to standing down over a dialog: each
-    // toggles the overlay it opened closed, without stacking over other modals.
+    // `?`, `Ctrl+K`, and `Ctrl+Shift+F` are the exceptions to standing down over a
+    // dialog: each toggles the overlay it opened closed, without stacking.
     if (spec.overlay === true && modalOpen) {
       const togglesSelf =
         (spec.id === 'help.shortcuts' && shortcutsOpen) ||
-        (spec.id === 'command.palette' && paletteOpen);
+        (spec.id === 'command.palette' && paletteOpen) ||
+        (spec.id === 'find.inFiles' && findOpen);
       if (!togglesSelf) {
         return;
       }

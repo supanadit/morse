@@ -13,6 +13,8 @@ import type {
   WorkspaceFilePreview,
   WorkspaceFilesListing,
   WorkspaceGitDiff,
+  WorkspaceSearchRequest,
+  WorkspaceSearchResponse,
 } from '@morse/protocol';
 import { firstValueFrom } from 'rxjs';
 
@@ -45,6 +47,14 @@ export class WorkspaceApiService {
     const params = new HttpParams().set('cwd', cwd).set('path', path);
     return firstValueFrom(
       this.http.get<WorkspaceFilePreview>('/api/workspace/file', { params }),
+    );
+  }
+
+  searchText(
+    request: WorkspaceSearchRequest,
+  ): Promise<WorkspaceSearchResponse> {
+    return firstValueFrom(
+      this.http.post<WorkspaceSearchResponse>('/api/workspace/search', request),
     );
   }
 
