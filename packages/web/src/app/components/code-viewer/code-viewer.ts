@@ -136,6 +136,8 @@ export class CodeViewer {
   private loadedPath?: string;
   private grammar: LanguageSupport | null = null;
   private flashTimer?: ReturnType<typeof setTimeout>;
+  private activeJumpRange: { startLine: number; endLine: number } | null = null;
+  private previousPins: readonly CodePin[] = [];
   private reportedSelectionKey: string | null = null;
   private lastPointer?: { clientY: number; view: EditorView };
   private lastAppliedFocusNonce = -1;
@@ -586,6 +588,16 @@ export class CodeViewer {
 
   private applyPins(): void {
     const pins = this.pins();
+    const nextIds = new Set(pins.map((pin) => pin.id));
+    const removed = this.previousPins.filter((pin) => !nextIds.has(pin.id));
+    this.previousPins = pins;
+    if (
+      this.activeJumpRange &&
+      removed.some((pin) => this.matchesJumpRange(pin, this.activeJumpRange!)) &&
+      !pins.some((pin) => this.matchesJumpRange(pin, this.activeJumpRange!))
+    ) {
+      this.clearJumpHighlight();
+    }
     if (this.mode() === 'file') {
       const view = this.mainView;
       if (view) {
@@ -717,7 +729,21 @@ export class CodeViewer {
     }
   }
 
+  private matchesJumpRange(
+    pin: CodePin,
+    range: { startLine: number; endLine: number },
+  ): boolean {
+    return (
+      pin.startLine === range.startLine &&
+      (pin.endLine ?? pin.startLine) === range.endLine
+    );
+  }
+
   private revealRange(startLine: number, endLine?: number): void {
+    this.activeJumpRange = {
+      startLine,
+      endLine: Math.max(startLine, endLine ?? startLine),
+    };
     for (const surface of this.surfaces()) {
       const targetStart = surface.diffDoc
         ? revealDiffLine(surface.diffDoc, startLine)
@@ -739,6 +765,7 @@ export class CodeViewer {
   }
 
   private clearJumpHighlight(): void {
+    this.activeJumpRange = null;
     if (this.flashTimer !== undefined) {
       clearTimeout(this.flashTimer);
       this.flashTimer = undefined;
