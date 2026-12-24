@@ -1865,18 +1865,6 @@ export class App implements OnInit, OnDestroy {
     this.switchEngineModal.set(null);
   }
 
-  protected onSwitchTargetEngineChange(event: Event): void {
-    const value = (event.target as HTMLSelectElement).value;
-    if (!value) return;
-    this.switchEngineModal.update((m) =>
-      m ? { ...m, targetEngineId: value, error: null } : null,
-    );
-    const current = this.switchEngineModal();
-    if (current && !current.prepared) {
-      void this.runPrepareSwitchEngine();
-    }
-  }
-
   protected onSwitchContextModeSelect(mode: SwitchEngineContextMode): void {
     const current = this.switchEngineModal();
     if (!current || current.switching) return;

@@ -1046,25 +1046,6 @@
         </div>
 
         <div class="modal-body switch-modal-body">
-          <div class="switch-row">
-            <label class="switch-label" for="switch-target-engine">
-              Target engine
-            </label>
-            <select
-              id="switch-target-engine"
-              class="switch-select"
-              [value]="sw.targetEngineId"
-              [disabled]="sw.switching"
-              (change)="onSwitchTargetEngineChange($event)"
-            >
-              @for (eng of availableSwitchEngines(); track eng.id) {
-                <option [value]="eng.id">
-                  {{ eng.name }}{{ eng.id === sw.fromEngineId ? ' (fresh relay)' : '' }}
-                </option>
-              }
-            </select>
-          </div>
-
           <div class="switch-section">
             <span class="switch-label">Context handoff mode</span>
             <div class="switch-mode-grid">

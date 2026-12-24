@@ -1162,18 +1162,58 @@
   color: var(--text-secondary);
 }
 
+.modal-card {
+  width: min(440px, 92vw);
+}
+
+.modal-body {
+  padding: 14px 16px;
+  font-size: 13px;
+  color: var(--text-primary);
+  line-height: 1.5;
+}
+
+.modal-body p {
+  margin: 0 0 8px;
+}
+
+.modal-note {
+  font-family: var(--morse-font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 16px 14px;
+}
+
 .switch-modal-card {
   width: min(620px, 94vw);
-  max-height: 90vh;
+  max-height: 88vh;
   display: flex;
   flex-direction: column;
 }
 
+.switch-modal-card .lightbox-header {
+  flex-shrink: 0;
+}
+
 .switch-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
   overflow-y: auto;
+}
+
+.switch-modal-card .modal-actions {
+  flex-shrink: 0;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .switch-row {
@@ -1194,7 +1234,6 @@
   color: var(--text-secondary);
 }
 
-.switch-select,
 .switch-input,
 .switch-textarea {
   font-family: inherit;
@@ -1203,11 +1242,6 @@
   background: var(--surface-main);
   border: 1px solid var(--border-subtle);
   border-radius: 6px;
-}
-
-.switch-select {
-  flex: 1;
-  padding: 6px 8px;
 }
 
 .switch-input {
@@ -1338,34 +1372,6 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
-}
-
-.modal-card {
-  width: min(440px, 92vw);
-}
-
-.modal-body {
-  padding: 14px 16px;
-  font-size: 13px;
-  color: var(--text-primary);
-  line-height: 1.5;
-}
-
-.modal-body p {
-  margin: 0 0 8px;
-}
-
-.modal-note {
-  font-family: var(--morse-font-mono);
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 0 16px 14px;
 }
 
 .modal-btn {

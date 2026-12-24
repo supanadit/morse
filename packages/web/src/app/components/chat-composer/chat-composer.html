@@ -506,6 +506,7 @@
       <div class="composer-bar">
         <div class="left-controls">
           <app-ui-dropdown
+            #engineDropdown
             [options]="engineOptions()"
             [value]="selectedEngineId()"
             [placeholder]="loadingEngines() ? 'Finding engines...' : 'Engine'"

@@ -115,6 +115,7 @@ export class ChatComposer {
   private readonly editorRef = viewChild(MarkdownEditor);
   private readonly fileInputRef =
     viewChild<ElementRef<HTMLInputElement>>('fileInput');
+  private readonly engineDropdownRef = viewChild<UiDropdown>('engineDropdown');
   private readonly modelDropdownRef = viewChild<UiDropdown>('modelDropdown');
   private readonly thinkingDropdownRef =
     viewChild<UiDropdown>('thinkingDropdown');
@@ -573,7 +574,7 @@ export class ChatComposer {
         return;
       case 'switch': {
         if (!arg) {
-          this.switchEngineRequest.emit(undefined);
+          this.openEnginePicker();
           return;
         }
         const q = arg.toLowerCase();
@@ -727,6 +728,11 @@ export class ChatComposer {
       event.preventDefault();
       this.send();
     }
+  }
+
+  /** Open the engine chooser dropdown. */
+  openEnginePicker(): void {
+    this.engineDropdownRef()?.openMenu();
   }
 
   /** Keyboard/shortcut entry: open (or close, if open) the model chooser. */
