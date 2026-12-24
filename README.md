@@ -1,0 +1,218 @@
+# Morse
+
+> [!IMPORTANT]
+> **Pre-release notice (`rewrite/v1`)**
+>
+> This branch has **not yet been published or merged into the main branch (`master`)**. It contains the rewrite that will become Morse's **stable v1 release**.
+>
+> Before merging into `master`, this branch will undergo a thorough, high-precision cleanup and polish pass. Expect refactoring, package/version alignment, and documentation refinements prior to the final v1 release.
+
+Morse is an agent-agnostic GUI for coding agents, available both as a **standalone web app / CLI (`morse`)** and as an **editor extension** for VS Code, VSCodium, and Antigravity IDE. It provides a unified interface across multiple agent CLIs and shares session data locally in `~/.morse`.
+
+## Try It Now (Before Release)
+
+Even though this branch is not yet released on `master`, you can build and install Morse locally right away:
+
+```bash
+git clone -b rewrite/v1 https://github.com/supanadit/morse.git
+cd morse
+npm install
+```
+
+### Standalone Web App / CLI
+
+Build and install the `morse` CLI globally:
+
+```bash
+npm run cli:install
+morse start --open
+```
+
+### Editor Extension (`.vsix`)
+
+Build and package the extension to `dist/morse.vsix`:
+
+```bash
+npm run package:ext
+```
+
+Then install the generated `.vsix` into your editor:
+
+```bash
+# VS Code
+code --install-extension dist/morse.vsix
+
+# VSCodium
+codium --install-extension dist/morse.vsix
+
+# Antigravity IDE (if the CLI is on your PATH)
+antigravity-ide --install-extension dist/morse.vsix
+```
+
+You can also install `dist/morse.vsix` directly from any VS Code-compatible editor via the Command Palette: **Extensions: Install from VSIX...**.
+
+### Updating
+
+While this branch has not yet been released, simply pull the latest changes and re-install whichever target you use:
+
+```bash
+git pull
+npm install
+
+# Re-install the CLI
+npm run cli:install
+
+# Or rebuild and re-install the extension
+npm run package:ext
+code --install-extension dist/morse.vsix
+# (replace `code` with `codium`, `antigravity-ide`, etc.)
+```
+
+## Supported Engines
+
+Morse is designed to support any coding agent engine. For the initial release, it focuses on popular engines out of the box, and additional engines will be added upon request (feel free to open an issue).
+
+Morse is **ACP-first** — it communicates with coding agents through the [Agent Client Protocol (ACP)](https://agentclientprotocol.com/) whenever possible. When a capability is missing in ACP or better handled natively (such as compaction, session history, quota lookup, or interactive auth/MCP/TUI flows), Morse cleanly falls back to the engine's own CLI/interface with unified, seamless management.
+
+Currently supported engines:
+
+| Engine | ID | ACP Command | Notes |
+| --- | --- | --- | --- |
+| OpenCode | `opencode` | `opencode acp` | Built into the `opencode` CLI |
+| Antigravity | `agy` | `agy acp` | Built into the `agy` CLI |
+| Pi | `pi` | `pi-acp` | Requires `pi-acp` bridge + `pi` CLI |
+| Oh My Pi | `omp` | `omp acp` | Built into the `omp` CLI |
+| Command Code | `command-code` | `command-code acp` | Built into the `command-code` CLI |
+| Codex | `codex` | `codex-acp` | Requires `@agentclientprotocol/codex-acp` + `codex` CLI |
+| Claude Code | `claude` | `claude-agent-acp` | Requires `@agentclientprotocol/claude-agent-acp` + `claude` CLI |
+
+### Extra Setup for Engines That Need an ACP Bridge
+
+Some engines do not speak ACP directly from their main CLI, so installing the main engine alone is **not enough**. Install their ACP bridge package globally as well:
+
+```bash
+# Pi (keep the `pi` CLI installed too for native compaction and TUI actions)
+npm install -g pi-acp
+
+# Codex (keep the `codex` CLI installed too for login/MCP TUI actions)
+npm install -g @agentclientprotocol/codex-acp
+
+# Claude Code (keep the `claude` CLI installed too for native compaction and MCP TUI actions)
+npm install -g @agentclientprotocol/claude-agent-acp
+```
+
+> Make sure each main CLI (`pi`, `codex`, `claude`) is also authenticated and available on your `PATH`.
+
+If a binary lives outside your `PATH` (Morse also probes common locations such as `~/.opencode/bin`, `~/.local/bin`, `~/.pi/agent/bin`, and `%LOCALAPPDATA%\omp`), you can override it with an environment variable:
+
+- `BINARY_PATH_ACP_OPENCODE`
+- `BINARY_PATH_ACP_ANTIGRAVITY`
+- `BINARY_PATH_ACP_PI`
+- `BINARY_PATH_ACP_OMP`
+- `BINARY_PATH_ACP_COMMAND_CODE`
+- `BINARY_PATH_ACP_CODEX`
+- `BINARY_PATH_ACP_CLAUDE`
+
+## Highlights
+
+- **Multi-engine sessions** — switch between available coding agents, models, modes, and thinking levels, including mid-session engine switching with compaction fallback.
+- **Shared local state** — sessions and logs live in `~/.morse` (configurable via `MORSE_HOME`), shared between the web host and the IDE extension.
+- **Web workspace** — session tabs, turn traces and minimap, context usage indicator, command palette, file explorer, code viewer/editor, Markdown editor, Git panel/log with multi-repo support, and integrated terminal.
+- **IDE extension** — activity bar chat sidebar (`morse.chat`), editor tab sessions, attach-selection shortcut (`Ctrl+Alt+M` / `Cmd+Alt+M`), and preferred default engine setting (`morse.engine`).
+- **Standalone CLI** — daemonized local server with optional LAN binding, health checks, status reporting, and log tailing.
+
+## Requirements
+
+- **Node.js** `>= 20.0.0`
+- **npm** (`packageManager` is set to `npm@11.20.0`)
+- At least one supported coding agent CLI installed locally
+- For the editor extension: VS Code API `^1.96.0` (VS Code, VSCodium, or Antigravity IDE)
+
+## Development
+
+Install dependencies from the repository root:
+
+```bash
+npm install
+```
+
+Common workspace commands:
+
+```bash
+# Start backend (NestJS) and frontend (Angular) dev servers together
+npm run dev:server
+
+# Watch the extension and web frontend during extension development
+npm run dev:ext
+
+# Build all packages
+npm run build
+
+# Run tests, linting, and type checks
+npm run test
+npm run lint
+npm run check-types
+
+# Build and package the VS Code extension to dist/morse.vsix
+npm run package:ext
+
+# Build @supanadit/morse-web and install the `morse` CLI globally from a packed tarball
+npm run cli:install
+```
+
+## CLI Usage
+
+Once installed with `npm run cli:install`, run `morse` from your terminal:
+
+```bash
+morse start [options]       # Start the server daemon (default command; alias: serve)
+morse stop                  # Stop the running daemon
+morse restart [options]     # Restart the daemon
+morse status [--json]       # Check whether the server is running and healthy
+morse logs [--follow]       # Print or follow ~/.morse/logs/server.log
+morse help                  # Show full usage
+morse version               # Print CLI version
+```
+
+Common options:
+
+- `-p, --port <n>` — server port (defaults to `4399`, or the next free port)
+- `--host <addr>` — bind address (defaults to `127.0.0.1`)
+- `--lan` — bind `0.0.0.0` for LAN access
+- `-f, --foreground` — run in the foreground instead of as a daemon
+- `--open` — open the browser once the health check passes
+- `--force` — replace an already-running daemon
+
+Environment variables:
+
+- `MORSE_HOME` — override the data directory (default: `~/.morse`)
+- `MORSE_HOST` / `HOST` — default bind address
+- `MORSE_PORT` / `PORT` — default port
+
+## Editor Extension
+
+Extension commands:
+
+- `Morse: Open Chat`
+- `Morse: New Session`
+- `Morse: Open Session in Editor Tab`
+- `Morse: Attach Selection to Next Prompt` (`Ctrl+Alt+M` / `Cmd+Alt+M`)
+- `Morse: Show Log`
+
+Configuration:
+
+- `morse.engine` — preferred default coding engine (`""`, `"opencode"`, `"agy"`, `"pi"`, `"omp"`, `"command-code"`, `"codex"`, `"claude"`). Leave empty to auto-select the first available engine.
+
+## Engineering Workflow
+
+This version is **not** built by vibe coding. Writing code manually from scratch is obsolete — the real engineering work is directing AI to deliver the right behavior and reviewing the result with rigor:
+
+1. **Implement for behavior first** — let AI write the feature, even if the initial code is rough, as long as the behavior matches expectations.
+2. **Review with discipline** — carefully audit the diff for correctness, edge cases, and design flaws instead of accepting output blindly.
+3. **Refine and tighten** — clean up and reshape the implementation until the codebase is slim, well-structured, and built around solid abstractions, facades, and clear boundaries.
+
+That review-and-refine loop is also what will take this branch from working pre-release code to the stable v1 merge into `master`.
+
+## License
+
+The distributable packages (`morse` and `@supanadit/morse-web`) declare the **MIT** license.
