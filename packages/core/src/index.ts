@@ -38,6 +38,7 @@ export {
 } from './session/identity.js';
 export {
   UNTITLED_SESSION,
+  isInternalHandoffTitle,
   parseTimestampMs,
   recordSegments,
   titleForReport,

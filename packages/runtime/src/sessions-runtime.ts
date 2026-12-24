@@ -5,6 +5,7 @@ import {
   appendAssistantTextSegment,
   deriveSessionId,
   extractLegacyPiUuid,
+  isInternalHandoffTitle,
   morseDataDir,
   morseSessionsDir,
   reconcileSessions,
@@ -200,6 +201,25 @@ export class SessionsRuntime {
     filter: ListSessionsFilter = {},
   ): Promise<SessionSummary[]> {
     const records = await this.store.list();
+    const continuations = await this.store.continuations?.();
+    const ownedNonRootIds = new Set<string>();
+    const recordList: MorseSessionRecord[] = [...records];
+    for (const managed of this.sessions.values()) {
+      recordList.push(managed.record);
+    }
+    for (const record of recordList) {
+      if (!record.segments || record.segments.length <= 1) continue;
+      for (const seg of record.segments) {
+        const segId = deriveSessionId({
+          engine: seg.engine,
+          sessionId: seg.sessionId,
+        });
+        if (segId !== record.id) {
+          ownedNonRootIds.add(segId);
+        }
+      }
+    }
+
     const summariesById = new Map<string, SessionSummary>();
 
     for (const record of records) {
@@ -216,6 +236,17 @@ export class SessionsRuntime {
 
     return [...summariesById.values()]
       .filter((item) => {
+        const isMultiSegmentRoot = (item.segmentCount ?? 1) > 1;
+        if (!isMultiSegmentRoot) {
+          const continuationParent = continuations?.get(item.id);
+          if (
+            (continuationParent && continuationParent !== item.id) ||
+            ownedNonRootIds.has(item.id) ||
+            isInternalHandoffTitle(item.title)
+          ) {
+            return false;
+          }
+        }
         if (!filter.includeSubagents && item.subagent === true) {
           return false;
         }
@@ -1594,6 +1625,8 @@ export class SessionsRuntime {
     managed.externalStreaming = false;
     this.syncRecordMessageCounts(managed);
 
+    await this.registerSegmentContinuation(outgoingSegment, id);
+    await this.registerSegmentContinuation(incomingSegment, id);
     await this.store.write(managed.record);
     managed.events$.next({
       type: 'session/message',
@@ -1607,6 +1640,39 @@ export class SessionsRuntime {
     this.emitSessionUpsert(managed);
 
     return handoffMessage;
+  }
+
+  private async registerSegmentContinuation(
+    segment: Pick<SessionSegmentRecord, 'engine' | 'sessionId' | 'file'>,
+    parentSessionId: string,
+  ): Promise<void> {
+    const directId = deriveSessionId({
+      engine: segment.engine,
+      sessionId: segment.sessionId,
+    });
+    if (directId !== parentSessionId) {
+      await this.store.markContinuation?.(directId, parentSessionId);
+      if (await this.store.read(directId)) {
+        await this.store.remove(directId);
+      }
+    }
+    if (segment.engine === 'pi') {
+      const uuid =
+        extractLegacyPiUuid(segment.sessionId) ??
+        (segment.file ? extractLegacyPiUuid(segment.file) : undefined);
+      if (uuid) {
+        const uuidDerived = deriveSessionId({
+          engine: 'pi',
+          sessionId: uuid,
+        });
+        if (uuidDerived !== parentSessionId) {
+          await this.store.markContinuation?.(uuidDerived, parentSessionId);
+          if (await this.store.read(uuidDerived)) {
+            await this.store.remove(uuidDerived);
+          }
+        }
+      }
+    }
   }
 
   private async runHiddenHandoffPrompt(
@@ -2014,6 +2080,16 @@ export class SessionsRuntime {
     const runningIds = new Set(this.sessions.keys());
     const results: ReconcileEngineSummary[] = [];
 
+    // Backfill continuations registry for any existing multi-segment records so
+    // sibling Morse processes and subsequent reconciles never duplicate them.
+    for (const record of await this.store.list()) {
+      if (record.segments && record.segments.length > 1) {
+        for (const seg of record.segments) {
+          await this.registerSegmentContinuation(seg, record.id);
+        }
+      }
+    }
+
     for (const info of availableEngines) {
       try {
         const engine = await this.enginesService.getOrStartEngine(info.id);
@@ -2024,6 +2100,7 @@ export class SessionsRuntime {
           running: runningIds,
           pruneMissing: false,
           tombstones: await this.store.tombstones(),
+          continuations: await this.store.continuations?.(),
         });
         results.push({
           engineId: info.id,

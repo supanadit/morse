@@ -19,12 +19,20 @@ export interface SessionStore {
   /** Ids the user explicitly deleted; reconcile must never re-add them. */
   tombstones(): Promise<ReadonlySet<string>>;
   markDeleted(id: string): Promise<void>;
+  /**
+   * Derived engine-session ids owned by continuation segments of multi-engine
+   * sessions (`derivedSegmentId -> parentMorseId`). Reconcile and sidebar
+   * listing must never surface these as standalone sessions.
+   */
+  continuations?(): Promise<ReadonlyMap<string, string>>;
+  markContinuation?(derivedId: string, parentSessionId: string): Promise<void>;
   reload?(): Promise<void>;
 }
 
 const RECORDS_DIR = 'records';
 const INDEX_FILE = 'index.jsonl';
 const TOMBSTONES_FILE = 'deleted.json';
+const CONTINUATIONS_FILE = 'continuations.json';
 const COMPACT_LINES = 2_048;
 
 interface IndexLine {
@@ -41,20 +49,24 @@ export class FileSessionStore implements SessionStore {
   private records: Map<string, MorseSessionRecord>;
   private tokenByMorseId: Map<string, string>;
   private deletedIds: Set<string>;
+  private continuationParents: Map<string, string>;
   private indexLines = 0;
   private readonly recordsDir: string;
   private readonly indexFile: string;
   private readonly tombstonesFile: string;
+  private readonly continuationsFile: string;
 
   constructor(rootDir: string) {
     this.recordsDir = join(rootDir, RECORDS_DIR);
     this.indexFile = join(rootDir, INDEX_FILE);
     this.tombstonesFile = join(rootDir, TOMBSTONES_FILE);
+    this.continuationsFile = join(rootDir, CONTINUATIONS_FILE);
     const loaded = this.load();
     this.records = loaded.records;
     this.tokenByMorseId = loaded.tokens;
     this.indexLines = loaded.indexLines;
     this.deletedIds = this.loadTombstones();
+    this.continuationParents = this.loadContinuations();
   }
 
   async list(): Promise<MorseSessionRecord[]> {
@@ -121,12 +133,73 @@ export class FileSessionStore implements SessionStore {
     this.writeTombstones();
   }
 
+  async continuations(): Promise<ReadonlyMap<string, string>> {
+    // Re-read so continuation segments written by another Morse process
+    // (e.g. VS Code extension vs web server) are honoured immediately.
+    this.continuationParents = this.loadContinuations();
+    return this.continuationParents;
+  }
+
+  async markContinuation(
+    derivedId: string,
+    parentSessionId: string,
+  ): Promise<void> {
+    if (!derivedId || !parentSessionId || derivedId === parentSessionId) return;
+    const map = this.loadContinuations();
+    if (map.get(derivedId) === parentSessionId) return;
+    map.set(derivedId, parentSessionId);
+    this.continuationParents = map;
+    this.writeContinuations();
+  }
+
   async reload(): Promise<void> {
     const loaded = this.load();
     this.records = loaded.records;
     this.tokenByMorseId = loaded.tokens;
     this.indexLines = loaded.indexLines;
     this.deletedIds = this.loadTombstones();
+    this.continuationParents = this.loadContinuations();
+  }
+
+  private loadContinuations(): Map<string, string> {
+    try {
+      const parsed: unknown = JSON.parse(
+        readFileSync(this.continuationsFile, 'utf8'),
+      );
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const out = new Map<string, string>();
+        for (const [key, value] of Object.entries(
+          parsed as Record<string, unknown>,
+        )) {
+          if (typeof value === 'string' && key && value && key !== value) {
+            out.set(key, value);
+          }
+        }
+        return out;
+      }
+    } catch {
+      // No continuations file yet, or it is unreadable.
+    }
+    return new Map<string, string>();
+  }
+
+  private writeContinuations(): void {
+    const temp = `${this.continuationsFile}.${process.pid}.tmp`;
+    try {
+      mkdirSync(dirname(this.continuationsFile), { recursive: true });
+      const obj: Record<string, string> = {};
+      for (const [key, value] of this.continuationParents.entries()) {
+        obj[key] = value;
+      }
+      writeFileSync(temp, JSON.stringify(obj));
+      renameSync(temp, this.continuationsFile);
+    } catch {
+      try {
+        rmSync(temp, { force: true });
+      } catch {
+        // Ignore cleanup errors.
+      }
+    }
   }
 
   private loadTombstones(): Set<string> {
@@ -333,6 +406,7 @@ export class InMemorySessionStore implements SessionStore {
   private readonly records = new Map<string, MorseSessionRecord>();
   private readonly tokenMap = new Map<string, string>();
   private readonly deletedIds = new Set<string>();
+  private readonly continuationMap = new Map<string, string>();
 
   async list(): Promise<MorseSessionRecord[]> {
     return [...this.records.values()];
@@ -365,5 +439,18 @@ export class InMemorySessionStore implements SessionStore {
 
   async markDeleted(id: string): Promise<void> {
     if (id) this.deletedIds.add(id);
+  }
+
+  async continuations(): Promise<ReadonlyMap<string, string>> {
+    return this.continuationMap;
+  }
+
+  async markContinuation(
+    derivedId: string,
+    parentSessionId: string,
+  ): Promise<void> {
+    if (derivedId && parentSessionId && derivedId !== parentSessionId) {
+      this.continuationMap.set(derivedId, parentSessionId);
+    }
   }
 }

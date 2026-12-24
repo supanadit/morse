@@ -114,18 +114,43 @@ export function parseTimestampMs(
   return fallback;
 }
 
+const INTERNAL_HANDOFF_TITLE_PREFIXES = [
+  '<!-- morse:handoff-context:',
+  '<!-- morse:handoff-request',
+];
+
+export function isInternalHandoffTitle(title: string | undefined): boolean {
+  if (!title) return false;
+  const trimmed = title.trimStart();
+  return INTERNAL_HANDOFF_TITLE_PREFIXES.some((prefix) =>
+    trimmed.startsWith(prefix),
+  );
+}
+
 /**
- * Resolves the title to keep after an engine report: user-pinned titles always win.
+ * Resolves the title to keep after an engine report: user-pinned titles always win,
+ * internal Morse handoff prompts never overwrite a session title, and multi-segment
+ * sessions preserve their original title once named.
  */
 export function titleForReport(
-  record: Pick<MorseSessionRecord, 'title' | 'titlePinned'>,
+  record: Pick<MorseSessionRecord, 'title' | 'titlePinned' | 'segments'>,
   reported: string | undefined,
 ): string {
   if (record.titlePinned === true) {
     return record.title;
   }
   const trimmed = reported?.trim();
-  return trimmed && trimmed.length > 0 ? trimmed : record.title;
+  if (!trimmed || isInternalHandoffTitle(trimmed)) {
+    return record.title;
+  }
+  if (
+    record.segments &&
+    record.segments.length > 1 &&
+    record.title !== UNTITLED_SESSION
+  ) {
+    return record.title;
+  }
+  return trimmed;
 }
 
 /**

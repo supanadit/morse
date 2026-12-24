@@ -400,4 +400,88 @@ describe('reconcileSessions', () => {
     });
     expect(codexPlan.upserts[0]!.segments).toHaveLength(2);
   });
+
+  it('persists continuations.json like tombstones, suppresses leaked handoff sessions, and preserves original parent title', async () => {
+    const dir = createTempDir();
+    const store = new FileSessionStore(dir);
+    const parentId = deriveSessionId({ engine: 'pi', sessionId: 'pi-root' });
+    const contId = deriveSessionId({ engine: 'agy', sessionId: 'agy-cont-1' });
+    const leakedId = deriveSessionId({ engine: 'agy', sessionId: 'agy-leaked' });
+
+    await store.markContinuation(contId, parentId);
+    const reloaded = new FileSessionStore(dir);
+    expect((await reloaded.continuations()).get(contId)).toBe(parentId);
+
+    const parentRecord: MorseSessionRecord = {
+      version: 2,
+      id: parentId,
+      title: 'Apa project ini ?',
+      cwd: '/work/phpv',
+      engineRef: { engine: 'agy', sessionId: 'agy-cont-1' },
+      segments: [
+        { engine: 'pi', sessionId: 'pi-root', startedAt: 1000, endedAt: 2000 },
+        { engine: 'agy', sessionId: 'agy-cont-1', startedAt: 2000 },
+      ],
+      createdAt: 1000,
+      updatedAt: 2000,
+      messageCount: 4,
+    };
+    const leakedRecord: MorseSessionRecord = {
+      version: 2,
+      id: leakedId,
+      title: '<!-- morse:handoff-context:start --> summary',
+      cwd: '/work/phpv',
+      engineRef: { engine: 'agy', sessionId: 'agy-leaked' },
+      createdAt: 1500,
+      updatedAt: 1500,
+      messageCount: 2,
+    };
+
+    const plan = planReconcile(
+      'agy',
+      [
+        {
+          sessionId: 'agy-cont-1',
+          cwd: '/work/phpv',
+          title: '<!-- morse:handoff-context:start --> The following handoff...',
+          updatedAt: new Date(3000).toISOString(),
+        },
+        {
+          sessionId: 'agy-unknown-handoff',
+          cwd: '/work/phpv',
+          title: '<!-- morse:handoff-context:start --> Unregistered handoff',
+          updatedAt: new Date(3000).toISOString(),
+        },
+      ],
+      [parentRecord, leakedRecord],
+      new Map(),
+      { continuations: await reloaded.continuations() },
+    );
+
+    // Parent record updates timestamp ONLY — original title is preserved (never overwritten by handoff marker).
+    expect(plan.upserts).toHaveLength(1);
+    expect(plan.upserts[0]!.id).toBe(parentId);
+    expect(plan.upserts[0]!.title).toBe('Apa project ini ?');
+
+    // Previously leaked standalone handoff record is automatically scheduled for removal!
+    expect(plan.removals).toEqual([leakedId]);
+
+    // Even when a sibling process does not have parentRecord in memory yet,
+    // continuations.json prevents creating a standalone duplicate!
+    const staleProcessPlan = planReconcile(
+      'agy',
+      [
+        {
+          sessionId: 'agy-cont-1',
+          cwd: '/work/phpv',
+          title: 'Any normal title',
+          updatedAt: new Date(3000).toISOString(),
+        },
+      ],
+      [],
+      new Map(),
+      { continuations: await reloaded.continuations() },
+    );
+    expect(staleProcessPlan.upserts).toEqual([]);
+  });
 });

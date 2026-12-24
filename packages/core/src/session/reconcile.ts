@@ -1,6 +1,7 @@
 import type { EngineSessionSummary } from '../engine/session.js';
 import { deriveSessionId, extractLegacyPiUuid } from './identity.js';
 import {
+  isInternalHandoffTitle,
   recordSegments,
   toSessionRecord,
   type MorseSessionRecord,
@@ -24,6 +25,11 @@ export interface ReconcilePlanOptions {
   pruneMissing?: boolean;
   /** Ids the user explicitly deleted; engine reports for these are ignored. */
   tombstones?: ReadonlySet<string>;
+  /**
+   * Derived engine-session ids owned by continuation segments of multi-engine
+   * sessions (`derivedSegmentId -> parentMorseId`); never surfaced standalone.
+   */
+  continuations?: ReadonlyMap<string, string>;
   /** Clock override for deterministic tests. */
   nowMs?: number;
 }
@@ -86,7 +92,8 @@ export function planReconcile(
       if (seg.engine === 'pi') {
         const uuid =
           extractLegacyPiUuid(seg.sessionId) ??
-          (seg.file ? extractLegacyPiUuid(seg.file) : undefined);
+          (seg.file ? extractLegacyPiUuid(seg.file) : undefined) ??
+          seg.sessionId;
         if (uuid) {
           const key = uuid.toLowerCase();
           if (!ownedPiSegmentByUuid.has(key) || isActiveSegment) {
@@ -106,11 +113,45 @@ export function planReconcile(
       engine: engineId,
       sessionId: info.sessionId,
     });
-    const owned =
-      ownedSegmentById.get(directId) ??
-      (engineId === 'pi'
-        ? ownedPiSegmentByUuid.get(info.sessionId.toLowerCase())
+    const normalizedPiKey =
+      engineId === 'pi'
+        ? (extractLegacyPiUuid(info.sessionId) ?? info.sessionId).toLowerCase()
+        : undefined;
+    const normalizedPiDerivedId =
+      normalizedPiKey && normalizedPiKey !== info.sessionId.toLowerCase()
+        ? deriveSessionId({ engine: 'pi', sessionId: normalizedPiKey })
+        : undefined;
+
+    const continuationParentId =
+      options.continuations?.get(directId) ??
+      (normalizedPiDerivedId
+        ? options.continuations?.get(normalizedPiDerivedId)
         : undefined);
+
+    let owned =
+      ownedSegmentById.get(directId) ??
+      (normalizedPiKey ? ownedPiSegmentByUuid.get(normalizedPiKey) : undefined);
+
+    if (!owned && continuationParentId) {
+      const parentRecord = storedById.get(continuationParentId);
+      if (!parentRecord) {
+        // Known continuation segment whose parent record is not loaded in this
+        // process yet: never create a duplicate standalone session.
+        continue;
+      }
+      const parentActiveId = deriveSessionId({
+        engine: parentRecord.engineRef.engine,
+        sessionId: parentRecord.engineRef.sessionId,
+      });
+      owned = {
+        record: parentRecord,
+        isActiveSegment:
+          parentActiveId === directId ||
+          (normalizedPiDerivedId !== undefined &&
+            parentActiveId === normalizedPiDerivedId),
+      };
+    }
+
     if (owned && !owned.isActiveSegment) {
       // Archived segment of a multi-engine chain: never duplicate as a separate
       // session or overwrite the active segment's metadata.
@@ -121,9 +162,14 @@ export function planReconcile(
     const existing =
       owned?.record ??
       storedById.get(directId) ??
-      (engineId === 'pi'
-        ? legacyPiByUuid.get(info.sessionId.toLowerCase())
-        : undefined);
+      (normalizedPiKey ? legacyPiByUuid.get(normalizedPiKey) : undefined);
+
+    // Belt-and-suspenders: if an engine reports a brand-new standalone session
+    // whose auto-title is a Morse handoff-context wrapper, never surface it as
+    // a standalone session in the sidebar.
+    if (!existing && isInternalHandoffTitle(info.title)) {
+      continue;
+    }
 
     if (
       options.tombstones?.has(directId) === true ||
@@ -147,19 +193,40 @@ export function planReconcile(
     }
   }
 
-  const removals =
-    options.pruneMissing === true
-      ? records
-          .filter(
-            (record) =>
-              record.engineRef.engine === engineId &&
-              !present.has(record.id) &&
-              options.running?.has(record.id) !== true,
-          )
-          .map((record) => record.id)
-      : [];
+  const removalSet = new Set<string>();
+  for (const record of records) {
+    if (options.running?.has(record.id) === true) {
+      continue;
+    }
+    const isMultiSegmentRoot =
+      record.segments !== undefined && record.segments.length > 1;
+    if (isMultiSegmentRoot) {
+      continue;
+    }
+    const continuationParent = options.continuations?.get(record.id);
+    const ownedByOther = ownedSegmentById.get(record.id);
+    if (
+      (continuationParent && continuationParent !== record.id) ||
+      (ownedByOther && ownedByOther.record.id !== record.id) ||
+      isInternalHandoffTitle(record.title)
+    ) {
+      removalSet.add(record.id);
+    }
+  }
 
-  return { upserts, upsertTokens, removals };
+  if (options.pruneMissing === true) {
+    for (const record of records) {
+      if (
+        record.engineRef.engine === engineId &&
+        !present.has(record.id) &&
+        options.running?.has(record.id) !== true
+      ) {
+        removalSet.add(record.id);
+      }
+    }
+  }
+
+  return { upserts, upsertTokens, removals: [...removalSet] };
 }
 
 /**
@@ -172,15 +239,19 @@ export async function reconcileSessions(deps: {
   running?: ReadonlySet<string>;
   pruneMissing?: boolean;
   tombstones?: ReadonlySet<string>;
+  continuations?: ReadonlyMap<string, string>;
   onProgress?: (done: number, total: number) => void;
 }): Promise<ReconcileResult> {
   const reported = await deps.scan();
   const records = await deps.store.list();
   const tokens = await deps.store.tokens();
+  const continuations =
+    deps.continuations ?? (await deps.store.continuations?.());
   const plan = planReconcile(deps.engineId, reported, records, tokens, {
     running: deps.running,
     pruneMissing: deps.pruneMissing,
     tombstones: deps.tombstones,
+    continuations,
   });
 
   const total = plan.upserts.length + plan.removals.length;
