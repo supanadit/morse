@@ -48,6 +48,7 @@ import {
   type OpenSearchMatchEvent,
 } from './components/find-in-files-modal/find-in-files-modal';
 import { FileExplorer } from './components/file-explorer/file-explorer';
+import { FileIcon } from './components/file-icon/file-icon';
 import { FilePreview } from './components/file-preview/file-preview';
 import {
   GitLog,
@@ -128,13 +129,22 @@ import {
   normalizeDisplayCwd,
   projectBaseName,
 } from './utils/cwd';
-import { fileBaseName, fileDirName } from './utils/file-tree';
+import {
+  fileBaseName,
+  fileDirName,
+  fileIconKind,
+  type FileIconKind,
+} from './utils/file-tree';
 import { renderMarkdown } from './utils/markdown';
 import {
   parseLineRangeFragment,
   pinRangeLabel,
   type CodePin,
 } from './utils/pin';
+import {
+  resolveWorkspaceRelativePath,
+  type WorkspaceDragItem,
+} from './utils/workspace-drag';
 import { NoteHoverDirective } from './components/pin-annotation/note-hover.directive';
 import { PinDetailModal } from './components/pin-detail-modal/pin-detail-modal';
 
@@ -182,6 +192,7 @@ export type OpenTab = SessionTabItem;
   imports: [
     SessionSidebar,
     FileExplorer,
+    FileIcon,
     FilePreview,
     GitLog,
     GitPanel,
@@ -500,7 +511,10 @@ export class App implements OnInit, OnDestroy {
   >(() => {
     const req = this.editingComposerPin();
     if (!req) return undefined;
-    return { path: req.pin.path, range: pinRangeLabel(req.pin) };
+    const range = pinRangeLabel(req.pin);
+    const path =
+      req.pin.kind === 'dir' ? `${req.pin.path}/` : req.pin.path;
+    return range ? { path, range } : { path };
   });
 
   protected readonly sessions = signal<SessionSummary[]>([]);
@@ -1787,12 +1801,26 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected onOpenPinFile(pin: CodePin): void {
+    if (pin.kind === 'dir') return;
     this.openWorkspaceFile(
       pin.cwd,
       pin.path,
       pin.startLine,
       pin.sessionId,
       pin.endLine,
+    );
+  }
+
+  protected onWorkspaceItemDropped(item: WorkspaceDragItem): void {
+    const workspaceCwd = this.activeWorkspaceCwd();
+    const effectiveCwd = workspaceCwd ?? item.cwd ?? '';
+    const path = resolveWorkspaceRelativePath(item, workspaceCwd);
+    if (!path) return;
+    this.codePins.addPathPin(
+      this.contextSessionId(),
+      effectiveCwd,
+      path,
+      item.kind,
     );
   }
 
@@ -2721,7 +2749,12 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected formatPinChipName(pin: ParsedPinChip): string {
-    return fileBaseName(pin.path);
+    const base = fileBaseName(pin.path);
+    return pin.kind === 'dir' ? `${base}/` : base;
+  }
+
+  protected pinChipIconKind(pin: ParsedPinChip): FileIconKind {
+    return fileIconKind(pin.path, pin.kind === 'dir');
   }
 
   protected openPreviewedPinFile(pin: ParsedPinChip): void {

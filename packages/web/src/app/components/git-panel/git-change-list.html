@@ -31,8 +31,12 @@
           @for (row of group.rows; track row.path) {
             <div
               class="gcl-row"
+              draggable="true"
               [class.active]="activeFilePath() === row.path"
-              [title]="row.path"
+              [class.dragging]="draggingPath() === row.path"
+              [title]="row.path + ' — Drag to composer to pin or Shift+drag to @mention'"
+              (dragstart)="onRowDragStart($event, row)"
+              (dragend)="onRowDragEnd()"
             >
               <input
                 type="checkbox"
@@ -44,17 +48,20 @@
                 "
                 (change)="onCheckboxChange(row, $event)"
               />
-              <button
-                type="button"
+              <div
+                role="button"
+                tabindex="0"
                 class="gcl-open"
                 (click)="openRow.emit(row)"
+                (keydown.enter)="openRow.emit(row)"
+                (keydown.space)="$event.preventDefault(); openRow.emit(row)"
               >
                 <app-file-icon [kind]="iconFor(row.path)" />
                 <span class="gcl-name">{{ baseName(row.path) }}</span>
                 @if (dirName(row.path); as dir) {
                   <span class="gcl-dir">{{ dir }}</span>
                 }
-              </button>
+              </div>
               <button
                 type="button"
                 class="gcl-quick-btn"

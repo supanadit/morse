@@ -14,6 +14,7 @@ import { WorkspaceApiService } from '../../services/workspace-api.service';
 import { WorkspaceTabsService } from '../../services/workspace-tabs.service';
 import { fileIconKind, rankFiles, type FileIconKind } from '../../utils/file-tree';
 import type { ChangeKind } from '../../utils/git-status';
+import { setWorkspaceDragData } from '../../utils/workspace-drag';
 import { FileIcon } from '../file-icon/file-icon';
 
 interface TreeRow {
@@ -55,6 +56,7 @@ export class FileExplorer {
   protected readonly searchQuery = signal('');
   protected readonly loadingRoot = signal(false);
   protected readonly rootError = signal<string | undefined>(undefined);
+  protected readonly draggingKey = signal<string | null>(null);
 
   private readonly dirCache = signal<ReadonlyMap<string, readonly WorkspaceDirItem[]>>(
     new Map(),
@@ -160,6 +162,28 @@ export class FileExplorer {
 
   protected onMatchClick(path: string): void {
     this.openFile.emit(path);
+  }
+
+  protected onRowDragStart(event: DragEvent, row: TreeRow): void {
+    setWorkspaceDragData(event.dataTransfer, {
+      path: row.path,
+      kind: row.kind,
+      cwd: this.cwd(),
+    });
+    this.draggingKey.set(row.key);
+  }
+
+  protected onMatchDragStart(event: DragEvent, path: string): void {
+    setWorkspaceDragData(event.dataTransfer, {
+      path,
+      kind: 'file',
+      cwd: this.cwd(),
+    });
+    this.draggingKey.set(`match:${path}`);
+  }
+
+  protected onDragEnd(): void {
+    this.draggingKey.set(null);
   }
 
   protected indentPx(depth: number): number {

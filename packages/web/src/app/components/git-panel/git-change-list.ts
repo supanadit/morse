@@ -1,4 +1,10 @@
-import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  input,
+  output,
+  signal,
+} from '@angular/core';
 import {
   fileBaseName,
   fileDirName,
@@ -6,6 +12,7 @@ import {
   type FileIconKind,
 } from '../../utils/file-tree';
 import type { GitChangeGroup, GitChangeItem } from '../../utils/git-status';
+import { setWorkspaceDragData } from '../../utils/workspace-drag';
 import { FileIcon } from '../file-icon/file-icon';
 
 /**
@@ -21,6 +28,7 @@ import { FileIcon } from '../file-icon/file-icon';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class GitChangeList {
+  readonly cwd = input<string | undefined>(undefined);
   readonly groups = input.required<readonly GitChangeGroup[]>();
   readonly stagedCollapsed = input(false);
   readonly unstagedCollapsed = input(false);
@@ -32,6 +40,8 @@ export class GitChangeList {
   readonly toggleAll = output<GitChangeGroup>();
   readonly toggleRow = output<{ path: string; staged: boolean }>();
   readonly openRow = output<GitChangeItem>();
+
+  protected readonly draggingPath = signal<string | null>(null);
 
   protected isCollapsed(group: GitChangeGroup): boolean {
     return group.id === 'staged'
@@ -53,6 +63,24 @@ export class GitChangeList {
 
   protected dirName(path: string): string {
     return fileDirName(path);
+  }
+
+  protected onRowDragStart(event: DragEvent, row: GitChangeItem): void {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('input, button')) {
+      event.preventDefault();
+      return;
+    }
+    setWorkspaceDragData(event.dataTransfer, {
+      path: row.path,
+      kind: 'file',
+      cwd: this.cwd(),
+    });
+    this.draggingPath.set(row.path);
+  }
+
+  protected onRowDragEnd(): void {
+    this.draggingPath.set(null);
   }
 
   protected iconFor(path: string): FileIconKind {

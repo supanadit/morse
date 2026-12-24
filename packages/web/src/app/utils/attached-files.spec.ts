@@ -186,4 +186,47 @@ describe('parseUserMessage', () => {
     expect(parsed.pins[2]?.code).toBeUndefined();
     expect(parsed.pins[2]?.note).toBe('Remember this line');
   });
+
+  it('extracts file and directory pins with kind and formats dir turn previews', () => {
+    const fileBlock = formatPinBlock({
+      id: 'p1',
+      sessionId: 's1',
+      cwd: '/r',
+      path: 'packages/core/src/session/reconcile.ts',
+      kind: 'file',
+      note: 'Review reconciliation',
+    });
+    const dirBlock = formatPinBlock({
+      id: 'p2',
+      sessionId: 's1',
+      cwd: '/r',
+      path: 'packages/core/src/session',
+      kind: 'dir',
+    });
+
+    expect(formatTurnPreview(dirBlock)).toBe('session/');
+    expect(formatTurnPreview(fileBlock)).toBe('reconcile.ts');
+
+    const parsed = parseUserMessage({
+      id: 'm3',
+      role: 'user',
+      text: `${fileBlock}\n\n${dirBlock}\n\nExplain these`,
+      createdAt: '2026-12-24T00:00:00.000Z',
+    });
+
+    expect(parsed.text).toBe('Explain these');
+    expect(parsed.pins).toHaveLength(2);
+    expect(parsed.pins[0]).toMatchObject({
+      path: 'packages/core/src/session/reconcile.ts',
+      kind: 'file',
+      note: 'Review reconciliation',
+    });
+    expect(parsed.pins[0]?.range).toBeUndefined();
+    expect(parsed.pins[1]).toMatchObject({
+      path: 'packages/core/src/session',
+      kind: 'dir',
+    });
+    expect(parsed.pins[1]?.range).toBeUndefined();
+    expect(parsed.pins[1]?.note).toBeUndefined();
+  });
 });

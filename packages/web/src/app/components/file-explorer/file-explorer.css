@@ -111,6 +111,7 @@
 }
 
 .fe-row {
+  box-sizing: border-box;
   width: 100%;
   display: flex;
   align-items: center;
@@ -124,14 +125,24 @@
   font-size: 12px;
   text-align: left;
   cursor: pointer;
+  user-select: none;
 }
 
 .fe-row:hover {
   background: var(--surface-hover);
 }
 
+.fe-row:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
 .fe-row.active {
   background: var(--surface-active);
+}
+
+.fe-row.dragging {
+  opacity: 0.45;
 }
 
 .fe-chevron,

@@ -200,6 +200,7 @@
 
     <div class="gp-changes">
       <app-git-change-list
+        [cwd]="cwd()"
         [groups]="git.changeGroups()"
         [stagedCollapsed]="git.stagedCollapsed()"
         [unstagedCollapsed]="git.unstagedCollapsed()"

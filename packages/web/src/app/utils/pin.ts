@@ -5,18 +5,37 @@ import { fileExtension } from './file-tree';
  * view, along with optional Markdown annotation notes.
  */
 
+export type PinTargetKind = 'code' | 'file' | 'dir';
+
 export interface CodePin {
   readonly id: string;
   readonly sessionId: string;
   readonly cwd: string;
-  /** Project-relative POSIX file path. */
+  /** Project-relative POSIX file or directory path. */
   readonly path: string;
-  readonly startLine: number;
+  /** Target kind; omitted or `'code'` means a pinned line/column range. */
+  readonly kind?: PinTargetKind;
+  readonly startLine?: number;
   readonly endLine?: number;
   readonly startColumn?: number;
   readonly endColumn?: number;
   readonly text?: string;
   readonly note?: string;
+}
+
+export interface CodeRangePin extends CodePin {
+  readonly startLine: number;
+}
+
+export function isCodeRangePin(pin: CodePin): pin is CodeRangePin {
+  return (
+    (pin.kind === undefined || pin.kind === 'code') &&
+    typeof pin.startLine === 'number'
+  );
+}
+
+export function isPathPin(pin: Pick<CodePin, 'kind' | 'startLine'>): boolean {
+  return pin.kind === 'file' || pin.kind === 'dir' || pin.startLine === undefined;
 }
 
 export interface PinRangeRequest {
@@ -31,6 +50,9 @@ export interface PinRangeRequest {
 export function pinRangeLabel(
   pin: Pick<CodePin, 'startLine' | 'endLine' | 'startColumn' | 'endColumn'>,
 ): string {
+  if (pin.startLine === undefined) {
+    return '';
+  }
   const endLine = pin.endLine ?? pin.startLine;
   const sc = pin.startColumn;
   const ec = pin.endColumn;
@@ -64,11 +86,15 @@ export function noteFirstLineLabel(note: string | undefined): string {
 }
 
 export function formatPinBlock(pin: CodePin): string {
-  const label = pinRangeLabel(pin);
-  const attrs = [
-    `path="${escapeXmlAttr(pin.path)}"`,
-    `range="${escapeXmlAttr(label)}"`,
-  ].join(' ');
+  const pathPin = isPathPin(pin);
+  const label = pathPin ? '' : pinRangeLabel(pin);
+  const attrList = [`path="${escapeXmlAttr(pin.path)}"`];
+  if (pathPin) {
+    attrList.push(`kind="${pin.kind === 'dir' ? 'dir' : 'file'}"`);
+  } else if (label) {
+    attrList.push(`range="${escapeXmlAttr(label)}"`);
+  }
+  const attrs = attrList.join(' ');
   const parts: string[] = [];
   if (pin.text && pin.text.trim().length > 0) {
     const body = pin.text.trimEnd();
@@ -109,9 +135,11 @@ function escapeXmlAttr(value: string): string {
     .replace(/>/g, '&gt;');
 }
 
-export function sortPins(pins: readonly CodePin[]): CodePin[] {
+export function sortPins<T extends CodePin>(pins: readonly T[]): T[] {
   return [...pins].sort(
-    (a, b) => a.startLine - b.startLine || a.id.localeCompare(b.id),
+    (a, b) =>
+      (a.startLine ?? 0) - (b.startLine ?? 0) ||
+      a.id.localeCompare(b.id, undefined, { numeric: true }),
   );
 }
 

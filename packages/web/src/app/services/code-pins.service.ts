@@ -1,8 +1,10 @@
 import { Injectable, signal } from '@angular/core';
 import {
   formatPinBlock,
+  isCodeRangePin,
   sortPins,
   type CodePin,
+  type CodeRangePin,
   type PinRangeRequest,
 } from '../utils/pin';
 
@@ -35,13 +37,45 @@ export class CodePinsService {
     sessionId: string | undefined,
     cwd: string,
     path: string,
-  ): CodePin[] {
+  ): CodeRangePin[] {
     const key = scopeKey(sessionId);
     return sortPins(
       this.items().filter(
-        (pin) => pin.sessionId === key && pin.cwd === cwd && pin.path === path,
+        (pin): pin is CodeRangePin =>
+          isCodeRangePin(pin) &&
+          pin.sessionId === key &&
+          pin.cwd === cwd &&
+          pin.path === path,
       ),
     );
+  }
+
+  addPathPin(
+    sessionId: string | undefined,
+    cwd: string,
+    path: string,
+    kind: 'file' | 'dir',
+  ): CodePin {
+    const key = scopeKey(sessionId);
+    const existing = this.items().find(
+      (pin) =>
+        pin.sessionId === key &&
+        pin.cwd === cwd &&
+        pin.path === path &&
+        pin.kind === kind,
+    );
+    if (existing) {
+      return existing;
+    }
+    const pin: CodePin = {
+      id: `pin-${this.seq++}`,
+      sessionId: key,
+      cwd,
+      path,
+      kind,
+    };
+    this.items.update((prev) => [...prev, pin]);
+    return pin;
   }
 
   addPin(

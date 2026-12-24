@@ -9,7 +9,7 @@
     <header class="pin-detail-header">
       <div class="pin-detail-head">
         <span class="pin-detail-dot" aria-hidden="true"></span>
-        <span class="lightbox-title" [title]="pin().path">{{ pin().path }}</span>
+        <span class="lightbox-title" [title]="pin().kind === 'dir' ? pin().path + '/' : pin().path">{{ pin().kind === 'dir' ? pin().path + '/' : pin().path }}</span>
         @if (pin().range; as range) {
           <span class="pin-detail-span">{{ range }}</span>
         }
@@ -54,7 +54,15 @@
         </section>
       }
       @if (pin().code === undefined && !pin().note) {
-        <p class="pin-detail-empty">No snippet or note attached.</p>
+        <p class="pin-detail-empty">
+          @if (pin().kind === 'dir') {
+            Directory reference (no note attached).
+          } @else if (pin().kind === 'file') {
+            File reference (no note attached).
+          } @else {
+            No snippet or note attached.
+          }
+        </p>
       }
     </div>
   </div>

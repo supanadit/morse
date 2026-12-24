@@ -26,7 +26,7 @@ import { formatBytes } from '../../utils/file-tree';
 import {
   noteFirstLineLabel,
   pinRangeLabel,
-  type CodePin,
+  type CodeRangePin,
   type PinRangeRequest,
 } from '../../utils/pin';
 import {
@@ -52,7 +52,7 @@ interface ViewerInputs {
   readonly endLine: number | undefined;
   readonly focusNonce: number;
   readonly initialScrollTop: number | undefined;
-  readonly pins: readonly CodePin[];
+  readonly pins: readonly CodeRangePin[];
 }
 
 type MountedViewer = ComponentRef<unknown> & {
@@ -223,12 +223,12 @@ export class FilePreview {
     this.pinsMenuOpen.set(false);
   }
 
-  protected jumpToPin(pin: CodePin): void {
+  protected jumpToPin(pin: CodeRangePin): void {
     this.pinsMenuOpen.set(false);
     this.workspaceTabs.jumpToLine(this.tab().id, pin.startLine, pin.endLine);
   }
 
-  protected removePin(event: MouseEvent, pin: CodePin): void {
+  protected removePin(event: MouseEvent, pin: CodeRangePin): void {
     event.stopPropagation();
     this.codePins.removePin(pin.id);
     if (this.pins().length === 0) {
@@ -244,7 +244,7 @@ export class FilePreview {
     this.pinsMenuOpen.set(false);
   }
 
-  protected pinPreviewLine(pin: CodePin): string {
+  protected pinPreviewLine(pin: CodeRangePin): string {
     if (pin.note && pin.note.trim().length > 0) {
       return noteFirstLineLabel(pin.note);
     }

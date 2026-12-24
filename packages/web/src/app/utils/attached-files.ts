@@ -10,6 +10,7 @@ export interface ParsedFileChip {
 export interface ParsedPinChip {
   id: string;
   path: string;
+  kind?: 'file' | 'dir';
   range?: string;
   lang?: string;
   code?: string;
@@ -142,12 +143,16 @@ function extractAttachedPins(
     out += source.slice(cursor, openStart);
 
     const path = readAttr(rawAttrs, 'path')?.trim() || `pin-${++seq}`;
+    const rawKind = readAttr(rawAttrs, 'kind')?.trim().toLowerCase();
+    const kind: 'file' | 'dir' | undefined =
+      rawKind === 'file' || rawKind === 'dir' ? rawKind : undefined;
     const range = readAttr(rawAttrs, 'range')?.trim() || undefined;
 
     if (selfClosing) {
       pins.push({
         id: `pin-${messageId}-${++seq}`,
         path,
+        ...(kind ? { kind } : {}),
         ...(range ? { range } : {}),
       });
       cursor = openEnd;
@@ -164,6 +169,7 @@ function extractAttachedPins(
     pins.push({
       id: `pin-${messageId}-${++seq}`,
       path,
+      ...(kind ? { kind } : {}),
       ...(range ? { range } : {}),
       ...parsed,
     });
@@ -237,8 +243,11 @@ const TURN_LEADING_BADGES_RE = /^(?:`📎\s+[^`]+`\s*)+/;
 
 function shortAttachmentLabel(name: string): string {
   const normalized = name.replace(/\\/g, '/').trim();
-  const slash = normalized.lastIndexOf('/');
-  return slash >= 0 ? normalized.slice(slash + 1) : normalized;
+  const isDir = normalized.endsWith('/');
+  const trimmed = isDir ? normalized.replace(/\/+$/, '') : normalized;
+  const slash = trimmed.lastIndexOf('/');
+  const base = slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+  return isDir && base ? `${base}/` : base;
 }
 
 function readAttachedTagLabel(rawAttrs: string): string | undefined {
@@ -246,8 +255,10 @@ function readAttachedTagLabel(rawAttrs: string): string | undefined {
   if (name) return name;
   const path = readAttr(rawAttrs, 'path')?.trim();
   if (!path) return undefined;
+  const kind = readAttr(rawAttrs, 'kind')?.trim().toLowerCase();
   const range = readAttr(rawAttrs, 'range')?.trim();
-  return range ? `${path} (${range})` : path;
+  if (range) return `${path} (${range})`;
+  return kind === 'dir' ? `${path.replace(/\/+$/, '')}/` : path;
 }
 
 /**

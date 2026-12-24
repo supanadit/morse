@@ -34,6 +34,12 @@
   color: var(--text-primary);
 }
 
+.fold-open.drag-over {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 -4px 18px rgb(0 0 0 / 26%);
+  color: var(--text-primary);
+}
+
 .fullscreen-scrim {
   pointer-events: auto;
   position: fixed;
@@ -73,6 +79,41 @@
 .composer-card.drag-over {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent), 0 -6px 26px rgb(0 0 0 / 32%);
+}
+
+.composer-card.drag-mention {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 1px #38bdf8, 0 -6px 26px rgb(0 0 0 / 32%);
+}
+
+.composer-drop-hint {
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 65%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text-primary);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.composer-drop-hint.mention {
+  border-color: color-mix(in srgb, #38bdf8 70%, transparent);
+  background: rgb(56 189 248 / 12%);
+  color: #bae6fd;
+}
+
+.composer-drop-hint kbd,
+.composer-drop-hint code {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--surface-elevated) 85%, transparent);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--morse-font-mono);
+  font-size: 10px;
 }
 
 .composer-card.working {
@@ -325,6 +366,12 @@
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
+  flex-shrink: 0;
+}
+
+.chip-file-icon {
+  width: 13px;
+  height: 13px;
   flex-shrink: 0;
 }
 

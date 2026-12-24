@@ -1,5 +1,5 @@
 import { Text } from '@codemirror/state';
-import type { CodePin, PinRangeRequest } from '../../utils/pin';
+import type { CodeRangePin, PinRangeRequest } from '../../utils/pin';
 
 /** Clamp a 1-based line number into `[1, max(1, totalLines)]`. */
 export function clampLine(line: number, totalLines: number): number {
@@ -8,9 +8,9 @@ export function clampLine(line: number, totalLines: number): number {
 
 /** Find the first pin whose line span covers `line`. */
 export function pinAtLine(
-  pins: readonly CodePin[],
+  pins: readonly CodeRangePin[],
   line: number | undefined,
-): CodePin | undefined {
+): CodeRangePin | undefined {
   if (line === undefined) return undefined;
   return pins.find(
     (pin) => line >= pin.startLine && line <= (pin.endLine ?? pin.startLine),

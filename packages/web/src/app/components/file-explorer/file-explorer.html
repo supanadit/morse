@@ -42,12 +42,19 @@
       <div class="fe-empty">Open a session to browse project files.</div>
     } @else if (searchQuery().trim()) {
       @for (match of searchMatches(); track match.path) {
-        <button
-          type="button"
+        <div
           class="fe-row fe-match"
+          role="treeitem"
+          tabindex="0"
+          draggable="true"
           [class.active]="match.path === activeFilePath()"
-          [title]="match.path"
+          [class.dragging]="draggingKey() === 'match:' + match.path"
+          [title]="match.path + ' — Drag to composer to pin or Shift+drag to @mention'"
           (click)="onMatchClick(match.path)"
+          (keydown.enter)="onMatchClick(match.path)"
+          (keydown.space)="$event.preventDefault(); onMatchClick(match.path)"
+          (dragstart)="onMatchDragStart($event, match.path)"
+          (dragend)="onDragEnd()"
         >
           <app-file-icon [kind]="iconForPath(match.path)" />
           <span class="fe-match-main">
@@ -59,7 +66,7 @@
           @if (statusMap().get(match.path); as badge) {
             <span class="fe-badge" [attr.data-kind]="badge">{{ badge }}</span>
           }
-        </button>
+        </div>
       } @empty {
         <div class="fe-empty">No matching files.</div>
       }
@@ -69,16 +76,22 @@
       <div class="fe-empty">Loading files…</div>
     } @else {
       @for (row of rows(); track row.key) {
-        <button
-          type="button"
+        <div
           class="fe-row"
           role="treeitem"
+          tabindex="0"
+          draggable="true"
           [attr.aria-expanded]="row.kind === 'dir' ? row.expanded : null"
           [class.active]="row.kind === 'file' && row.path === activeFilePath()"
           [class.is-dir]="row.kind === 'dir'"
+          [class.dragging]="draggingKey() === row.key"
           [style.padding-left.px]="indentPx(row.depth)"
-          [title]="row.path"
+          [title]="row.path + ' — Drag to composer to pin or Shift+drag to @mention'"
           (click)="onRowClick(row)"
+          (keydown.enter)="onRowClick(row)"
+          (keydown.space)="$event.preventDefault(); onRowClick(row)"
+          (dragstart)="onRowDragStart($event, row)"
+          (dragend)="onDragEnd()"
         >
           @if (row.kind === 'dir') {
             <span class="fe-chevron" [class.open]="row.expanded">›</span>
@@ -92,7 +105,7 @@
           } @else if (row.badge) {
             <span class="fe-badge" [attr.data-kind]="row.badge">{{ row.badge }}</span>
           }
-        </button>
+        </div>
       } @empty {
         <div class="fe-empty">Empty folder.</div>
       }

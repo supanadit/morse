@@ -23,7 +23,7 @@ import {
   type DiffRow,
   type ParsedDiff,
 } from '../../utils/diff-parser';
-import type { CodePin, PinRangeRequest } from '../../utils/pin';
+import type { CodeRangePin, PinRangeRequest } from '../../utils/pin';
 
 export type DiffLineKind = 'context' | 'add' | 'del' | 'blank';
 export type DiffSide = 'old' | 'new' | 'both';
@@ -119,7 +119,7 @@ export interface BandCandidate {
 
 export function bandCandidates(
   doc: DiffDocument,
-  pin: Pick<CodePin, 'startLine' | 'endLine'>,
+  pin: Pick<CodeRangePin, 'startLine' | 'endLine'>,
 ): BandCandidate[] {
   const start = pin.startLine;
   const end = pin.endLine ?? pin.startLine;
@@ -157,7 +157,7 @@ export function bandCandidates(
 }
 
 export function changePinned(
-  pins: readonly CodePin[],
+  pins: readonly CodeRangePin[],
   anchor: number | undefined,
 ): boolean {
   if (anchor === undefined) return false;
@@ -167,7 +167,7 @@ export function changePinned(
 }
 
 export function blockPinned(
-  pins: readonly CodePin[],
+  pins: readonly CodeRangePin[],
   change: DiffChangeRange | undefined,
 ): boolean {
   if (!change) return false;
@@ -184,9 +184,9 @@ const diffDocFacet = Facet.define<DiffDocument, DiffDocument>({
   combine: (values) => values[0] ?? EMPTY_DIFF,
 });
 
-export const setDiffPinsEffect = StateEffect.define<readonly CodePin[]>();
+export const setDiffPinsEffect = StateEffect.define<readonly CodeRangePin[]>();
 
-const diffPinsField = StateField.define<readonly CodePin[]>({
+const diffPinsField = StateField.define<readonly CodeRangePin[]>({
   create: () => [],
   update(value, tr) {
     for (const effect of tr.effects) {
@@ -379,7 +379,7 @@ function clickToPinDiffBlock(
 export interface DiffExtensionsOptions {
   readonly document: DiffDocument;
   readonly side: DiffSide;
-  readonly pins: readonly CodePin[];
+  readonly pins: readonly CodeRangePin[];
   readonly onPin: (request: PinRangeRequest) => void;
 }
 
@@ -394,6 +394,9 @@ export function buildDiffExtensions(options: DiffExtensionsOptions): Extension {
   ];
 }
 
-export function repinDiffView(view: EditorView, pins: readonly CodePin[]): void {
+export function repinDiffView(
+  view: EditorView,
+  pins: readonly CodeRangePin[],
+): void {
   view.dispatch({ effects: setDiffPinsEffect.of(pins) });
 }

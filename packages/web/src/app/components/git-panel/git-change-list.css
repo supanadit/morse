@@ -128,6 +128,10 @@
   background: var(--surface-active);
 }
 
+.gcl-row.dragging {
+  opacity: 0.45;
+}
+
 .gcl-check {
   margin: 0;
   width: 13px;
@@ -151,6 +155,12 @@
   font-size: 12px;
   text-align: left;
   cursor: pointer;
+  user-select: none;
+}
+
+.gcl-open:focus-visible {
+  outline: 1px solid var(--accent);
+  border-radius: 3px;
 }
 
 .gcl-name {

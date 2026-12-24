@@ -203,6 +203,21 @@ export class MarkdownEditor {
     this.measureCodeBlockLenses();
   }
 
+  insertTextAtCursor(token: string): void {
+    const raw = this.value();
+    const ta = this.textareaRef()?.nativeElement;
+    const start = ta ? ta.selectionStart : raw.length;
+    const end = ta ? ta.selectionEnd : raw.length;
+    const before = raw.slice(0, start);
+    const after = raw.slice(end);
+    const needsLeadingSpace = before.length > 0 && !/\s$/.test(before);
+    const needsTrailingSpace = after.length === 0 || !/^\s/.test(after);
+    const inserted = `${needsLeadingSpace ? ' ' : ''}${token}${needsTrailingSpace ? ' ' : ''}`;
+    const next = before + inserted + after;
+    const caret = before.length + inserted.length;
+    this.applyProgrammaticEdit(next, caret, caret);
+  }
+
   wrapSelection(open: string, close: string, placeholderText: string): void {
     const ta = this.textareaRef()?.nativeElement;
     if (!ta) return;

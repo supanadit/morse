@@ -27,7 +27,7 @@ import type { DiffViewMode } from '@morse/protocol';
 import { parseUnifiedDiff } from '../../utils/diff-parser';
 import {
   pinRangeLabel,
-  type CodePin,
+  type CodeRangePin,
   type PinRangeRequest,
 } from '../../utils/pin';
 import type { PopoverAnchor } from '../../utils/popover-placement';
@@ -67,7 +67,7 @@ import {
 const FLASH_MS = 900;
 
 interface BandAction {
-  readonly pin: CodePin;
+  readonly pin: CodeRangePin;
   readonly bandTop: number;
   readonly bandBottom: number;
   readonly top: number;
@@ -76,7 +76,7 @@ interface BandAction {
 }
 
 interface NoteEditorState {
-  readonly pin: CodePin;
+  readonly pin: CodeRangePin;
   readonly anchor: PopoverAnchor;
 }
 
@@ -115,7 +115,7 @@ export class CodeViewer {
   readonly endLine = input<number | undefined>(undefined);
   readonly focusNonce = input<number>(0);
   readonly initialScrollTop = input<number | undefined>(undefined);
-  readonly pins = input<readonly CodePin[]>([]);
+  readonly pins = input<readonly CodeRangePin[]>([]);
 
   readonly pinRequested = output<PinRangeRequest>();
   readonly noteEdited = output<{ id: string; note: string }>();
@@ -137,7 +137,7 @@ export class CodeViewer {
   private grammar: LanguageSupport | null = null;
   private flashTimer?: ReturnType<typeof setTimeout>;
   private activeJumpRange: { startLine: number; endLine: number } | null = null;
-  private previousPins: readonly CodePin[] = [];
+  private previousPins: readonly CodeRangePin[] = [];
   private reportedSelectionKey: string | null = null;
   private lastPointer?: { clientY: number; view: EditorView };
   private lastAppliedFocusNonce = -1;
@@ -263,7 +263,7 @@ export class CodeViewer {
     }
   }
 
-  protected openNote(pin: CodePin, anchorEl: HTMLElement): void {
+  protected openNote(pin: CodeRangePin, anchorEl: HTMLElement): void {
     const rect = anchorEl.getBoundingClientRect();
     this.noteEditing.set({
       pin,
@@ -283,7 +283,7 @@ export class CodeViewer {
     this.noteEdited.emit({ id: editing.pin.id, note });
   }
 
-  protected unpinPin(pin: CodePin): void {
+  protected unpinPin(pin: CodeRangePin): void {
     if (this.noteEditing()?.pin.id === pin.id) {
       this.noteEditing.set(undefined);
     }
@@ -730,7 +730,7 @@ export class CodeViewer {
   }
 
   private matchesJumpRange(
-    pin: CodePin,
+    pin: CodeRangePin,
     range: { startLine: number; endLine: number },
   ): boolean {
     return (

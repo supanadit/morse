@@ -440,10 +440,18 @@
                                 type="button"
                                 class="msg-pin-chip"
                                 [appNoteHover]="pin.note"
-                                [title]="pin.path + (pin.range ? ' (' + pin.range + ')' : '') + ' — Click to view details'"
+                                [title]="
+                                  (pin.kind === 'dir' ? pin.path + '/' : pin.path) +
+                                  (pin.range ? ' (' + pin.range + ')' : '') +
+                                  ' — Click to view details'
+                                "
                                 (click)="openPinPreview(pin)"
                               >
-                                <span class="msg-pin-dot" aria-hidden="true"></span>
+                                @if (pin.kind === 'file' || pin.kind === 'dir') {
+                                  <app-file-icon [kind]="pinChipIconKind(pin)" />
+                                } @else {
+                                  <span class="msg-pin-dot" aria-hidden="true"></span>
+                                }
                                 <span class="msg-pin-name">{{ formatPinChipName(pin) }}</span>
                                 @if (pin.range) {
                                   <span class="msg-pin-span">{{ pin.range }}</span>
@@ -803,6 +811,7 @@
               [engineLabel]="activeEngineLabel()"
               [engineCapabilities]="activeEngineCapabilities()"
               [workspaceLabel]="activeWorkspaceLabel()"
+              [workspaceCwd]="activeWorkspaceCwd()"
               [scopeId]="contextSessionId()"
               [sessionId]="activeDisplaySessionId()"
               [sessionTitle]="activeSession()?.title"
@@ -823,6 +832,7 @@
               (removePin)="removeComposerPin($event)"
               (openPinFile)="onOpenPinFile($event)"
               (editPinNote)="openComposerPinNote($event)"
+              (workspaceItemDropped)="onWorkspaceItemDropped($event)"
               (engineChange)="onSelectEngine($event)"
               (modeChange)="onModeChange($event)"
               (modelChange)="onModelChange($event)"
@@ -981,7 +991,7 @@
   @if (previewingPin(); as pin) {
     <app-pin-detail-modal
       [pin]="pin"
-      [canOpenFile]="showWebChrome() && !!activeWorkspaceCwd()"
+      [canOpenFile]="showWebChrome() && !!activeWorkspaceCwd() && pin.kind !== 'dir'"
       (openFile)="openPreviewedPinFile($event)"
       (dismiss)="closePinPreview()"
     />

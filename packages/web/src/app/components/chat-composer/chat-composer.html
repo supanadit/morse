@@ -3,12 +3,24 @@
     <button
       type="button"
       class="fold-open"
+      [class.drag-over]="draggingOver()"
       aria-expanded="false"
       title="Show the composer"
       (click)="toggleFolded()"
+      (dragover)="onDragOver($event)"
+      (dragleave)="onDragLeave($event)"
+      (drop)="onDrop($event)"
     >
       <span aria-hidden="true">▴</span>
-      <span>Ask Morse…</span>
+      <span>
+        @if (dragMode() === 'mention') {
+          Drop to insert &#64;mention
+        } @else if (dragMode() === 'pin') {
+          Drop to pin &amp; annotate · Hold Shift to insert &#64;mention
+        } @else {
+          Ask Morse…
+        }
+      </span>
     </button>
   </div>
 } @else {
@@ -139,12 +151,29 @@
     <div
       class="composer-card"
       [class.drag-over]="draggingOver()"
+      [class.drag-mention]="dragMode() === 'mention'"
       [class.resizing]="resizing()"
       [class.working]="streaming()"
       (dragover)="onDragOver($event)"
       (dragleave)="onDragLeave($event)"
       (drop)="onDrop($event)"
     >
+      @if (dragMode() === 'pin' || dragMode() === 'mention') {
+        <div
+          class="composer-drop-hint"
+          [class.mention]="dragMode() === 'mention'"
+          aria-hidden="true"
+        >
+          @if (dragMode() === 'mention') {
+            <span>Drop to insert <code>&#64;mention</code> at cursor</span>
+          } @else {
+            <span>
+              Drop to pin &amp; annotate · Hold <kbd>Shift</kbd> to insert
+              <code>&#64;mention</code>
+            </span>
+          }
+        </div>
+      }
       @if (slashMenuOpen()) {
         <div class="slash-palette" role="listbox" aria-label="Slash commands">
           @for (cmd of filteredCommands(); track cmd.name; let i = $index) {
@@ -298,17 +327,24 @@
           @for (pin of pinnedCodes(); track pin.id) {
             <li
               class="chip chip-pinned-code"
+              [class.chip-pinned-path]="isPathPinItem(pin)"
               [appNoteHover]="pin.note"
             >
               <button
                 type="button"
                 class="chip-live-body"
-                [title]="pin.path + ' (' + formatPinSpan(pin) + ') — Click to jump to file'"
-                (click)="openPinFile.emit(pin)"
+                [title]="pinTooltip(pin)"
+                (click)="onPinChipClick(pin, $event)"
               >
-                <span class="chip-pin-dot" aria-hidden="true"></span>
+                @if (isPathPinItem(pin)) {
+                  <app-file-icon class="chip-file-icon" [kind]="pinIconKind(pin)" />
+                } @else {
+                  <span class="chip-pin-dot" aria-hidden="true"></span>
+                }
                 <span class="chip-name">{{ formatPinName(pin) }}</span>
-                <span class="chip-pin-span">{{ formatPinSpan(pin) }}</span>
+                @if (formatPinSpan(pin); as span) {
+                  <span class="chip-pin-span">{{ span }}</span>
+                }
               </button>
               <button
                 type="button"

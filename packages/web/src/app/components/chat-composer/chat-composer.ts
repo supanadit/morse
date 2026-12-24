@@ -26,10 +26,21 @@ import type {
   SlashCommandOption,
 } from '@morse/protocol';
 import { ComposerStateService } from '../../services/composer-state.service';
-import { fileBaseName } from '../../utils/file-tree';
-import { pinRangeLabel, type CodePin } from '../../utils/pin';
+import {
+  fileBaseName,
+  fileIconKind,
+  type FileIconKind,
+} from '../../utils/file-tree';
+import { isPathPin, pinRangeLabel, type CodePin } from '../../utils/pin';
 import type { PopoverAnchor } from '../../utils/popover-placement';
+import {
+  formatWorkspaceMention,
+  hasWorkspaceDragItem,
+  readWorkspaceDragData,
+  type WorkspaceDragItem,
+} from '../../utils/workspace-drag';
 import { ContextUsage } from '../context-usage/context-usage';
+import { FileIcon } from '../file-icon/file-icon';
 import { MarkdownEditor } from '../markdown-editor/markdown-editor';
 import { NoteHoverDirective } from '../pin-annotation/note-hover.directive';
 import {
@@ -100,7 +111,14 @@ const BUILTIN_SLASH_COMMANDS: readonly PaletteCommand[] = [
 @Component({
   selector: 'app-chat-composer',
   standalone: true,
-  imports: [FormsModule, UiDropdown, ContextUsage, NoteHoverDirective, MarkdownEditor],
+  imports: [
+    FormsModule,
+    UiDropdown,
+    ContextUsage,
+    FileIcon,
+    NoteHoverDirective,
+    MarkdownEditor,
+  ],
   templateUrl: './chat-composer.html',
   styleUrl: './chat-composer.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -144,6 +162,7 @@ export class ChatComposer {
     undefined,
   );
   readonly workspaceLabel = input<string | undefined>(undefined);
+  readonly workspaceCwd = input<string | undefined>(undefined);
   readonly scopeId = input<string | undefined>(undefined);
   readonly sessionId = input<string | undefined>(undefined);
   readonly sessionTitle = input<string | undefined>(undefined);
@@ -203,6 +222,7 @@ export class ChatComposer {
   readonly removePin = output<string>();
   readonly openPinFile = output<CodePin>();
   readonly editPinNote = output<PinNoteEditRequest>();
+  readonly workspaceItemDropped = output<WorkspaceDragItem>();
   readonly requestQuota = output<boolean>();
   readonly tuiActionRequest = output<EngineTuiAction>();
   readonly switchEngineRequest = output<string | undefined>();
@@ -219,6 +239,9 @@ export class ChatComposer {
   protected readonly maximized = signal(false);
   protected readonly composing = signal(false);
   protected readonly draggingOver = signal(false);
+  protected readonly dragMode = signal<'none' | 'files' | 'pin' | 'mention'>(
+    'none',
+  );
   protected readonly resizing = signal(false);
   protected readonly manualHeight = signal<number | null>(null);
   protected readonly minEditorHeight = MIN_EDITOR_HEIGHT;
@@ -791,9 +814,19 @@ export class ChatComposer {
   }
 
   protected onDragOver(event: DragEvent): void {
+    if (hasWorkspaceDragItem(event.dataTransfer)) {
+      event.preventDefault();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = 'copy';
+      }
+      this.draggingOver.set(true);
+      this.dragMode.set(event.shiftKey ? 'mention' : 'pin');
+      return;
+    }
     if (event.dataTransfer?.types.includes('Files')) {
       event.preventDefault();
       this.draggingOver.set(true);
+      this.dragMode.set('files');
     }
   }
 
@@ -802,16 +835,62 @@ export class ChatComposer {
     const current = event.currentTarget as HTMLElement | null;
     if (!current || !related || !current.contains(related)) {
       this.draggingOver.set(false);
+      this.dragMode.set('none');
     }
   }
 
   protected onDrop(event: DragEvent): void {
+    const workspaceItem = readWorkspaceDragData(event.dataTransfer);
+    if (workspaceItem) {
+      event.preventDefault();
+      this.draggingOver.set(false);
+      this.dragMode.set('none');
+      const wasFolded = this.folded();
+      if (wasFolded) {
+        this.folded.set(false);
+      }
+      if (event.shiftKey) {
+        const mention = formatWorkspaceMention(
+          workspaceItem,
+          this.workspaceCwd(),
+        );
+        if (mention) {
+          this.insertMention(mention);
+        }
+      } else {
+        this.workspaceItemDropped.emit(workspaceItem);
+        if (!wasFolded) {
+          this.editorRef()?.focus();
+        }
+      }
+      return;
+    }
     event.preventDefault();
     this.draggingOver.set(false);
+    this.dragMode.set('none');
     const files = event.dataTransfer?.files;
     if (files && files.length > 0) {
+      if (this.folded()) {
+        this.folded.set(false);
+      }
       void this.addFiles(Array.from(files));
     }
+  }
+
+  private insertMention(mention: string): void {
+    const editor = this.editorRef();
+    if (editor) {
+      editor.insertTextAtCursor(mention);
+      return;
+    }
+    const raw = this.draft();
+    const needsLeadingSpace = raw.length > 0 && !/\s$/.test(raw);
+    const next = `${raw}${needsLeadingSpace ? ' ' : ''}${mention} `;
+    this.draft.set(next);
+    this.persistDraftState();
+    this.slashDismissed.set(true);
+    this.composerNotice.set(null);
+    queueMicrotask(() => this.editorRef()?.focusEnd());
   }
 
   protected removeAttachment(id: string): void {
@@ -845,6 +924,14 @@ export class ChatComposer {
       Math.max(MIN_EDITOR_HEIGHT, Math.round(this.resizeStartHeight + deltaY)),
     );
     this.manualHeight.set(next);
+  }
+
+  @HostListener('window:dragend')
+  protected onWindowDragEnd(): void {
+    if (this.draggingOver() || this.dragMode() !== 'none') {
+      this.draggingOver.set(false);
+      this.dragMode.set('none');
+    }
   }
 
   @HostListener('window:pointerup')
@@ -903,11 +990,39 @@ export class ChatComposer {
   }
 
   protected formatPinName(pin: CodePin): string {
-    return fileBaseName(pin.path);
+    const base = fileBaseName(pin.path);
+    return pin.kind === 'dir' ? `${base}/` : base;
   }
 
   protected formatPinSpan(pin: CodePin): string {
     return pinRangeLabel(pin);
+  }
+
+  protected isPathPinItem(pin: CodePin): boolean {
+    return isPathPin(pin);
+  }
+
+  protected pinIconKind(pin: CodePin): FileIconKind {
+    return fileIconKind(pin.path, pin.kind === 'dir');
+  }
+
+  protected pinTooltip(pin: CodePin): string {
+    if (pin.kind === 'dir') {
+      return `${pin.path}/ — Click to annotate directory`;
+    }
+    const span = this.formatPinSpan(pin);
+    if (span) {
+      return `${pin.path} (${span}) — Click to jump to file`;
+    }
+    return `${pin.path} — Click to open file`;
+  }
+
+  protected onPinChipClick(pin: CodePin, event: MouseEvent): void {
+    if (pin.kind === 'dir') {
+      this.onEditPinNote(pin, event);
+      return;
+    }
+    this.openPinFile.emit(pin);
   }
 
   protected onEditPinNote(pin: CodePin, event: MouseEvent): void {
