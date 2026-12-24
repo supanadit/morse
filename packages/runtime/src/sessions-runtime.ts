@@ -4165,7 +4165,13 @@ function formatTurnPreview(
     TURN_ATTACHED_TAG_RE,
     (_full, rawAttrs: string) => {
       const nameMatch = /name="([^"]*)"/i.exec(rawAttrs);
-      const name = nameMatch?.[1]?.trim();
+      const pathMatch = /path="([^"]*)"/i.exec(rawAttrs);
+      const rangeMatch = /range="([^"]*)"/i.exec(rawAttrs);
+      const path = pathMatch?.[1]?.trim();
+      const range = rangeMatch?.[1]?.trim();
+      const name =
+        nameMatch?.[1]?.trim() ||
+        (path ? (range ? `${path} (${range})` : path) : undefined);
       if (name && !seenFiles.has(name)) {
         seenFiles.add(name);
         fileNames.push(name);

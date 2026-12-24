@@ -224,6 +224,11 @@ app-code-viewer .cv-host .cv-pin-line {
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
+app-code-viewer .cv-host .cv-pin-mark {
+  background: rgb(59 130 246 / 18%);
+  border-radius: 2px;
+}
+
 /* Diff styling */
 app-code-viewer .cv-host .cv-diff-hunk {
   padding: 3px 12px;

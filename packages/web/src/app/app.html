@@ -408,8 +408,26 @@
                       }
                       @if (message.role === 'user') {
                         @let parsedUser = parseUserMessageView(message);
-                        @if (parsedUser.images.length > 0 || parsedUser.files.length > 0) {
+                        @if (parsedUser.images.length > 0 || parsedUser.files.length > 0 || parsedUser.pins.length > 0) {
                           <div class="message-attachments">
+                            @for (pin of parsedUser.pins; track pin.id) {
+                              <button
+                                type="button"
+                                class="msg-pin-chip"
+                                [appNoteHover]="pin.note"
+                                [title]="pin.path + (pin.range ? ' (' + pin.range + ')' : '') + ' — Click to view details'"
+                                (click)="openPinPreview(pin)"
+                              >
+                                <span class="msg-pin-dot" aria-hidden="true"></span>
+                                <span class="msg-pin-name">{{ formatPinChipName(pin) }}</span>
+                                @if (pin.range) {
+                                  <span class="msg-pin-span">{{ pin.range }}</span>
+                                }
+                                @if (pin.note) {
+                                  <span class="msg-pin-note-icon" aria-hidden="true">✎</span>
+                                }
+                              </button>
+                            }
                             @for (att of parsedUser.images; track att.id) {
                               <button
                                 type="button"
@@ -931,6 +949,15 @@
         <span class="status-item">{{ sessions().length }} sessions</span>
       </div>
     </footer>
+  }
+
+  @if (previewingPin(); as pin) {
+    <app-pin-detail-modal
+      [pin]="pin"
+      [canOpenFile]="showWebChrome() && !!activeWorkspaceCwd()"
+      (openFile)="openPreviewedPinFile($event)"
+      (dismiss)="closePinPreview()"
+    />
   }
 
   @if (previewingImage(); as img) {

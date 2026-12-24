@@ -727,6 +727,71 @@ describe('App', () => {
     expect(el.querySelector('.image-lightbox')).toBeNull();
   });
 
+  it('renders attached_pin blocks as chips with a detail modal and clean user text', async () => {
+    const api = TestBed.inject(MorseApiService);
+    api.getSession = async () => ({
+      id: 'sess-1',
+      engineId: 'claude',
+      cwd: '/tmp/project',
+      title: 'Pin test',
+      createdAt: '2026-12-24T00:00:00.000Z',
+      updatedAt: '2026-12-24T00:00:00.000Z',
+      messageCount: 1,
+      streaming: false,
+      messages: [
+        {
+          id: 'u1',
+          role: 'user',
+          text: [
+            '<attached_pin path="README.md" range="L120:1-275">',
+            '```md',
+            '- **Web workspace** — built with Angular 22',
+            '```',
+            'Note: Perbaiki bagian **ini**',
+            '</attached_pin>',
+            '',
+            'Perhatikan itu',
+          ].join('\n'),
+          createdAt: '2026-12-24T00:00:00.000Z',
+        },
+      ],
+    });
+
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('.session-item') as HTMLElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const pinChip = el.querySelector('.msg-pin-chip') as HTMLButtonElement;
+    expect(pinChip).not.toBeNull();
+    expect(pinChip.querySelector('.msg-pin-name')?.textContent).toBe('README.md');
+    expect(pinChip.querySelector('.msg-pin-span')?.textContent).toBe('L120:1-275');
+    expect(el.querySelector('.message.user .message-text')?.textContent?.trim()).toBe(
+      'Perhatikan itu',
+    );
+
+    pinChip.click();
+    fixture.detectChanges();
+
+    const modal = el.querySelector('.pin-detail-modal');
+    expect(modal).not.toBeNull();
+    expect(modal?.querySelector('.lightbox-title')?.textContent).toBe('README.md');
+    expect(modal?.querySelector('.pin-detail-code')?.textContent).toContain(
+      'Web workspace',
+    );
+    expect(modal?.querySelector('.pin-detail-note strong')?.textContent).toBe('ini');
+
+    (modal?.querySelector('.lightbox-close') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('.pin-detail-modal')).toBeNull();
+  });
+
   it('shows Deleting... feedback on sidebar session while deleteSession is in flight', async () => {
     const api = TestBed.inject(MorseApiService);
     let resolveDelete!: () => void;

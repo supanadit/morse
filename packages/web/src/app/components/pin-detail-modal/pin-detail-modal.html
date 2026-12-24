@@ -1,0 +1,61 @@
+<div
+  class="pin-modal-backdrop"
+  role="dialog"
+  aria-modal="true"
+  [attr.aria-label]="'Pinned note ' + pin().path"
+  (click)="dismiss.emit()"
+>
+  <div class="pin-detail-modal" (click)="$event.stopPropagation()">
+    <header class="pin-detail-header">
+      <div class="pin-detail-head">
+        <span class="pin-detail-dot" aria-hidden="true"></span>
+        <span class="lightbox-title" [title]="pin().path">{{ pin().path }}</span>
+        @if (pin().range; as range) {
+          <span class="pin-detail-span">{{ range }}</span>
+        }
+      </div>
+      <div class="pin-detail-head-actions">
+        @if (canOpenFile()) {
+          <button
+            type="button"
+            class="pin-detail-open-btn"
+            (click)="openFile.emit(pin())"
+          >
+            Open file
+          </button>
+        }
+        <button
+          type="button"
+          class="lightbox-close"
+          aria-label="Close pin details"
+          (click)="dismiss.emit()"
+        >
+          ×
+        </button>
+      </div>
+    </header>
+    <div class="pin-detail-body" (click)="onBodyClick($event)">
+      @if (pin().code !== undefined) {
+        <section class="pin-detail-section">
+          <span class="pin-detail-label">Code</span>
+          <div
+            class="md-content pin-detail-code"
+            [innerHTML]="codeHtml()"
+          ></div>
+        </section>
+      }
+      @if (pin().note) {
+        <section class="pin-detail-section">
+          <span class="pin-detail-label">Note</span>
+          <div
+            class="md-content pin-detail-note"
+            [innerHTML]="noteHtml()"
+          ></div>
+        </section>
+      }
+      @if (pin().code === undefined && !pin().note) {
+        <p class="pin-detail-empty">No snippet or note attached.</p>
+      }
+    </div>
+  </div>
+</div>

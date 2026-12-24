@@ -899,7 +899,7 @@ export class ChatComposer {
   }
 
   protected formatSelectionSpan(selection: EditorSelectionPayload): string {
-    return formatEditorSelectionSpan(selection);
+    return pinRangeLabel(selection);
   }
 
   protected formatPinName(pin: CodePin): string {
@@ -1119,25 +1119,10 @@ function formatContextLimit(tokens: number | undefined): string | undefined {
   return String(tokens);
 }
 
-function formatEditorSelectionSpan(selection: EditorSelectionPayload): string {
-  const sc = selection.startColumn;
-  const ec = selection.endColumn;
-  if (selection.startLine === selection.endLine) {
-    if (sc !== undefined && ec !== undefined) {
-      return `L${selection.startLine}:${sc}-${ec}`;
-    }
-    return `L${selection.startLine}`;
-  }
-  if (sc !== undefined && ec !== undefined) {
-    return `L${selection.startLine}:${sc}-L${selection.endLine}:${ec}`;
-  }
-  return `L${selection.startLine}-L${selection.endLine}`;
-}
-
 function selectionToAttachment(
   selection: EditorSelectionPayload,
 ): PromptAttachment {
-  const span = formatEditorSelectionSpan(selection);
+  const span = pinRangeLabel(selection);
   const name = `${selection.relativePath}:${span}`;
   return {
     id: `sel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,

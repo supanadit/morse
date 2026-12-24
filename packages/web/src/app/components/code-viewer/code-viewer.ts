@@ -51,6 +51,7 @@ import {
   buildViewerExtensions,
   flashExtension,
   pinLineDeco,
+  pinMarkDeco,
   pinTintField,
   revealAndHighlightRange,
   setJumpHighlightEffect,
@@ -593,6 +594,20 @@ export class CodeViewer {
         for (const pin of pins) {
           const first = Math.min(Math.max(1, pin.startLine), doc.lines);
           const last = Math.min(Math.max(first, pin.endLine ?? first), doc.lines);
+          if (pin.startColumn !== undefined && pin.endColumn !== undefined) {
+            const firstLine = doc.line(first);
+            const lastLine = doc.line(last);
+            const fromOffset =
+              firstLine.from +
+              Math.max(0, Math.min(pin.startColumn - 1, firstLine.length));
+            const toOffset =
+              lastLine.from +
+              Math.max(0, Math.min(pin.endColumn, lastLine.length));
+            if (fromOffset < toOffset) {
+              ranges.push(pinMarkDeco.range(fromOffset, toOffset));
+              continue;
+            }
+          }
           for (let lineNum = first; lineNum <= last; lineNum += 1) {
             ranges.push(pinLineDeco.range(doc.line(lineNum).from));
           }

@@ -104,9 +104,19 @@ describe('code-viewer utils', () => {
       startLine: 1,
       startColumn: 1,
       endColumn: 5,
-      characters: 6,
+      characters: 5,
       text: 'first',
     });
+    // Starting at end of line 1 normalizes forward to start of line 2.
+    expect(pinFromOffsets(text, 5, 12)).toEqual({
+      startLine: 2,
+      startColumn: 1,
+      endColumn: 6,
+      characters: 6,
+      text: 'second',
+    });
+    // Selecting only the newline between lines returns null.
+    expect(pinFromOffsets(text, 5, 6)).toBeNull();
     expect(pinFromOffsets(text, 0, 12, { lineOnly: true })?.endLine).toBe(2);
     expect(clampLine(99, 5)).toBe(5);
     expect(clampLine(-2, 5)).toBe(1);
@@ -192,6 +202,14 @@ describe('code-viewer utils', () => {
   it('formats pins, labels, fragments, and clamps popover placement', () => {
     expect(pinRangeLabel({ startLine: 10, endLine: 15 })).toBe('L10-15');
     expect(
+      pinRangeLabel({
+        startLine: 10,
+        endLine: 26,
+        startColumn: 2,
+        endColumn: 45,
+      }),
+    ).toBe('L10:2-L26:45');
+    expect(
       pinRangeLabel({ startLine: 4, startColumn: 2, endColumn: 8 }),
     ).toBe('L4:2-8');
     expect(noteFirstLineLabel('# **Check this**')).toBe('Check this');
@@ -205,6 +223,15 @@ describe('code-viewer utils', () => {
       startLine: 10,
       endLine: 25,
     });
+    expect(parseLineRangeFragment('L120:1-275')).toEqual({ startLine: 120 });
+    expect(parseLineRangeFragment('L10:2-L26:45')).toEqual({
+      startLine: 10,
+      endLine: 26,
+    });
+    expect(parseLineRangeFragment('10:2-26:45')).toEqual({
+      startLine: 10,
+      endLine: 26,
+    });
     expect(parseLineRangeFragment('invalid')).toBeUndefined();
     const formatted = formatPinBlock({
       id: 'p1',
@@ -215,7 +242,9 @@ describe('code-viewer utils', () => {
       text: 'const x = 1;',
       note: 'Rename me',
     });
-    expect(formatted).toBe('@src/a.ts (L2)\n```ts\nconst x = 1;\n```\nNote: Rename me');
+    expect(formatted).toBe(
+      '<attached_pin path="src/a.ts" range="L2">\n```ts\nconst x = 1;\n```\nNote: Rename me\n</attached_pin>',
+    );
 
     const withCodeNote = formatPinBlock({
       id: 'p2',
@@ -228,7 +257,7 @@ describe('code-viewer utils', () => {
       note: '```bash\necho hi\n```',
     });
     expect(withCodeNote).toBe(
-      '@src/a.ts (L10-12)\n````ts\nconst raw = "```";\n````\nNote:\n```bash\necho hi\n```',
+      '<attached_pin path="src/a.ts" range="L10-12">\n````ts\nconst raw = "```";\n````\nNote:\n```bash\necho hi\n```\n</attached_pin>',
     );
 
     const spot = placePopover(

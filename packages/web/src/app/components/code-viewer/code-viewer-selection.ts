@@ -19,8 +19,8 @@ export function pinAtLine(
 
 /**
  * Convert a CodeMirror document selection `[from, to)` into a 1-based
- * `PinRangeRequest`. Normalizes selections that end at column 0 of the next
- * line back to the previous line's end.
+ * `PinRangeRequest`. Normalizes selections that start at the very end of a
+ * line or end at column 0 of the next line so empty edge lines never sneak in.
  */
 export function pinFromText(
   doc: Text,
@@ -33,31 +33,43 @@ export function pinFromText(
   if (low === high) {
     return null;
   }
-  const first = doc.lineAt(low);
-  let last = doc.lineAt(high);
+  let start = low;
+  let end = high;
+  let first = doc.lineAt(start);
+  let last = doc.lineAt(end);
 
   if (options.lineOnly) {
     return {
       startLine: first.number,
       ...(last.number !== first.number ? { endLine: last.number } : {}),
-      characters: high - low,
-      text: doc.sliceString(low, high).replace(/\r?\n$/, ''),
+      characters: end - start,
+      text: doc.sliceString(start, end).replace(/\r?\n$/, ''),
     };
   }
 
-  let endColumn = high - last.from;
+  // Starting at the end of a line selects 0 characters on `first`.
+  if (start === first.to && last.number > first.number) {
+    first = doc.line(first.number + 1);
+    start = first.from;
+  }
+  // Ending at column 0 of the next line selects 0 characters on `last`.
+  let endColumn = end - last.from;
   if (endColumn === 0 && last.number > first.number) {
     last = doc.line(last.number - 1);
+    end = last.to;
     endColumn = last.length;
+  }
+  if (start >= end) {
+    return null;
   }
   const singleLine = last.number === first.number;
   return {
     startLine: first.number,
     ...(singleLine ? {} : { endLine: last.number }),
-    startColumn: 1 + (low - first.from),
+    startColumn: 1 + (start - first.from),
     endColumn,
-    characters: high - low,
-    text: doc.sliceString(low, high).replace(/\r?\n$/, ''),
+    characters: end - start,
+    text: doc.sliceString(start, end).replace(/\r?\n$/, ''),
   };
 }
 

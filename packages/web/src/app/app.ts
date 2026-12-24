@@ -112,6 +112,7 @@ import {
   formatTurnPreview,
   parseUserMessage,
   type ParsedFileChip,
+  type ParsedPinChip,
   type ParsedUserMessage,
 } from './utils/attached-files';
 import {
@@ -130,6 +131,8 @@ import {
   pinRangeLabel,
   type CodePin,
 } from './utils/pin';
+import { NoteHoverDirective } from './components/pin-annotation/note-hover.directive';
+import { PinDetailModal } from './components/pin-detail-modal/pin-detail-modal';
 
 const MESSAGE_PAGE_SIZE = 30;
 const STORAGE_OPEN_TABS_KEY = 'morse.v2.openTabs';
@@ -182,6 +185,8 @@ export type OpenTab = SessionTabItem;
     ChatComposer,
     CodeEditorModal,
     PinAnnotation,
+    PinDetailModal,
+    NoteHoverDirective,
     CommandPalette,
     TuiModal,
     InteractionCard,
@@ -652,6 +657,7 @@ export class App implements OnInit, OnDestroy {
   protected readonly previewingImage = signal<{ src: string; name: string } | null>(
     null,
   );
+  protected readonly previewingPin = signal<ParsedPinChip | null>(null);
   protected readonly compactConfirm = signal<{
     instructions?: string;
     engineName: string;
@@ -850,6 +856,9 @@ export class App implements OnInit, OnDestroy {
       this.closeKeysModal();
       return;
     }
+    if (this.previewingPin()) {
+      return;
+    }
     if (this.previewingImage()) {
       event.preventDefault();
       this.closeImagePreview();
@@ -871,6 +880,7 @@ export class App implements OnInit, OnDestroy {
       this.keysModalOpen() ||
       this.projectPickerOpen() ||
       this.previewingImage() !== null ||
+      this.previewingPin() !== null ||
       this.compactConfirm() !== null
     );
   }
@@ -1322,16 +1332,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   private handleAttachSelection(selection: EditorSelectionPayload): void {
-    const sc = selection.startColumn;
-    const ec = selection.endColumn;
-    const span =
-      selection.startLine === selection.endLine
-        ? sc !== undefined && ec !== undefined
-          ? `L${selection.startLine}:${sc}-${ec}`
-          : `L${selection.startLine}`
-        : sc !== undefined && ec !== undefined
-          ? `L${selection.startLine}:${sc}-L${selection.endLine}:${ec}`
-          : `L${selection.startLine}-L${selection.endLine}`;
+    const span = pinRangeLabel(selection);
     const attachment: PromptAttachment = {
       id: `sel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       name: `${selection.relativePath}:${span}`,
@@ -2657,6 +2658,38 @@ export class App implements OnInit, OnDestroy {
 
   protected closeImagePreview(): void {
     this.previewingImage.set(null);
+  }
+
+  protected openPinPreview(pin: ParsedPinChip): void {
+    this.previewingPin.set(pin);
+  }
+
+  protected closePinPreview(): void {
+    this.previewingPin.set(null);
+  }
+
+  protected formatPinChipName(pin: ParsedPinChip): string {
+    return fileBaseName(pin.path);
+  }
+
+  protected openPreviewedPinFile(pin: ParsedPinChip): void {
+    const cwd = this.activeWorkspaceCwd();
+    if (!cwd) return;
+    const rel =
+      relativePathWithinWorkspace(pin.path, cwd) ??
+      (!pin.path.startsWith('/') && !/^[a-zA-Z]:/.test(pin.path)
+        ? pin.path
+        : undefined);
+    if (!rel) return;
+    const range = parseLineRangeFragment(pin.range);
+    this.closePinPreview();
+    this.openWorkspaceFile(
+      cwd,
+      rel,
+      range?.startLine,
+      undefined,
+      range?.endLine,
+    );
   }
 
   protected onCompactRequest(instructions?: string): void {

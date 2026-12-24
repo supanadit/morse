@@ -535,6 +535,7 @@ export function revealAndHighlightRange(
 // --- Pin line tints ---------------------------------------------------------
 
 export const pinLineDeco = Decoration.line({ class: 'cv-pin-line' });
+export const pinMarkDeco = Decoration.mark({ class: 'cv-pin-mark' });
 export const setPinTintsEffect = StateEffect.define<DecorationSet>();
 
 export const pinTintField = StateField.define<DecorationSet>({

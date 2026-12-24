@@ -7,25 +7,177 @@ export interface ParsedFileChip {
   textContent?: string;
 }
 
+export interface ParsedPinChip {
+  id: string;
+  path: string;
+  range?: string;
+  lang?: string;
+  code?: string;
+  note?: string;
+}
+
 export interface ParsedUserMessage {
   text: string;
   images: PromptAttachment[];
   files: ParsedFileChip[];
+  pins: ParsedPinChip[];
 }
 
 const ATTACHED_FILE_BLOCK_RE =
   /<attached_file\s+([^>]*?)(?:\/>|>([\s\S]*?)<\/attached_file>)/gi;
+const ATTACHED_PIN_OPEN_RE = /<attached_pin\b([^>]*?)(\/?)>/gi;
+const ATTACHED_PIN_CLOSE_TAG = '</attached_pin>';
+
+function unescapeXmlAttr(value: string): string {
+  return value
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
 
 function readAttr(attrs: string, name: string): string | undefined {
   const re = new RegExp(`${name}="([^"]*)"`, 'i');
   const match = re.exec(attrs);
-  return match?.[1];
+  return match?.[1] !== undefined ? unescapeXmlAttr(match[1]) : undefined;
+}
+
+function parsePinBody(rawBody: string): Pick<ParsedPinChip, 'lang' | 'code' | 'note'> {
+  const trimmed = rawBody.replace(/^\r?\n+|\r?\n+$/g, '');
+  if (!trimmed) return {};
+
+  const lines = trimmed.replace(/\r\n?/g, '\n').split('\n');
+  let lang: string | undefined;
+  let code: string | undefined;
+  let rest = trimmed;
+
+  const openMatch = /^(`{3,})(.*)$/.exec(lines[0]!);
+  if (openMatch) {
+    const ticks = openMatch[1]!;
+    const rawLang = openMatch[2]!.trim();
+    let closeIdx = -1;
+    for (let i = 1; i < lines.length; i += 1) {
+      if (lines[i]!.trim() === ticks) {
+        closeIdx = i;
+        break;
+      }
+    }
+    if (closeIdx !== -1) {
+      lang = rawLang || undefined;
+      code = lines.slice(1, closeIdx).join('\n');
+      rest = lines.slice(closeIdx + 1).join('\n').trim();
+    }
+  }
+
+  let note: string | undefined;
+  if (rest.length > 0) {
+    if (/^Note:\n/.test(rest)) {
+      note = rest.slice('Note:\n'.length).trim() || undefined;
+    } else if (/^Note:\s*/.test(rest)) {
+      note = rest.replace(/^Note:\s*/, '').trim() || undefined;
+    } else {
+      note = rest;
+    }
+  }
+
+  return {
+    ...(lang ? { lang } : {}),
+    ...(code !== undefined ? { code } : {}),
+    ...(note ? { note } : {}),
+  };
 }
 
 /**
- * Splits a user message into clean prompt text, image attachments, and
- * file/selection chips — working identically for optimistic in-flight messages
- * (`message.attachments`) and reloaded engine history (`<attached_file>` tags).
+ * Find the matching `</attached_pin>` outside any active backtick code fence so
+ * snippets that literally contain `</attached_pin>` never terminate the block early.
+ */
+function findPinCloseTag(source: string, startIndex: number): number {
+  let pos = startIndex;
+  let activeFence: string | null = null;
+  while (pos < source.length) {
+    const nl = source.indexOf('\n', pos);
+    const lineEnd = nl === -1 ? source.length : nl;
+    const line = source.slice(pos, lineEnd).replace(/\r$/, '');
+    if (activeFence === null) {
+      if (line.trim() === ATTACHED_PIN_CLOSE_TAG) {
+        return pos + line.indexOf(ATTACHED_PIN_CLOSE_TAG);
+      }
+      const fenceMatch = /^(`{3,})/.exec(line.trimStart());
+      if (fenceMatch) {
+        activeFence = fenceMatch[1]!;
+      }
+    } else if (line.trim() === activeFence) {
+      activeFence = null;
+    }
+    if (nl === -1) break;
+    pos = nl + 1;
+  }
+  return source.indexOf(ATTACHED_PIN_CLOSE_TAG, startIndex);
+}
+
+function extractAttachedPins(
+  source: string,
+  messageId: string,
+): { text: string; pins: ParsedPinChip[] } {
+  if (!source.includes('<attached_pin')) {
+    return { text: source, pins: [] };
+  }
+  const pins: ParsedPinChip[] = [];
+  let out = '';
+  let cursor = 0;
+  let seq = 0;
+
+  while (cursor < source.length) {
+    ATTACHED_PIN_OPEN_RE.lastIndex = cursor;
+    const match = ATTACHED_PIN_OPEN_RE.exec(source);
+    if (!match) {
+      out += source.slice(cursor);
+      break;
+    }
+    const openStart = match.index;
+    const openEnd = openStart + match[0].length;
+    const rawAttrs = match[1] ?? '';
+    const selfClosing = match[2] === '/';
+
+    out += source.slice(cursor, openStart);
+
+    const path = readAttr(rawAttrs, 'path')?.trim() || `pin-${++seq}`;
+    const range = readAttr(rawAttrs, 'range')?.trim() || undefined;
+
+    if (selfClosing) {
+      pins.push({
+        id: `pin-${messageId}-${++seq}`,
+        path,
+        ...(range ? { range } : {}),
+      });
+      cursor = openEnd;
+      continue;
+    }
+
+    const closeIdx = findPinCloseTag(source, openEnd);
+    if (closeIdx === -1) {
+      out += source.slice(openStart);
+      break;
+    }
+    const body = source.slice(openEnd, closeIdx);
+    const parsed = parsePinBody(body);
+    pins.push({
+      id: `pin-${messageId}-${++seq}`,
+      path,
+      ...(range ? { range } : {}),
+      ...parsed,
+    });
+    cursor = closeIdx + ATTACHED_PIN_CLOSE_TAG.length;
+  }
+
+  return { text: out, pins };
+}
+
+/**
+ * Splits a user message into clean prompt text, image attachments, file chips,
+ * and pinned code chips — working identically for optimistic in-flight messages
+ * (`message.attachments`) and reloaded engine history (`<attached_file>` and
+ * `<attached_pin>` tags).
  */
 export function parseUserMessage(message: SessionMessage): ParsedUserMessage {
   const images: PromptAttachment[] = [];
@@ -49,8 +201,9 @@ export function parseUserMessage(message: SessionMessage): ParsedUserMessage {
   }
 
   let seq = 0;
-  const cleaned = (message.text ?? '')
-    .replace(ATTACHED_FILE_BLOCK_RE, (_full, rawAttrs: string, body?: string) => {
+  const withoutFiles = (message.text ?? '').replace(
+    ATTACHED_FILE_BLOCK_RE,
+    (_full, rawAttrs: string, body?: string) => {
       const name = readAttr(rawAttrs, 'name') || `attachment-${++seq}`;
       const mimeType = readAttr(rawAttrs, 'mime') || 'text/plain';
       const content = typeof body === 'string' ? body.trim() : undefined;
@@ -64,10 +217,16 @@ export function parseUserMessage(message: SessionMessage): ParsedUserMessage {
         });
       }
       return '';
-    })
-    .replace(/^\s+|\s+$/g, '');
+    },
+  );
 
-  return { text: cleaned, images, files };
+  const { text: withoutPins, pins } = extractAttachedPins(
+    withoutFiles,
+    message.id,
+  );
+  const cleaned = withoutPins.replace(/^\s+|\s+$/g, '');
+
+  return { text: cleaned, images, files, pins };
 }
 
 const TURN_ATTACHED_TAG_RE =
@@ -80,6 +239,15 @@ function shortAttachmentLabel(name: string): string {
   const normalized = name.replace(/\\/g, '/').trim();
   const slash = normalized.lastIndexOf('/');
   return slash >= 0 ? normalized.slice(slash + 1) : normalized;
+}
+
+function readAttachedTagLabel(rawAttrs: string): string | undefined {
+  const name = readAttr(rawAttrs, 'name')?.trim();
+  if (name) return name;
+  const path = readAttr(rawAttrs, 'path')?.trim();
+  if (!path) return undefined;
+  const range = readAttr(rawAttrs, 'range')?.trim();
+  return range ? `${path} (${range})` : path;
 }
 
 /**
@@ -107,7 +275,7 @@ export function formatTurnPreview(
   let cleaned = (rawText ?? '').replace(
     TURN_ATTACHED_TAG_RE,
     (_full, rawAttrs: string) => {
-      const name = readAttr(rawAttrs, 'name')?.trim();
+      const name = readAttachedTagLabel(rawAttrs);
       if (name && !seenFiles.has(name)) {
         seenFiles.add(name);
         fileNames.push(name);

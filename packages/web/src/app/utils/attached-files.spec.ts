@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { formatTurnPreview } from './attached-files';
+import { formatTurnPreview, parseUserMessage } from './attached-files';
+import { formatPinBlock } from './pin';
 
 describe('formatTurnPreview', () => {
   it('strips self-closing attached_file tags and returns clean prompt text', () => {
@@ -69,5 +70,120 @@ describe('formatTurnPreview', () => {
         ],
       ),
     ).toBe('2 images, 1 file');
+  });
+
+  it('strips attached_pin tags and returns a fallback label for pin-only turns', () => {
+    const pin = formatPinBlock({
+      id: 'p1',
+      sessionId: 's1',
+      cwd: '/r',
+      path: 'README.md',
+      startLine: 120,
+      startColumn: 1,
+      endColumn: 275,
+      text: '- **Web workspace** — built with Angular 22',
+      note: 'Perbaiki bagian ini',
+    });
+    expect(formatTurnPreview(`${pin}\n\nPerhatikan itu`)).toBe(
+      'Perhatikan itu',
+    );
+    expect(formatTurnPreview(pin)).toBe('README.md (L120:1-275)');
+  });
+});
+
+describe('parseUserMessage', () => {
+  it('extracts attached_pin blocks into pin chips and keeps user text separate', () => {
+    const pin1 = formatPinBlock({
+      id: 'p1',
+      sessionId: 's1',
+      cwd: '/r',
+      path: 'README.md',
+      startLine: 120,
+      startColumn: 1,
+      endColumn: 275,
+      text: '- **Web workspace** — built with Angular 22',
+      note: 'Untuk bagian ini perlu diperbaiki',
+    });
+    const pin2 = formatPinBlock({
+      id: 'p2',
+      sessionId: 's1',
+      cwd: '/r',
+      path: 'README.md',
+      startLine: 124,
+      endLine: 139,
+      text: '## Repository Layout\n\n> Note: keep this line',
+      note: 'Bagian ini sepertinya tidak perlu',
+    });
+
+    const parsed = parseUserMessage({
+      id: 'm1',
+      role: 'user',
+      text: `${pin1}\n\n${pin2}\n\nPerhatikan itu`,
+      createdAt: '2026-12-24T00:00:00.000Z',
+    });
+
+    expect(parsed.text).toBe('Perhatikan itu');
+    expect(parsed.pins).toHaveLength(2);
+    expect(parsed.pins[0]).toMatchObject({
+      path: 'README.md',
+      range: 'L120:1-275',
+      lang: 'md',
+      code: '- **Web workspace** — built with Angular 22',
+      note: 'Untuk bagian ini perlu diperbaiki',
+    });
+    expect(parsed.pins[1]).toMatchObject({
+      path: 'README.md',
+      range: 'L124-139',
+      lang: 'md',
+      code: '## Repository Layout\n\n> Note: keep this line',
+      note: 'Bagian ini sepertinya tidak perlu',
+    });
+  });
+
+  it('handles code-only, note-only, nested fences, and literal closing tags inside code', () => {
+    const nested = formatPinBlock({
+      id: 'p1',
+      sessionId: 's1',
+      cwd: '/r',
+      path: 'src/pin.ts',
+      startLine: 10,
+      endLine: 14,
+      text: 'const tag = "</attached_pin>";\nconst md = "```ts";',
+      note: '```bash\necho check\n```',
+    });
+    const codeOnly = formatPinBlock({
+      id: 'p2',
+      sessionId: 's1',
+      cwd: '/r',
+      path: 'src/a.ts',
+      startLine: 3,
+      text: 'export const x = 1;',
+    });
+    const noteOnly = formatPinBlock({
+      id: 'p3',
+      sessionId: 's1',
+      cwd: '/r',
+      path: 'src/b.ts',
+      startLine: 7,
+      note: 'Remember this line',
+    });
+
+    const parsed = parseUserMessage({
+      id: 'm2',
+      role: 'user',
+      text: `${nested}\n\n${codeOnly}\n\n${noteOnly}\n\nCheck all three`,
+      createdAt: '2026-12-24T00:00:00.000Z',
+    });
+
+    expect(parsed.text).toBe('Check all three');
+    expect(parsed.pins).toHaveLength(3);
+    expect(parsed.pins[0]?.code).toBe(
+      'const tag = "</attached_pin>";\nconst md = "```ts";',
+    );
+    expect(parsed.pins[0]?.note).toBe('```bash\necho check\n```');
+    expect(parsed.pins[1]?.code).toBe('export const x = 1;');
+    expect(parsed.pins[1]?.note).toBeUndefined();
+    expect(parsed.pins[2]?.code).toBeUndefined();
+    expect(parsed.pins[2]?.note).toBe('Remember this line');
   });
 });

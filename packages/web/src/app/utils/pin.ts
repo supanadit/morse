@@ -32,11 +32,16 @@ export function pinRangeLabel(
   pin: Pick<CodePin, 'startLine' | 'endLine' | 'startColumn' | 'endColumn'>,
 ): string {
   const endLine = pin.endLine ?? pin.startLine;
+  const sc = pin.startColumn;
+  const ec = pin.endColumn;
   if (endLine !== pin.startLine) {
+    if (sc !== undefined && ec !== undefined) {
+      return `L${pin.startLine}:${sc}-L${endLine}:${ec}`;
+    }
     return `L${pin.startLine}-${endLine}`;
   }
-  if (pin.startColumn !== undefined && pin.endColumn !== undefined) {
-    return `L${pin.startLine}:${pin.startColumn}-${pin.endColumn}`;
+  if (sc !== undefined && ec !== undefined) {
+    return `L${pin.startLine}:${sc}-${ec}`;
   }
   return `L${pin.startLine}`;
 }
@@ -60,8 +65,11 @@ export function noteFirstLineLabel(note: string | undefined): string {
 
 export function formatPinBlock(pin: CodePin): string {
   const label = pinRangeLabel(pin);
-  const header = `@${pin.path} (${label})`;
-  const parts: string[] = [header];
+  const attrs = [
+    `path="${escapeXmlAttr(pin.path)}"`,
+    `range="${escapeXmlAttr(label)}"`,
+  ].join(' ');
+  const parts: string[] = [];
   if (pin.text && pin.text.trim().length > 0) {
     const body = pin.text.trimEnd();
     const fence = safeBacktickFence(body);
@@ -75,10 +83,13 @@ export function formatPinBlock(pin: CodePin): string {
       /^(?:`{3,}|~{3,}|#{1,6}\s|>\s?|[-*+]\s|\d+\.\s|\|)/.test(note);
     parts.push(startsBlock ? `Note:\n${note}` : `Note: ${note}`);
   }
-  return parts.join('\n');
+  if (parts.length === 0) {
+    return `<attached_pin ${attrs} />`;
+  }
+  return `<attached_pin ${attrs}>\n${parts.join('\n')}\n</attached_pin>`;
 }
 
-function safeBacktickFence(text: string): string {
+export function safeBacktickFence(text: string): string {
   let maxRun = 0;
   const re = /`{3,}/g;
   let match: RegExpExecArray | null;
@@ -88,6 +99,14 @@ function safeBacktickFence(text: string): string {
     }
   }
   return '`'.repeat(Math.max(3, maxRun + 1));
+}
+
+function escapeXmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 export function sortPins(pins: readonly CodePin[]): CodePin[] {
@@ -103,13 +122,31 @@ export interface LineRange {
 
 /**
  * Parse a `line` or `start-end` fragment (e.g. `42`, `L10`, `1429-1436`,
- * `L10-L25`) from a markdown `file://` chip.
+ * `L10-L25`, `L120:1-275`, or `L10:2-L26:45`) into a line range.
  */
 export function parseLineRangeFragment(
   fragment: string | undefined,
 ): LineRange | undefined {
   if (!fragment) return undefined;
-  const match = /^L?(\d+)(?:\s*-\s*L?(\d+))?$/i.exec(fragment.trim());
+  const trimmed = fragment.trim();
+  const fullMatch = /^L?(\d+):\d+\s*-\s*L?(\d+):\d+$/i.exec(trimmed);
+  if (fullMatch) {
+    const start = Number(fullMatch[1]);
+    const end = Number(fullMatch[2]);
+    if (!Number.isFinite(start) || start < 1) return undefined;
+    if (!Number.isFinite(end) || end < 1) return { startLine: start };
+    const low = Math.min(start, end);
+    const high = Math.max(start, end);
+    return high === low ? { startLine: low } : { startLine: low, endLine: high };
+  }
+  const colMatch = /^L?(\d+):\d+-\d+$/i.exec(trimmed);
+  if (colMatch) {
+    const start = Number(colMatch[1]);
+    return Number.isFinite(start) && start >= 1
+      ? { startLine: start }
+      : undefined;
+  }
+  const match = /^L?(\d+)(?:\s*-\s*L?(\d+))?$/i.exec(trimmed);
   if (!match) return undefined;
   const start = Number(match[1]);
   if (!Number.isFinite(start) || start < 1) return undefined;
