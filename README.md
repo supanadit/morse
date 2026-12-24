@@ -9,9 +9,15 @@
 
 Morse is an agent-agnostic GUI for coding agents, available both as a **standalone web app / CLI (`morse`)** and as an **editor extension** for VS Code, VSCodium, and Antigravity IDE. It provides a unified interface across multiple agent CLIs and shares session data locally in `~/.morse`.
 
+> [!NOTE]
+> Apologies in advance for the time it takes to reach stable. Even with substantial engineering experience, getting AI to consistently understand and match the expected code quality takes adaptation — so you will see commits along the way that focus on cleaning up and refactoring existing code rather than adding new features.
+
 ## Try It Now (Before Release)
 
 Even though this branch is not yet released on `master`, you can build and install Morse locally right away:
+
+> [!WARNING]
+> **Not yet rebuilt in `rewrite/v1`:** **SSO**, **multi-user support**, **authentication**, and **bot integrations** have not yet been re-implemented in this branch. Treat this version accordingly if you expose it beyond your local machine.
 
 ```bash
 git clone -b rewrite/v1 https://github.com/supanadit/morse.git
