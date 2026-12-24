@@ -136,11 +136,13 @@ const STORAGE_SIDEBAR_WIDTH_KEY = 'morse.v2.sidebarWidth';
 const DEFAULT_SIDEBAR_WIDTH = 256;
 const MIN_SIDEBAR_WIDTH = 200;
 const MAX_SIDEBAR_WIDTH = 480;
+const STORAGE_RIGHT_PANEL_KEY = 'morse.v2.rightPanel';
 const STORAGE_GIT_PANEL_OPEN_KEY = 'morse.v2.gitPanelOpen';
 const STORAGE_GIT_PANEL_WIDTH_KEY = 'morse.v2.gitPanelWidth';
-const DEFAULT_GIT_PANEL_WIDTH = 300;
-const MIN_GIT_PANEL_WIDTH = 240;
-const MAX_GIT_PANEL_WIDTH = 520;
+const DEFAULT_RIGHT_PANEL_WIDTH = 300;
+const MIN_RIGHT_PANEL_WIDTH = 240;
+const MAX_RIGHT_PANEL_WIDTH = 520;
+type RightPanelMode = 'files' | 'git' | null;
 const STORAGE_GIT_LOG_OPEN_KEY = 'morse.v2.gitLogOpen';
 const STORAGE_GIT_LOG_HEIGHT_KEY = 'morse.v2.gitLogHeight';
 const DEFAULT_GIT_LOG_HEIGHT = 310;
@@ -363,12 +365,15 @@ export class App implements OnInit, OnDestroy {
   private dismissedSelectionKey: string | null = null;
 
   protected readonly sidebarOpen = signal(!this.vscode.isVsCode);
-  protected readonly sidebarMode = signal<'sessions' | 'files'>('sessions');
   protected readonly sidebarWidth = signal(readStoredSidebarWidth());
-  protected readonly gitPanelOpen = signal(
-    !this.vscode.isVsCode && readStoredGitPanelOpen(),
+  protected readonly rightPanel = signal<RightPanelMode>(
+    this.vscode.isVsCode ? null : readStoredRightPanel(),
   );
-  protected readonly gitPanelWidth = signal(readStoredGitPanelWidth());
+  protected readonly gitPanelOpen = computed(() => this.rightPanel() === 'git');
+  protected readonly filesPanelOpen = computed(
+    () => this.rightPanel() === 'files',
+  );
+  protected readonly rightPanelWidth = signal(readStoredRightPanelWidth());
   protected readonly activeWorkspaceCwd = computed(
     () => this.activeSession()?.cwd || this.selectedCwd() || undefined,
   );
@@ -427,9 +432,9 @@ export class App implements OnInit, OnDestroy {
   protected readonly resizingSidebar = signal(false);
   private sidebarResizeStartX = 0;
   private sidebarResizeStartWidth = DEFAULT_SIDEBAR_WIDTH;
-  protected readonly resizingGitPanel = signal(false);
-  private gitPanelResizeStartX = 0;
-  private gitPanelResizeStartWidth = DEFAULT_GIT_PANEL_WIDTH;
+  protected readonly resizingRightPanel = signal(false);
+  private rightPanelResizeStartX = 0;
+  private rightPanelResizeStartWidth = DEFAULT_RIGHT_PANEL_WIDTH;
   protected readonly gitLogOpen = signal(this.loadGitLogOpen());
   protected readonly gitLogHeight = signal(this.loadGitLogHeight());
   protected readonly gitLogMaximized = signal(false);
@@ -909,6 +914,18 @@ export class App implements OnInit, OnDestroy {
     }
     if (this.showWebChrome()) {
       items.push({
+        id: 'command:explorer.toggle',
+        kind: 'command',
+        label: this.filesPanelOpen()
+          ? 'Hide Files sidebar'
+          : 'Show Files sidebar',
+        description: 'Browse and search workspace files',
+        badge: 'files',
+        icon: '›',
+        keywords: 'explorer files tree right sidebar panel browse code',
+        run: () => this.toggleFilesPanel(),
+      });
+      items.push({
         id: 'command:git.toggle',
         kind: 'command',
         label: this.gitPanelOpen() ? 'Hide Git sidebar' : 'Show Git sidebar',
@@ -986,22 +1003,6 @@ export class App implements OnInit, OnDestroy {
         icon: '›',
         keywords: 'notifications test alert',
         run: () => this.notifications.sendTestNotification(),
-      });
-      items.push({
-        id: 'command:explorer.toggle',
-        kind: 'command',
-        label:
-          this.sidebarMode() === 'files'
-            ? 'Show Sessions in sidebar'
-            : 'Show Files Explorer in sidebar',
-        description: 'Switch sidebar between sessions and project files',
-        badge: 'files',
-        icon: '›',
-        keywords: 'explorer files tree sidebar browse code',
-        run: () => {
-          this.sidebarOpen.set(true);
-          this.sidebarMode.update((m) => (m === 'files' ? 'sessions' : 'files'));
-        },
       });
 
       const cwd = this.activeWorkspaceCwd();
@@ -1337,21 +1338,36 @@ export class App implements OnInit, OnDestroy {
     this.sidebarOpen.update((v) => !v);
   }
 
+  protected toggleFilesPanel(): void {
+    if (!this.showWebChrome()) return;
+    const next: RightPanelMode =
+      this.rightPanel() === 'files' ? null : 'files';
+    this.setRightPanel(next);
+    const cwd = this.activeWorkspaceCwd();
+    if (next === 'files' && cwd) {
+      void this.workspaceTabs.refreshFilesIndex(cwd);
+    }
+  }
+
   protected toggleGitPanel(): void {
     if (!this.showWebChrome()) return;
-    this.setGitPanelOpen(!this.gitPanelOpen());
+    this.setRightPanel(this.rightPanel() === 'git' ? null : 'git');
   }
 
-  protected closeGitPanel(): void {
-    this.setGitPanelOpen(false);
+  protected closeRightPanel(): void {
+    this.setRightPanel(null);
   }
 
-  private setGitPanelOpen(open: boolean): void {
-    this.gitPanelOpen.set(open);
+  private setRightPanel(panel: RightPanelMode): void {
+    this.rightPanel.set(panel);
     try {
       globalThis.localStorage?.setItem(
+        STORAGE_RIGHT_PANEL_KEY,
+        panel ?? 'none',
+      );
+      globalThis.localStorage?.setItem(
         STORAGE_GIT_PANEL_OPEN_KEY,
-        open ? '1' : '0',
+        panel === 'git' ? '1' : '0',
       );
     } catch {
       // Ignore storage errors
@@ -1387,15 +1403,15 @@ export class App implements OnInit, OnDestroy {
     this.setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
   }
 
-  protected onGitPanelResizeStart(event: PointerEvent): void {
+  protected onRightPanelResizeStart(event: PointerEvent): void {
     event.preventDefault();
-    this.resizingGitPanel.set(true);
-    this.gitPanelResizeStartX = event.clientX;
-    this.gitPanelResizeStartWidth = this.gitPanelWidth();
+    this.resizingRightPanel.set(true);
+    this.rightPanelResizeStartX = event.clientX;
+    this.rightPanelResizeStartWidth = this.rightPanelWidth();
   }
 
-  protected resetGitPanelWidth(): void {
-    this.setGitPanelWidth(DEFAULT_GIT_PANEL_WIDTH);
+  protected resetRightPanelWidth(): void {
+    this.setRightPanelWidth(DEFAULT_RIGHT_PANEL_WIDTH);
   }
 
   protected toggleGitLog(): void {
@@ -1452,18 +1468,18 @@ export class App implements OnInit, OnDestroy {
       );
       this.setSidebarWidth(next);
     }
-    if (this.resizingGitPanel()) {
+    if (this.resizingRightPanel()) {
       const next = Math.min(
-        MAX_GIT_PANEL_WIDTH,
+        MAX_RIGHT_PANEL_WIDTH,
         Math.max(
-          MIN_GIT_PANEL_WIDTH,
+          MIN_RIGHT_PANEL_WIDTH,
           Math.round(
-            this.gitPanelResizeStartWidth -
-              (event.clientX - this.gitPanelResizeStartX),
+            this.rightPanelResizeStartWidth -
+              (event.clientX - this.rightPanelResizeStartX),
           ),
         ),
       );
-      this.setGitPanelWidth(next);
+      this.setRightPanelWidth(next);
     }
     if (this.resizingGitLog()) {
       const maxH = Math.min(
@@ -1489,8 +1505,8 @@ export class App implements OnInit, OnDestroy {
     if (this.resizingSidebar()) {
       this.resizingSidebar.set(false);
     }
-    if (this.resizingGitPanel()) {
-      this.resizingGitPanel.set(false);
+    if (this.resizingRightPanel()) {
+      this.resizingRightPanel.set(false);
     }
     if (this.resizingGitLog()) {
       this.resizingGitLog.set(false);
@@ -1506,8 +1522,8 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
-  private setGitPanelWidth(width: number): void {
-    this.gitPanelWidth.set(width);
+  private setRightPanelWidth(width: number): void {
+    this.rightPanelWidth.set(width);
     try {
       globalThis.localStorage?.setItem(
         STORAGE_GIT_PANEL_WIDTH_KEY,
@@ -1725,14 +1741,6 @@ export class App implements OnInit, OnDestroy {
       'unified',
       event.commitHash,
     );
-  }
-
-  protected setSidebarMode(mode: 'sessions' | 'files'): void {
-    this.sidebarMode.set(mode);
-    const cwd = this.activeWorkspaceCwd();
-    if (mode === 'files' && cwd) {
-      void this.workspaceTabs.refreshFilesIndex(cwd);
-    }
   }
 
   protected onSelectEngine(engineId: string): void {
@@ -4169,26 +4177,31 @@ function readStoredSidebarWidth(): number {
   }
 }
 
-function readStoredGitPanelOpen(): boolean {
+function readStoredRightPanel(): RightPanelMode {
   try {
-    return globalThis.localStorage?.getItem(STORAGE_GIT_PANEL_OPEN_KEY) === '1';
+    const raw = globalThis.localStorage?.getItem(STORAGE_RIGHT_PANEL_KEY);
+    if (raw === 'files' || raw === 'git') return raw;
+    if (raw === 'none' || raw === '') return null;
+    return globalThis.localStorage?.getItem(STORAGE_GIT_PANEL_OPEN_KEY) === '1'
+      ? 'git'
+      : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-function readStoredGitPanelWidth(): number {
+function readStoredRightPanelWidth(): number {
   try {
     const raw = globalThis.localStorage?.getItem(STORAGE_GIT_PANEL_WIDTH_KEY);
-    if (!raw) return DEFAULT_GIT_PANEL_WIDTH;
+    if (!raw) return DEFAULT_RIGHT_PANEL_WIDTH;
     const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) return DEFAULT_GIT_PANEL_WIDTH;
+    if (!Number.isFinite(parsed)) return DEFAULT_RIGHT_PANEL_WIDTH;
     return Math.min(
-      MAX_GIT_PANEL_WIDTH,
-      Math.max(MIN_GIT_PANEL_WIDTH, Math.round(parsed)),
+      MAX_RIGHT_PANEL_WIDTH,
+      Math.max(MIN_RIGHT_PANEL_WIDTH, Math.round(parsed)),
     );
   } catch {
-    return DEFAULT_GIT_PANEL_WIDTH;
+    return DEFAULT_RIGHT_PANEL_WIDTH;
   }
 }
 

@@ -4,7 +4,6 @@
 }
 
 .tabbar {
-  height: var(--morse-tabbar-height);
   display: flex;
   align-items: stretch;
   overflow-x: auto;

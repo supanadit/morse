@@ -103,6 +103,12 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Single rule for tabbar and sidebar header height so changes stay aligned */
+.morse-header-bar {
+  height: var(--morse-tabbar-height);
+  flex-shrink: 0;
+}
+
 /* Compact Markdown typography for transcript messages */
 .md-content > :first-child {
   margin-top: 0;

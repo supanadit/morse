@@ -478,35 +478,6 @@
   background: var(--surface-sidebar);
 }
 
-.sidebar-mode-tabs {
-  display: flex;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--surface-chrome);
-}
-
-.sidebar-mode-tabs button {
-  flex: 1;
-  height: 28px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--text-muted);
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.sidebar-mode-tabs button:hover {
-  color: var(--text-primary);
-}
-
-.sidebar-mode-tabs button.active {
-  color: var(--text-primary);
-  border-bottom-color: var(--accent);
-}
-
 .floating-dock.hidden {
   display: none;
 }

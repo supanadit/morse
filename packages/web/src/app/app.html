@@ -46,6 +46,29 @@
       <div class="topbar-right">
         <button
           type="button"
+          class="chrome-btn"
+          [class.active]="filesPanelOpen()"
+          [attr.aria-pressed]="filesPanelOpen()"
+          title="Toggle Files sidebar"
+          aria-label="Toggle Files sidebar"
+          (click)="toggleFilesPanel()"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.35"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M1.75 4.25A1.25 1.25 0 0 1 3 3h2.8l1.4 1.5H13A1.25 1.25 0 0 1 14.25 5.75v6A1.25 1.25 0 0 1 13 13H3a1.25 1.25 0 0 1-1.25-1.25z" />
+          </svg>
+        </button>
+        <button
+          type="button"
           class="chrome-btn chrome-git-btn"
           [class.active]="gitPanelOpen()"
           [attr.aria-pressed]="gitPanelOpen()"
@@ -156,51 +179,21 @@
         [class.resizing]="resizingSidebar()"
         [style.width.px]="isVsCode ? null : sidebarWidth()"
       >
-        @if (showWebChrome()) {
-          <div class="sidebar-mode-tabs" role="tablist" aria-label="Sidebar view">
-            <button
-              type="button"
-              role="tab"
-              [attr.aria-selected]="sidebarMode() === 'sessions'"
-              [class.active]="sidebarMode() === 'sessions'"
-              (click)="setSidebarMode('sessions')"
-            >
-              Sessions
-            </button>
-            <button
-              type="button"
-              role="tab"
-              [attr.aria-selected]="sidebarMode() === 'files'"
-              [class.active]="sidebarMode() === 'files'"
-              (click)="setSidebarMode('files')"
-            >
-              Files
-            </button>
-          </div>
-        }
-        @if (showWebChrome() && sidebarMode() === 'files') {
-          <app-file-explorer
-            [cwd]="activeWorkspaceCwd()"
-            [activeFilePath]="activeFileTab()?.path"
-            (openFile)="onOpenExplorerFile($event)"
-          />
-        } @else {
-          <app-session-sidebar
-            [sessions]="sessions()"
-            [activeSessionId]="activeSession()?.id ?? null"
-            [openTabIds]="isVsCode ? [] : openTabIds()"
-            [reconciling]="reconciling()"
-            [deletingSessionIds]="deletingSessionIds()"
-            [deletingProjectCwds]="deletingProjectCwds()"
-            (newSession)="onSidebarNewSession($event)"
-            (selectSession)="onSelectSession($event)"
-            (closeSession)="onCloseTab($event)"
-            (deleteSession)="onDeleteSession($event)"
-            (deleteProject)="onDeleteProject($event)"
-            (renameSession)="onRenameSession($event)"
-            (reconcile)="onReconcileSessions()"
-          />
-        }
+        <app-session-sidebar
+          [sessions]="sessions()"
+          [activeSessionId]="activeSession()?.id ?? null"
+          [openTabIds]="isVsCode ? [] : openTabIds()"
+          [reconciling]="reconciling()"
+          [deletingSessionIds]="deletingSessionIds()"
+          [deletingProjectCwds]="deletingProjectCwds()"
+          (newSession)="onSidebarNewSession($event)"
+          (selectSession)="onSelectSession($event)"
+          (closeSession)="onCloseTab($event)"
+          (deleteSession)="onDeleteSession($event)"
+          (deleteProject)="onDeleteProject($event)"
+          (renameSession)="onRenameSession($event)"
+          (reconcile)="onReconcileSessions()"
+        />
         @if (!isVsCode) {
           <div
             class="sidebar-resize-handle"
@@ -741,27 +734,40 @@
       </div>
     </main>
 
-    @if (showWebChrome() && gitPanelOpen()) {
+    @if (showWebChrome() && rightPanel(); as panel) {
       <div
         class="right-sidebar-pane"
-        [class.resizing]="resizingGitPanel()"
-        [style.width.px]="gitPanelWidth()"
+        [class.resizing]="resizingRightPanel()"
+        [style.width.px]="rightPanelWidth()"
       >
         <div
           class="right-resize-handle"
-          title="Drag to resize Git sidebar · Double-click to reset"
-          (pointerdown)="onGitPanelResizeStart($event)"
-          (dblclick)="resetGitPanelWidth()"
+          [title]="
+            panel === 'git'
+              ? 'Drag to resize Git sidebar · Double-click to reset'
+              : 'Drag to resize Files sidebar · Double-click to reset'
+          "
+          (pointerdown)="onRightPanelResizeStart($event)"
+          (dblclick)="resetRightPanelWidth()"
         ></div>
-        @defer (when gitPanelOpen()) {
-          <app-git-panel
-            [cwd]="activeGitCwd()"
+        @if (panel === 'files') {
+          <app-file-explorer
+            [cwd]="activeWorkspaceCwd()"
             [activeFilePath]="activeFileTab()?.path"
-            (openFile)="onOpenGitFile($event)"
-            (closePanel)="closeGitPanel()"
+            (openFile)="onOpenExplorerFile($event)"
+            (closePanel)="closeRightPanel()"
           />
-        } @placeholder {
-          <div class="bottom-drawer-loading">Loading Git…</div>
+        } @else {
+          @defer (when gitPanelOpen()) {
+            <app-git-panel
+              [cwd]="activeGitCwd()"
+              [activeFilePath]="activeFileTab()?.path"
+              (openFile)="onOpenGitFile($event)"
+              (closePanel)="closeRightPanel()"
+            />
+          } @placeholder {
+            <div class="bottom-drawer-loading">Loading Git…</div>
+          }
         }
       </div>
     }

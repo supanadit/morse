@@ -1,23 +1,40 @@
-<div class="fe-root">
+<aside class="fe-root" aria-label="Files sidebar">
+  <header class="fe-header morse-header-bar">
+    <span class="fe-title">Files</span>
+    <div class="fe-header-actions">
+      <button
+        type="button"
+        class="fe-icon-btn"
+        [class.spinning]="loadingRoot()"
+        [disabled]="!cwd() || loadingRoot()"
+        title="Refresh workspace files"
+        aria-label="Refresh workspace files"
+        (click)="refresh()"
+      >
+        ↻
+      </button>
+      <button
+        type="button"
+        class="fe-icon-btn"
+        title="Close Files sidebar"
+        aria-label="Close Files sidebar"
+        (click)="closePanel.emit()"
+      >
+        ×
+      </button>
+    </div>
+  </header>
+
   <div class="fe-top">
     <input
       type="search"
       class="fe-search"
       placeholder="Filter files..."
+      aria-label="Filter files"
       [value]="searchQuery()"
       [disabled]="!cwd()"
       (input)="onSearchInput($event)"
     />
-    <button
-      type="button"
-      class="fe-refresh"
-      [disabled]="!cwd() || loadingRoot()"
-      title="Refresh workspace files"
-      aria-label="Refresh workspace files"
-      (click)="refresh()"
-    >
-      ↻
-    </button>
   </div>
 
   <div class="fe-list" role="tree" aria-label="Workspace files">
@@ -81,4 +98,4 @@
       }
     }
   </div>
-</div>
+</aside>

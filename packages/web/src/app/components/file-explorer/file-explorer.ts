@@ -47,6 +47,7 @@ export class FileExplorer {
   readonly activeFilePath = input<string | undefined>(undefined);
 
   readonly openFile = output<string>();
+  readonly closePanel = output<void>();
 
   private readonly api = inject(WorkspaceApiService);
   private readonly workspaceTabs = inject(WorkspaceTabsService);

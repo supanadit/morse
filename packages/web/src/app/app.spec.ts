@@ -1237,4 +1237,84 @@ describe('App', () => {
     expect(app.selectedMode()).toBe('plan');
     expect(app.selectedThinking()).toBe('low');
   });
+
+  it('toggles Files and Git in the right sidebar instead of a left sidebar tab', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('.sidebar-mode-tabs')).toBeNull();
+    expect(el.querySelector('.sidebar-pane app-session-sidebar')).not.toBeNull();
+    expect(el.querySelector('.right-sidebar-pane')).toBeNull();
+
+    const filesBtn = el.querySelector(
+      'button[aria-label="Toggle Files sidebar"]',
+    ) as HTMLButtonElement;
+    const gitBtn = el.querySelector(
+      'button[aria-label="Toggle Git sidebar"]',
+    ) as HTMLButtonElement;
+    expect(filesBtn).not.toBeNull();
+    expect(gitBtn).not.toBeNull();
+
+    filesBtn.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(filesBtn.classList.contains('active')).toBe(true);
+    expect(gitBtn.classList.contains('active')).toBe(false);
+    expect(
+      el.querySelector('.right-sidebar-pane app-file-explorer'),
+    ).not.toBeNull();
+    expect(
+      el.querySelector('header.fe-header.morse-header-bar'),
+    ).not.toBeNull();
+    expect(el.querySelector('.right-sidebar-pane app-git-panel')).toBeNull();
+
+    gitBtn.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(filesBtn.classList.contains('active')).toBe(false);
+    expect(gitBtn.classList.contains('active')).toBe(true);
+    expect(el.querySelector('.right-sidebar-pane app-file-explorer')).toBeNull();
+    expect(
+      el.querySelector('.right-sidebar-pane app-git-panel'),
+    ).not.toBeNull();
+    expect(
+      el.querySelector('header.gp-header.morse-header-bar'),
+    ).not.toBeNull();
+
+    // Opening a session shows the tabbar sharing the exact same header bar rule
+    (el.querySelector('.session-item') as HTMLElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(el.querySelector('div.tabbar.morse-header-bar')).not.toBeNull();
+
+    filesBtn.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const closeFilesBtn = el.querySelector(
+      'app-file-explorer button[aria-label="Close Files sidebar"]',
+    ) as HTMLButtonElement;
+    expect(closeFilesBtn).not.toBeNull();
+    closeFilesBtn.click();
+    fixture.detectChanges();
+
+    expect(el.querySelector('.right-sidebar-pane')).toBeNull();
+    expect(filesBtn.classList.contains('active')).toBe(false);
+
+    // Re-open Files and close via the same topbar toggle button
+    filesBtn.click();
+    fixture.detectChanges();
+    expect(
+      el.querySelector('.right-sidebar-pane app-file-explorer'),
+    ).not.toBeNull();
+    filesBtn.click();
+    fixture.detectChanges();
+    expect(el.querySelector('.right-sidebar-pane')).toBeNull();
+  });
 });
