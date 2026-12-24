@@ -304,6 +304,68 @@
                         ></div>
                       }
                     </div>
+                  } @else if (message.role === 'handoff') {
+                    <div class="compaction handoff-divider">
+                      <button
+                        type="button"
+                        class="compaction-sep handoff-sep"
+                        [title]="
+                          message.text
+                            ? expandedCompactionId() === message.id
+                              ? 'Hide handoff summary'
+                              : 'Show handoff summary'
+                            : 'Engine switched at this point'
+                        "
+                        (click)="toggleCompaction(message.id)"
+                      >
+                        <span class="sep-line" aria-hidden="true"></span>
+                        <span class="sep-label">
+                          @if (
+                            message.handoff &&
+                            message.handoff.fromEngineId === message.handoff.toEngineId
+                          ) {
+                            ⚡ Compacted (Fresh relay ·
+                            {{ formatEngineName(message.handoff.toEngineId) }})
+                          } @else {
+                            ⇄ Switched
+                            {{ formatEngineName(message.handoff?.fromEngineId) }}
+                            →
+                            {{ formatEngineName(message.handoff?.toEngineId ?? message.engineId) }}
+                          }
+                        </span>
+                        @if (message.handoff; as h) {
+                          <span class="sep-tokens">
+                            {{ formatHandoffTierShort(h.tier) }}
+                            @if (h.estimatedTokens > 0) {
+                              · ~{{ formatCompactTokens(h.estimatedTokens) }} tok
+                            }
+                          </span>
+                        }
+                        <span class="sep-line" aria-hidden="true"></span>
+                        @if (formatMessageTime(message.createdAt); as clock) {
+                          <span class="sep-stamp">{{ clock }}</span>
+                        }
+                      </button>
+                      @if (expandedCompactionId() === message.id) {
+                        <div class="compaction-summary">
+                          @if (message.handoff?.fallbackReason; as reason) {
+                            <div class="handoff-fallback-note">
+                              Fallback reason: {{ reason }}
+                            </div>
+                          }
+                          @if (message.text) {
+                            <div
+                              class="md-content"
+                              [innerHTML]="renderMessageHtml(message.text)"
+                            ></div>
+                          } @else {
+                            <p class="handoff-empty-note">
+                              Started fresh without carrying previous context.
+                            </p>
+                          }
+                        </div>
+                      }
+                    </div>
                   } @else {
                   <article
                     class="message"
@@ -531,7 +593,15 @@
                           class="message-meta-info"
                           [title]="formatMessageMetaTooltip(message)"
                         >
-                          <span>{{ formatMessageModelLabel(message) }}</span>
+                          @if (formatMessageEngineLabel(message); as engineLabel) {
+                            <span class="footer-engine">{{ engineLabel }}</span>
+                          }
+                          @if (formatMessageModelLabel(message); as modelLabel) {
+                            @if (formatMessageEngineLabel(message)) {
+                              <span class="footer-sep">·</span>
+                            }
+                            <span>{{ modelLabel }}</span>
+                          }
                           @if (formatThinkingLabel(message.thinkingLevel); as level) {
                             <span class="footer-sep">·</span>
                             <span class="footer-thinking">{{ level }}</span>
@@ -725,6 +795,7 @@
               (previewImage)="openImagePreview($event)"
               (newSessionRequest)="openProjectPicker()"
               (compactRequest)="onCompactRequest($event)"
+              (switchEngineRequest)="onSwitchEngineRequest($event)"
               (keysRequest)="openKeysModal()"
               (requestQuota)="onRequestQuota($event)"
               (tuiActionRequest)="openTuiAction($event)"
@@ -908,20 +979,22 @@
           </button>
         </div>
         <div class="modal-body">
-          @if (req.supported) {
+          @if (req.method === 'relay') {
+            <p>
+              <strong>{{ req.engineName }}</strong> does not expose in-place
+              compaction, so Morse will summarize this conversation and continue
+              in a fresh context window on <strong>{{ req.engineName }}</strong>
+              within the same transcript.
+            </p>
+          } @else {
             <p>
               This will ask <strong>{{ req.engineName }}</strong> to summarize
               earlier messages in this session to free up context window space.
             </p>
-            @if (req.instructions) {
-              <p class="modal-note">Instructions: “{{ req.instructions }}”</p>
-            }
-          } @else {
-            <p>
-              <strong>{{ req.engineName }}</strong> does not expose a compaction
-              command over ACP in this session. Use its native CLI/TUI if you
-              need to compact this session manually.
-            </p>
+          }
+          <p class="modal-note">Method: {{ req.methodLabel }}</p>
+          @if (req.instructions) {
+            <p class="modal-note">Instructions: “{{ req.instructions }}”</p>
           }
         </div>
         <div class="modal-actions">
@@ -932,15 +1005,218 @@
           >
             Cancel
           </button>
-          @if (req.supported) {
-            <button
-              type="button"
-              class="modal-btn primary"
-              (click)="confirmCompact()"
+          <button
+            type="button"
+            class="modal-btn primary"
+            (click)="confirmCompact()"
+          >
+            Compact
+          </button>
+        </div>
+      </div>
+    </div>
+  }
+
+  @if (switchEngineModal(); as sw) {
+    <div
+      class="image-lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Switch engine"
+      (click)="closeSwitchEngineModal()"
+    >
+      <div
+        class="lightbox-card modal-card switch-modal-card"
+        (click)="$event.stopPropagation()"
+      >
+        <div class="lightbox-header">
+          <span class="lightbox-title">
+            Switch engine · {{ formatEngineName(sw.fromEngineId) }} →
+            {{ formatEngineName(sw.targetEngineId) }}
+          </span>
+          <button
+            type="button"
+            class="lightbox-close"
+            aria-label="Close"
+            [disabled]="sw.switching"
+            (click)="closeSwitchEngineModal()"
+          >
+            ×
+          </button>
+        </div>
+
+        <div class="modal-body switch-modal-body">
+          <div class="switch-row">
+            <label class="switch-label" for="switch-target-engine">
+              Target engine
+            </label>
+            <select
+              id="switch-target-engine"
+              class="switch-select"
+              [value]="sw.targetEngineId"
+              [disabled]="sw.switching"
+              (change)="onSwitchTargetEngineChange($event)"
             >
-              Compact
-            </button>
+              @for (eng of availableSwitchEngines(); track eng.id) {
+                <option [value]="eng.id">
+                  {{ eng.name }}{{ eng.id === sw.fromEngineId ? ' (fresh relay)' : '' }}
+                </option>
+              }
+            </select>
+          </div>
+
+          <div class="switch-section">
+            <span class="switch-label">Context handoff mode</span>
+            <div class="switch-mode-grid">
+              <button
+                type="button"
+                class="switch-mode-btn"
+                [class.active]="sw.contextMode === 'auto'"
+                [disabled]="sw.switching"
+                (click)="onSwitchContextModeSelect('auto')"
+              >
+                <span class="switch-mode-title">Auto · Compact + Fallback</span>
+                <span class="switch-mode-desc">
+                  Low token · tries engine compact, auto-falls back if limited
+                </span>
+              </button>
+              <button
+                type="button"
+                class="switch-mode-btn"
+                [class.active]="sw.contextMode === 'digest'"
+                [disabled]="sw.switching"
+                (click)="onSwitchContextModeSelect('digest')"
+              >
+                <span class="switch-mode-title">Offline Compact Digest</span>
+                <span class="switch-mode-desc">
+                  Instant · 0 outgoing engine calls · bounded ~1.5k tok
+                </span>
+              </button>
+              <button
+                type="button"
+                class="switch-mode-btn"
+                [class.active]="sw.contextMode === 'full-transcript'"
+                [disabled]="sw.switching"
+                (click)="onSwitchContextModeSelect('full-transcript')"
+              >
+                <span class="switch-mode-title">
+                  Full Transcript
+                  @if (sw.prepared && sw.prepared.fullTranscriptTokens > 0) {
+                    <span class="switch-cost-tag">
+                      ~{{ formatCompactTokens(sw.prepared.fullTranscriptTokens) }} tok
+                    </span>
+                  }
+                </span>
+                <span class="switch-mode-desc">
+                  ⚠ High token cost · sends all prior turns verbatim
+                </span>
+              </button>
+              <button
+                type="button"
+                class="switch-mode-btn"
+                [class.active]="sw.contextMode === 'none'"
+                [disabled]="sw.switching"
+                (click)="onSwitchContextModeSelect('none')"
+              >
+                <span class="switch-mode-title">No Context (Fresh)</span>
+                <span class="switch-mode-desc">
+                  0 tokens · keeps unified transcript only
+                </span>
+              </button>
+            </div>
+          </div>
+
+          @if (sw.contextMode === 'auto' || sw.contextMode === 'digest') {
+            <div class="switch-row switch-instructions-row">
+              <input
+                type="text"
+                class="switch-input"
+                placeholder="Optional handoff focus (e.g., focus on auth bug & pending tests)"
+                [value]="sw.instructions"
+                [disabled]="sw.preparing || sw.switching"
+                (input)="onSwitchInstructionsInput($event)"
+                (keydown.enter)="runPrepareSwitchEngine()"
+              />
+              <button
+                type="button"
+                class="modal-btn"
+                [disabled]="sw.preparing || sw.switching"
+                (click)="runPrepareSwitchEngine()"
+              >
+                {{ sw.preparing ? 'Preparing…' : 'Regenerate' }}
+              </button>
+            </div>
           }
+
+          @if (sw.error) {
+            <div class="switch-alert error">{{ sw.error }}</div>
+          }
+
+          @if (sw.preparing) {
+            <div class="switch-preparing">
+              <span class="typing-dots" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </span>
+              <span>Preparing handoff context…</span>
+            </div>
+          } @else if (sw.prepared; as prep) {
+            <div class="switch-status-bar">
+              <span class="switch-tier-pill">{{ prep.tierLabel }}</span>
+              <span
+                class="switch-token-pill"
+                [class.high]="switchEngineDraftTokens() >= 4000 || (sw.contextMode === 'full-transcript' && switchEngineDraftTokens() >= 2000)"
+              >
+                ~{{ formatCompactTokens(switchEngineDraftTokens()) }} tokens
+              </span>
+            </div>
+
+            @if (prep.fallbackReason) {
+              <div class="switch-alert warn">
+                Fallback triggered: {{ prep.fallbackReason }}
+              </div>
+            }
+
+            @if (switchEngineDraftTokens() >= 4000 || (sw.contextMode === 'full-transcript' && switchEngineDraftTokens() >= 2000)) {
+              <div class="switch-alert warn">
+                ⚠ High token context (~{{ formatCompactTokens(switchEngineDraftTokens()) }} tokens) will consume a large share of {{ formatEngineName(sw.targetEngineId) }}'s context window on the next turn.
+              </div>
+            }
+
+            @if (sw.contextMode !== 'none') {
+              <div class="switch-preview-wrap">
+                <label class="switch-label" for="switch-summary-editor">
+                  Handoff context preview (editable before switching)
+                </label>
+                <textarea
+                  id="switch-summary-editor"
+                  class="switch-textarea"
+                  rows="8"
+                  [value]="sw.summaryDraft"
+                  [disabled]="sw.switching"
+                  (input)="onSwitchSummaryDraftInput($event)"
+                ></textarea>
+              </div>
+            }
+          }
+        </div>
+
+        <div class="modal-actions">
+          <button
+            type="button"
+            class="modal-btn"
+            [disabled]="sw.switching"
+            (click)="closeSwitchEngineModal()"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="modal-btn primary"
+            [disabled]="sw.preparing || sw.switching"
+            (click)="confirmSwitchEngine()"
+          >
+            {{ sw.switching ? 'Switching…' : 'Confirm & Switch' }}
+          </button>
         </div>
       </div>
     </div>

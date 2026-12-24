@@ -19,6 +19,8 @@ import type {
   EnqueuePromptRequest,
   ForkMessageRequest,
   ForkMessageResponse,
+  PrepareSwitchEngineRequest,
+  PrepareSwitchEngineResponse,
   ReconcileSessionsResponse,
   RenameSessionRequest,
   ReorderQueueRequest,
@@ -32,6 +34,8 @@ import type {
   SetSessionModeRequest,
   SetSessionModelRequest,
   SetSessionThinkingRequest,
+  SwitchEngineRequest,
+  SwitchEngineResponse,
 } from '@morse/protocol';
 import type { Observable } from 'rxjs';
 import { SessionsService } from './sessions.service.js';
@@ -75,10 +79,12 @@ export class SessionsController {
     @Param('id') id: string,
     @Query('limit') limit?: string,
     @Query('before') before?: string,
+    @Query('beforeId') beforeId?: string,
   ): Promise<SessionDetail> {
     return this.sessionsService.getSession(id, {
       ...(limit ? { limit: Number(limit) } : {}),
       ...(before ? { before: Number(before) } : {}),
+      ...(beforeId ? { beforeId } : {}),
     });
   }
 
@@ -87,10 +93,12 @@ export class SessionsController {
     @Param('id') id: string,
     @Query('limit') limit?: string,
     @Query('before') before?: string,
+    @Query('beforeId') beforeId?: string,
   ): Promise<SessionMessagesPage> {
     return this.sessionsService.getSessionMessages(id, {
       ...(limit ? { limit: Number(limit) } : {}),
       ...(before ? { before: Number(before) } : {}),
+      ...(beforeId ? { beforeId } : {}),
     });
   }
 
@@ -132,6 +140,22 @@ export class SessionsController {
     @Body() dto?: { instructions?: string },
   ): Promise<{ started: boolean }> {
     return this.sessionsService.compactSession(id, dto?.instructions);
+  }
+
+  @Post(':id/switch-engine/prepare')
+  prepareSwitchEngine(
+    @Param('id') id: string,
+    @Body() dto: PrepareSwitchEngineRequest,
+  ): Promise<PrepareSwitchEngineResponse> {
+    return this.sessionsService.prepareSwitchEngine(id, dto);
+  }
+
+  @Post(':id/switch-engine')
+  switchEngine(
+    @Param('id') id: string,
+    @Body() dto: SwitchEngineRequest,
+  ): Promise<SwitchEngineResponse> {
+    return this.sessionsService.switchEngine(id, dto);
   }
 
   @Get(':id/queue')

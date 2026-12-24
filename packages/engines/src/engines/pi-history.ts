@@ -376,7 +376,7 @@ function loadPiModelLimitsMap(): Map<string, PiModelLimitInfo> {
   }
 }
 
-function resolvePiJsonlPath(
+export function resolvePiJsonlPath(
   sessionId: string,
   file?: string,
 ): string | undefined {

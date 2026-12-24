@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import type {
   EngineCapabilities,
+  EngineCompactOptions,
+  EngineCompactResult,
   EngineSession,
   EngineSessionHistory,
   EngineSessionListOptions,
@@ -32,6 +34,7 @@ export class EngineOpenCode extends AcpEngine {
     messageFork: true,
     multiPhase: true,
     tui: true,
+    nativeCompact: true,
     promptMedia: { image: true, audio: false, video: false },
   };
 
@@ -114,6 +117,31 @@ export class EngineOpenCode extends AcpEngine {
         args: ['mcp'],
       },
     ];
+  }
+
+  override async compactSession(
+    sessionId: string,
+    cwd: string,
+    options?: EngineCompactOptions,
+  ): Promise<EngineCompactResult> {
+    const encoded = encodeURIComponent(sessionId);
+    const payload: Record<string, string> = {};
+    if (options?.modelId && options.modelId.includes('/')) {
+      const slash = options.modelId.indexOf('/');
+      payload['providerID'] = options.modelId.slice(0, slash);
+      payload['modelID'] = options.modelId.slice(slash + 1);
+    }
+    const body = JSON.stringify(payload);
+    const dataArg =
+      process.platform === 'win32'
+        ? `"${body.replace(/"/g, '\\"')}"`
+        : body;
+    const stdout = await this.runOpenCodeApi(
+      ['api', 'POST', `/api/session/${encoded}/summarize`, '-d', dataArg],
+      cwd,
+    );
+    const summary = stdout.trim();
+    return summary ? { summary } : {};
   }
 
   override async revertSession(

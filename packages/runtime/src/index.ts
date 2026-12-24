@@ -30,6 +30,25 @@ export {
   type SessionsRuntimeOptions,
 } from './sessions-runtime.js';
 export {
+  HANDOFF_CONTEXT_END,
+  HANDOFF_CONTEXT_START,
+  HANDOFF_REQUEST_MARKER,
+  buildCompactDigest,
+  buildCompactionPlusDigest,
+  buildFullTranscriptHandoff,
+  buildHandoffRequestPrompt,
+  cleanSegmentDiskMessages,
+  createHandoffDividerMessage,
+  decorateSegmentMessages,
+  estimateTokens,
+  handoffTierLabel,
+  isHighCostHandoff,
+  namespaceSegmentMessageId,
+  scanCompactions,
+  stripHandoffContextBlock,
+  wrapPromptWithHandoff,
+} from './session-handoff.js';
+export {
   TerminalsRuntime,
   type TerminalsRuntimeOptions,
 } from './terminals-runtime.js';

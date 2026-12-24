@@ -88,6 +88,12 @@ const BUILTIN_SLASH_COMMANDS: readonly PaletteCommand[] = [
     inputHint: '[instructions]',
     builtin: true,
   },
+  {
+    name: 'switch',
+    description: 'Switch engine mid-session with compact handoff',
+    inputHint: '[engine]',
+    builtin: true,
+  },
   { name: 'keys', description: 'Keyboard shortcuts', builtin: true },
 ];
 
@@ -198,6 +204,7 @@ export class ChatComposer {
   readonly editPinNote = output<PinNoteEditRequest>();
   readonly requestQuota = output<boolean>();
   readonly tuiActionRequest = output<EngineTuiAction>();
+  readonly switchEngineRequest = output<string | undefined>();
 
   protected readonly draft = signal('');
   protected readonly attachments = signal<PromptAttachment[]>([]);
@@ -508,13 +515,13 @@ export class ChatComposer {
       this.executeBuiltinCommand(cmd.name, undefined);
       return;
     }
-    if (cmd.builtin && cmd.name === 'model') {
+    if (cmd.builtin && (cmd.name === 'model' || cmd.name === 'switch')) {
       this.draft.set('');
       this.persistDraftState();
       this.slashDismissed.set(true);
       this.slashActiveIndex.set(0);
       this.editorRef()?.resetAutoHeight();
-      this.executeBuiltinCommand('model', undefined);
+      this.executeBuiltinCommand(cmd.name, undefined);
       return;
     }
     this.draft.set(`/${cmd.name} `);
@@ -564,6 +571,29 @@ export class ChatComposer {
       case 'compact':
         this.compactRequest.emit(arg);
         return;
+      case 'switch': {
+        if (!arg) {
+          this.switchEngineRequest.emit(undefined);
+          return;
+        }
+        const q = arg.toLowerCase();
+        const available = this.engines().filter((e) => e.available);
+        const match =
+          available.find(
+            (e) => e.id.toLowerCase() === q || e.name.toLowerCase() === q,
+          ) ??
+          available.find(
+            (e) =>
+              e.id.toLowerCase().includes(q) ||
+              e.name.toLowerCase().includes(q),
+          );
+        if (!match) {
+          this.composerNotice.set(`Engine "${arg}" is not available.`);
+          return;
+        }
+        this.switchEngineRequest.emit(match.id);
+        return;
+      }
       case 'model': {
         if (!arg) {
           this.openModelPicker();

@@ -28,7 +28,20 @@ export interface EngineCapabilities {
   multiPhase: boolean;
   quota?: boolean;
   tui?: boolean;
+  /** True when the engine implements a native non-ACP `compactSession(...)` hook. */
+  nativeCompact?: boolean;
   promptMedia?: PromptMediaCapabilities;
+}
+
+export interface EngineCompactOptions {
+  instructions?: string;
+  file?: string;
+  modelId?: string;
+}
+
+export interface EngineCompactResult {
+  summary?: string;
+  tokensBefore?: number;
 }
 
 export interface EngineEvent {
@@ -104,6 +117,17 @@ export abstract class Engine implements EngineDescriptor {
     messageId: string,
     cwd: string,
   ): Promise<void>;
+
+  /**
+   * Optional engine-native non-ACP compaction fallback (e.g. `pi --mode rpc`,
+   * `opencode api POST /api/session/:id/summarize`, or headless CLI `/compact`).
+   * Called when ACP does not expose or fails `/compact`.
+   */
+  compactSession?(
+    sessionId: string,
+    cwd: string,
+    options?: EngineCompactOptions,
+  ): Promise<EngineCompactResult | void>;
 
   deleteSession?(sessionId: string): Promise<void>;
 

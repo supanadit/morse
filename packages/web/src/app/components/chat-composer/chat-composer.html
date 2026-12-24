@@ -505,15 +505,13 @@
 
       <div class="composer-bar">
         <div class="left-controls">
-          @if (isFreshSession()) {
-            <app-ui-dropdown
-              [options]="engineOptions()"
-              [value]="selectedEngineId()"
-              [placeholder]="loadingEngines() ? 'Finding engines...' : 'Engine'"
-              [disabled]="loadingEngines() || engineOptions().length === 0"
-              (valueChange)="engineChange.emit($event)"
-            />
-          }
+          <app-ui-dropdown
+            [options]="engineOptions()"
+            [value]="selectedEngineId()"
+            [placeholder]="loadingEngines() ? 'Finding engines...' : 'Engine'"
+            [disabled]="loadingEngines() || engineOptions().length === 0 || (!isFreshSession() && (disabled() || streaming()))"
+            (valueChange)="engineChange.emit($event)"
+          />
 
           @if (modeOptions().length > 0) {
             <app-ui-dropdown

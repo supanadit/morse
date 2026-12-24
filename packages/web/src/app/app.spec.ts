@@ -154,6 +154,54 @@ describe('App', () => {
             setSessionModel: async () => mockDetail,
             setSessionMode: async () => mockDetail,
             setSessionThinking: async () => mockDetail,
+            prepareSwitchEngine: async () => ({
+              fromEngineId: 'opencode',
+              toEngineId: 'claude',
+              contextMode: 'auto',
+              tier: 'handoff-prompt',
+              tierLabel: 'Tier 2 · Compacted by current engine',
+              summary: '## Goal\nContinue work on Claude',
+              estimatedTokens: 12,
+              fullTranscriptTokens: 48,
+              hasExistingCompaction: false,
+            }),
+            switchEngine: async () => ({
+              session: {
+                ...mockDetail,
+                engineId: 'claude',
+                segmentCount: 2,
+                engineIds: ['opencode', 'claude'],
+                messages: [
+                  ...mockDetail.messages,
+                  {
+                    id: 'handoff:0:claude-1',
+                    role: 'handoff',
+                    text: '## Goal\nContinue work on Claude',
+                    engineId: 'claude',
+                    handoff: {
+                      fromEngineId: 'opencode',
+                      toEngineId: 'claude',
+                      tier: 'handoff-prompt',
+                      estimatedTokens: 12,
+                    },
+                    createdAt: '2026-12-10T00:01:00.000Z',
+                  },
+                ],
+              },
+              handoffMessage: {
+                id: 'handoff:0:claude-1',
+                role: 'handoff',
+                text: '## Goal\nContinue work on Claude',
+                engineId: 'claude',
+                handoff: {
+                  fromEngineId: 'opencode',
+                  toEngineId: 'claude',
+                  tier: 'handoff-prompt',
+                  estimatedTokens: 12,
+                },
+                createdAt: '2026-12-10T00:01:00.000Z',
+              },
+            }),
             abortSession: async () => {},
             deleteSession: async () => {},
             subscribeGlobalSessionEvents: (
@@ -257,8 +305,8 @@ describe('App', () => {
 
     expect(el.querySelector('.welcome-empty')).toBeNull();
     expect(el.querySelector('app-session-tabs')).not.toBeNull();
-    // Active session hides engine dropdown (locked in meta), keeps Mode + Model + Thinking
-    expect(el.querySelectorAll('app-ui-dropdown').length).toBe(3);
+    // Active session keeps Engine (for mid-session switching) + Mode + Model + Thinking
+    expect(el.querySelectorAll('app-ui-dropdown').length).toBe(4);
     expect(el.querySelector('.transcript strong')?.textContent).toBe('world');
     expect(el.querySelector('.transcript code.md-inline-code')?.textContent).toBe(
       'code',
@@ -892,7 +940,7 @@ describe('App', () => {
       }),
     );
     fixture.detectChanges();
-    expect(el.querySelectorAll('app-ui-dropdown')!.length).toBe(3);
+    expect(el.querySelectorAll('app-ui-dropdown')!.length).toBe(4);
   });
 
   it('toggles the command palette with Ctrl+K even while typing and runs selected actions', async () => {
@@ -1316,5 +1364,71 @@ describe('App', () => {
     filesBtn.click();
     fixture.detectChanges();
     expect(el.querySelector('.right-sidebar-pane')).toBeNull();
+  });
+
+  it('shows engine label in assistant response footer and supports switching engine with confirmation modal', async () => {
+    const api = TestBed.inject(MorseApiService) as unknown as {
+      getSession: (id: string) => Promise<SessionDetail>;
+    };
+    api.getSession = async () => ({
+      ...mockDetail,
+      messages: [
+        ...mockDetail.messages,
+        {
+          id: 'm2',
+          role: 'assistant',
+          text: 'Done from OpenCode.',
+          engineId: 'opencode',
+          model: 'gemini-4-neon',
+          thinkingLevel: 'high',
+          createdAt: '2026-12-10T00:00:05.000Z',
+        },
+      ],
+    });
+
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('.session-item') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    // Assistant footer displays the engine label alongside model/thinking/time
+    const footerEngine = el.querySelector('.message-footer .footer-engine');
+    expect(footerEngine?.textContent?.trim()).toBe('OpenCode');
+
+    // Selecting a different engine on an active session opens the switch confirmation modal
+    const appInstance = fixture.componentInstance as unknown as {
+      onSelectEngine(engineId: string): void;
+      confirmSwitchEngine(): Promise<void>;
+    };
+    appInstance.onSelectEngine('claude');
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const switchDialog = el.querySelector('[aria-label="Switch engine"]');
+    expect(switchDialog).not.toBeNull();
+    expect(switchDialog?.textContent).toContain('Auto · Compact + Fallback');
+    expect(switchDialog?.textContent).toContain('Full Transcript');
+    expect(
+      (el.querySelector('#switch-summary-editor') as HTMLTextAreaElement)
+        ?.value,
+    ).toContain('Continue work on Claude');
+
+    // Confirming switch updates active engine and renders the handoff divider in transcript
+    await appInstance.confirmSwitchEngine();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(el.querySelector('[aria-label="Switch engine"]')).toBeNull();
+    const divider = el.querySelector('.handoff-divider');
+    expect(divider).not.toBeNull();
+    expect(divider?.textContent).toContain('Switched');
   });
 });

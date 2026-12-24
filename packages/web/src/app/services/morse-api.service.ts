@@ -15,6 +15,8 @@ import type {
   ForkMessageResponse,
   HostConfirmRequest,
   PendingInteraction,
+  PrepareSwitchEngineRequest,
+  PrepareSwitchEngineResponse,
   ReconcileSessionsResponse,
   RenameSessionRequest,
   ReorderQueueRequest,
@@ -31,6 +33,8 @@ import type {
   SetSessionModelRequest,
   SetSessionThinkingRequest,
   SlashCommandOption,
+  SwitchEngineRequest,
+  SwitchEngineResponse,
   TerminalSessionInfo,
   TerminalStreamEvent,
 } from '@morse/protocol';
@@ -232,7 +236,7 @@ export class MorseApiService {
 
   getSession(
     id: string,
-    options?: { limit?: number; before?: number },
+    options?: { limit?: number; before?: number; beforeId?: string },
   ): Promise<SessionDetail> {
     if (this.vscode.isVsCode) {
       return this.vscode.rpc<SessionDetail>('sessions/get', { id, options });
@@ -244,6 +248,9 @@ export class MorseApiService {
     if (options?.before !== undefined) {
       params = params.set('before', String(options.before));
     }
+    if (options?.beforeId) {
+      params = params.set('beforeId', options.beforeId);
+    }
     return firstValueFrom(
       this.http.get<SessionDetail>(`/api/sessions/${id}`, { params }),
     );
@@ -251,7 +258,7 @@ export class MorseApiService {
 
   getSessionMessages(
     id: string,
-    options?: { limit?: number; before?: number },
+    options?: { limit?: number; before?: number; beforeId?: string },
   ): Promise<SessionMessagesPage> {
     if (this.vscode.isVsCode) {
       return this.vscode.rpc<SessionMessagesPage>('sessions/messages', {
@@ -265,6 +272,9 @@ export class MorseApiService {
     }
     if (options?.before !== undefined) {
       params = params.set('before', String(options.before));
+    }
+    if (options?.beforeId) {
+      params = params.set('beforeId', options.beforeId);
     }
     return firstValueFrom(
       this.http.get<SessionMessagesPage>(`/api/sessions/${id}/messages`, {
@@ -338,6 +348,42 @@ export class MorseApiService {
       this.http.post<{ started: boolean }>(`/api/sessions/${id}/compact`, {
         ...(instructions ? { instructions } : {}),
       }),
+    );
+  }
+
+  prepareSwitchEngine(
+    id: string,
+    payload: PrepareSwitchEngineRequest,
+  ): Promise<PrepareSwitchEngineResponse> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<PrepareSwitchEngineResponse>(
+        'sessions/switch-engine/prepare',
+        { id, payload },
+      );
+    }
+    return firstValueFrom(
+      this.http.post<PrepareSwitchEngineResponse>(
+        `/api/sessions/${id}/switch-engine/prepare`,
+        payload,
+      ),
+    );
+  }
+
+  switchEngine(
+    id: string,
+    payload: SwitchEngineRequest,
+  ): Promise<SwitchEngineResponse> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<SwitchEngineResponse>('sessions/switch-engine', {
+        id,
+        payload,
+      });
+    }
+    return firstValueFrom(
+      this.http.post<SwitchEngineResponse>(
+        `/api/sessions/${id}/switch-engine`,
+        payload,
+      ),
     );
   }
 

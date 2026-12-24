@@ -1136,6 +1136,210 @@
   font-size: 12.5px;
 }
 
+.handoff-sep .sep-label {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.handoff-fallback-note {
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  background: color-mix(in srgb, var(--surface-elevated) 85%, #f59e0b);
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 65%, #f59e0b);
+  color: var(--text-primary);
+}
+
+.handoff-empty-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.footer-engine {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.switch-modal-card {
+  width: min(620px, 94vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.switch-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.switch-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.switch-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.switch-select,
+.switch-input,
+.switch-textarea {
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  background: var(--surface-main);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+
+.switch-select {
+  flex: 1;
+  padding: 6px 8px;
+}
+
+.switch-input {
+  flex: 1;
+  padding: 6px 9px;
+}
+
+.switch-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 8px 10px;
+  line-height: 1.5;
+  font-family: var(--morse-font-mono);
+  font-size: 11.5px;
+}
+
+.switch-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.switch-mode-btn {
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-main);
+  color: var(--text-primary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.switch-mode-btn:hover {
+  border-color: var(--border-strong);
+}
+
+.switch-mode-btn.active {
+  border-color: var(--text-primary);
+  background: var(--surface-elevated);
+}
+
+.switch-mode-title {
+  font-size: 12px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.switch-mode-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.switch-cost-tag {
+  font-family: var(--morse-font-mono);
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--surface-elevated) 75%, #f59e0b);
+  color: var(--text-primary);
+}
+
+.switch-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.switch-tier-pill,
+.switch-token-pill {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+}
+
+.switch-token-pill {
+  font-family: var(--morse-font-mono);
+}
+
+.switch-token-pill.high {
+  border-color: color-mix(in srgb, var(--border-subtle) 45%, #f59e0b);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.switch-alert {
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.switch-alert.warn {
+  background: color-mix(in srgb, var(--surface-main) 86%, #f59e0b);
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 55%, #f59e0b);
+  color: var(--text-primary);
+}
+
+.switch-alert.error {
+  background: color-mix(in srgb, var(--surface-main) 84%, var(--danger));
+  border: 1px solid color-mix(in srgb, var(--danger) 50%, var(--border-subtle));
+  color: var(--text-primary);
+}
+
+.switch-preparing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 4px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.switch-preview-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
 .modal-card {
   width: min(440px, 92vw);
 }

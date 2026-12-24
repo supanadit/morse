@@ -323,4 +323,81 @@ describe('reconcileSessions', () => {
     expect(result.upserts.map((record) => record.id)).toEqual([keptId]);
     expect((await store.list()).map((record) => record.id)).toEqual([keptId]);
   });
+
+  it('does not duplicate archived or active segments of a multi-engine session during reconcile', () => {
+    const rootId = deriveSessionId({ engine: 'claude', sessionId: 'c-1' });
+    const existing: MorseSessionRecord[] = [
+      {
+        version: 2,
+        id: rootId,
+        title: 'Multi-engine task',
+        cwd: '/work/proj',
+        engineRef: { engine: 'codex', sessionId: 'x-2' },
+        segments: [
+          {
+            engine: 'claude',
+            sessionId: 'c-1',
+            startedAt: 1000,
+            endedAt: 2000,
+            messageCount: 4,
+            handoff: {
+              summary: 'Summary from claude',
+              tier: 'handoff-prompt',
+              estimatedTokens: 12,
+              createdAt: 2000,
+            },
+          },
+          {
+            engine: 'codex',
+            sessionId: 'x-2',
+            startedAt: 2000,
+            messageCount: 2,
+          },
+        ],
+        createdAt: 1000,
+        updatedAt: 2000,
+        messageCount: 7,
+      },
+    ];
+
+    // Scanning the old engine (claude) reports c-1: must NOT duplicate or overwrite.
+    const claudePlan = planReconcile(
+      'claude',
+      [
+        {
+          sessionId: 'c-1',
+          cwd: '/work/proj',
+          title: 'Old Claude Title',
+          updatedAt: new Date(1500).toISOString(),
+        },
+      ],
+      existing,
+      new Map(),
+    );
+    expect(claudePlan.upserts).toEqual([]);
+    expect(claudePlan.removals).toEqual([]);
+
+    // Scanning the active engine (codex) reports x-2: must update rootId in place,
+    // keeping segments intact and never creating a separate codex record.
+    const codexPlan = planReconcile(
+      'codex',
+      [
+        {
+          sessionId: 'x-2',
+          cwd: '/work/proj',
+          title: 'Multi-engine task',
+          updatedAt: new Date(3000).toISOString(),
+        },
+      ],
+      existing,
+      new Map(),
+    );
+    expect(codexPlan.upserts).toHaveLength(1);
+    expect(codexPlan.upserts[0]!.id).toBe(rootId);
+    expect(codexPlan.upserts[0]!.engineRef).toEqual({
+      engine: 'codex',
+      sessionId: 'x-2',
+    });
+    expect(codexPlan.upserts[0]!.segments).toHaveLength(2);
+  });
 });

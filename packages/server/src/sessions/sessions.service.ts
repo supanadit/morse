@@ -15,6 +15,8 @@ import type {
   EnqueuePromptRequest,
   ForkMessageRequest,
   ForkMessageResponse,
+  PrepareSwitchEngineRequest,
+  PrepareSwitchEngineResponse,
   ReconcileSessionsResponse,
   RenameSessionRequest,
   ResolveInteractionRequest,
@@ -27,6 +29,8 @@ import type {
   SetSessionModeRequest,
   SetSessionModelRequest,
   SetSessionThinkingRequest,
+  SwitchEngineRequest,
+  SwitchEngineResponse,
 } from '@morse/protocol';
 import {
   SessionsRuntime,
@@ -84,14 +88,14 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
 
   getSession(
     id: string,
-    options?: { limit?: number; before?: number },
+    options?: { limit?: number; before?: number; beforeId?: string },
   ): Promise<SessionDetail> {
     return wrapRuntimeAsync(() => this.runtime.getSession(id, options));
   }
 
   getSessionMessages(
     id: string,
-    options?: { limit?: number; before?: number },
+    options?: { limit?: number; before?: number; beforeId?: string },
   ): Promise<SessionMessagesPage> {
     return wrapRuntimeAsync(() => this.runtime.getSessionMessages(id, options));
   }
@@ -143,6 +147,22 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     return wrapRuntimeAsync(() =>
       this.runtime.compactSession(id, instructions),
     );
+  }
+
+  prepareSwitchEngine(
+    id: string,
+    dto: PrepareSwitchEngineRequest,
+  ): Promise<PrepareSwitchEngineResponse> {
+    return wrapRuntimeAsync(() =>
+      this.runtime.prepareSwitchEngine(id, dto),
+    );
+  }
+
+  switchEngine(
+    id: string,
+    dto: SwitchEngineRequest,
+  ): Promise<SwitchEngineResponse> {
+    return wrapRuntimeAsync(() => this.runtime.switchEngine(id, dto));
   }
 
   getQueueState(id: string): SessionQueueState {

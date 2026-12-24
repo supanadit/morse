@@ -1132,4 +1132,477 @@ describe('SessionsService', () => {
     await service.reconcileAllSessions();
     expect(await service.listSessions()).toEqual([]);
   });
+
+  it('switches engines mid-transcript with tiered fallback, lazy handoff prepend, and segment-level lazy loading', async () => {
+    const receivedPrompts: Record<string, string[]> = { claude: [], codex: [] };
+    const historyReadCounts: Record<string, number> = {};
+    const diskHistories = new Map<
+      string,
+      Array<{ id: string; role: 'user' | 'assistant' | 'compaction'; text: string; model?: string; createdAt: string }>
+    >();
+
+    class MultiEngineSession extends EngineSession {
+      constructor(
+        id: string,
+        cwd: string,
+        engine: Engine,
+        private readonly failOnPrompt?: () => Error | undefined,
+        private readonly replyText?: (text: string) => string,
+      ) {
+        super(id, cwd, engine);
+      }
+
+      async prompt(text: string): Promise<void> {
+        receivedPrompts[this.engine.id]!.push(text);
+        const err = this.failOnPrompt?.();
+        if (err) throw err;
+        const reply = this.replyText ? this.replyText(text) : `${this.engine.id} reply: ${text}`;
+        this.emit({
+          type: 'session/update',
+          sessionId: this.id,
+          payload: { sessionUpdate: 'agent_message_chunk', text: reply },
+        });
+      }
+
+      async abort(): Promise<void> {}
+      async close(): Promise<void> {
+        this.clearListeners();
+      }
+    }
+
+    let claudeShouldFail: Error | undefined;
+    let claudeSeq = 0;
+    let codexSeq = 0;
+
+    class NamedEngine extends Engine {
+      readonly transport = 'acp';
+      readonly command: string;
+      readonly capabilities: EngineCapabilities = {
+        streaming: true,
+        modes: false,
+        models: false,
+        resume: true,
+        messageEdit: false,
+        messageFork: false,
+        multiPhase: false,
+      };
+      listedSessions: EngineSessionSummary[] = [];
+
+      constructor(
+        readonly id: string,
+        readonly name: string,
+        private readonly nextId: () => string,
+        private readonly failFn?: () => Error | undefined,
+        private readonly replyFn?: (text: string) => string,
+      ) {
+        super();
+        this.command = id;
+      }
+
+      async start(): Promise<void> {}
+      async stop(): Promise<void> {}
+      async createSession(options: EngineSessionOptions): Promise<EngineSession> {
+        const sid = this.nextId();
+        return new MultiEngineSession(sid, options.cwd, this, this.failFn, this.replyFn);
+      }
+      async loadSession(sessionId: string, cwd: string): Promise<EngineSession> {
+        return new MultiEngineSession(sessionId, cwd, this, this.failFn, this.replyFn);
+      }
+      async listSessions(): Promise<EngineSessionSummary[]> {
+        return this.listedSessions;
+      }
+      onEvent(): () => void {
+        return () => {};
+      }
+    }
+
+    const claudeEngine = new NamedEngine(
+      'claude',
+      'Claude',
+      () => `c-${++claudeSeq}`,
+      () => claudeShouldFail,
+      (text) =>
+        text.includes('morse:handoff-request')
+          ? '## Goal\nShip switch-engine feature\n## Current State\nCore ready'
+          : `Claude handled: ${text}`,
+    );
+    const codexEngine = new NamedEngine(
+      'codex',
+      'Codex',
+      () => `x-${++codexSeq}`,
+      undefined,
+      (text) => `Codex handled: ${text.split('\n').at(-1)}`,
+    );
+
+    const enginesById: Record<string, Engine> = {
+      claude: claudeEngine,
+      codex: codexEngine,
+    };
+
+    const enginesService = {
+      listEngines: async () => [
+        {
+          id: 'claude',
+          name: 'Claude',
+          transport: 'acp',
+          available: true,
+          capabilities: claudeEngine.capabilities,
+        },
+        {
+          id: 'codex',
+          name: 'Codex',
+          transport: 'acp',
+          available: true,
+          capabilities: codexEngine.capabilities,
+        },
+      ],
+      getOrStartEngine: async (id: string) => enginesById[id]!,
+      readSessionHistory: async (engineId: string, sessionId: string) => {
+        const key = `${engineId}:${sessionId}`;
+        historyReadCounts[key] = (historyReadCounts[key] ?? 0) + 1;
+        const msgs = diskHistories.get(key);
+        return msgs ? { messages: msgs } : undefined;
+      },
+    } as unknown as EnginesService;
+
+    const store = new InMemorySessionStore();
+    const service = new SessionsService(enginesService, store);
+
+    // 1. Start session on Claude and exchange a turn.
+    const created = await service.createSession({
+      engineId: 'claude',
+      cwd: '/tmp/ws',
+    });
+    const sessionId = created.id;
+    await service.sendPrompt(sessionId, { text: 'Implement auth middleware' });
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 2. Prepare switch (Tier 2: outgoing engine structured handoff prompt).
+    const prepAuto = await service.prepareSwitchEngine(sessionId, {
+      targetEngineId: 'codex',
+      contextMode: 'auto',
+    });
+    expect(prepAuto.tier).toBe('handoff-prompt');
+    expect(prepAuto.summary).toContain('Ship switch-engine feature');
+    expect(prepAuto.estimatedTokens).toBeGreaterThan(0);
+
+    // Hidden handoff turn must NOT have polluted visible transcript.
+    const beforeSwitch = await service.getSession(sessionId);
+    expect(beforeSwitch.messages.map((m) => m.role)).toEqual([
+      'user',
+      'assistant',
+    ]);
+    expect(beforeSwitch.messages[1]!.engineId).toBe('claude');
+
+    // 3. Verify Tier 4 fallback when outgoing engine hits rate limit / quota error.
+    claudeShouldFail = new Error('429 rate limit exceeded');
+    const prepFallback = await service.prepareSwitchEngine(sessionId, {
+      targetEngineId: 'codex',
+      contextMode: 'auto',
+    });
+    expect(prepFallback.tier).toBe('transcript-digest');
+    expect(prepFallback.fallbackReason).toContain('429 rate limit exceeded');
+    expect(prepFallback.summary).toContain('Implement auth middleware');
+
+    // Verify full-transcript and none modes.
+    const prepFull = await service.prepareSwitchEngine(sessionId, {
+      targetEngineId: 'codex',
+      contextMode: 'full-transcript',
+    });
+    expect(prepFull.tier).toBe('full-transcript');
+    expect(prepFull.summary).toContain('Claude handled: Implement auth middleware');
+
+    const prepNone = await service.prepareSwitchEngine(sessionId, {
+      targetEngineId: 'codex',
+      contextMode: 'none',
+    });
+    expect(prepNone.tier).toBe('none');
+    expect(prepNone.summary).toBe('');
+    expect(prepNone.estimatedTokens).toBe(0);
+
+    // 4. Confirm switch to Codex using Tier 2 summary.
+    const switched = await service.switchEngine(sessionId, {
+      targetEngineId: 'codex',
+      summary: prepAuto.summary,
+      tier: prepAuto.tier,
+    });
+    expect(switched.session.engineId).toBe('codex');
+    expect(switched.session.segmentCount).toBe(2);
+    expect(switched.session.engineIds).toEqual(['claude', 'codex']);
+    expect(switched.handoffMessage.role).toBe('handoff');
+    expect(switched.session.messages.map((m) => m.role)).toEqual([
+      'user',
+      'assistant',
+      'handoff',
+    ]);
+
+    // 5. Send next prompt on Codex -> handoff context is lazily prepended once,
+    // while the visible user message stays clean!
+    const nextMsg = await service.sendPrompt(sessionId, {
+      text: 'Now add unit tests for it',
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(nextMsg.text).toBe('Now add unit tests for it');
+    expect(nextMsg.engineId).toBe('codex');
+    expect(receivedPrompts['codex']![0]).toContain(
+      '<!-- morse:handoff-context:start -->',
+    );
+    expect(receivedPrompts['codex']![0]).toContain('Ship switch-engine feature');
+    expect(receivedPrompts['codex']![0]).toContain('Now add unit tests for it');
+
+    // Second prompt on Codex must NOT re-inject the handoff block.
+    await service.sendPrompt(sessionId, { text: 'Run them' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(receivedPrompts['codex']![1]).toBe('Run them');
+
+    const afterCodex = await service.getSession(sessionId);
+    expect(afterCodex.messages.map((m) => [m.role, m.engineId])).toEqual([
+      ['user', 'claude'],
+      ['assistant', 'claude'],
+      ['handoff', 'codex'],
+      ['user', 'codex'],
+      ['assistant', 'codex'],
+      ['user', 'codex'],
+      ['assistant', 'codex'],
+    ]);
+
+    // 6. Cold reload & segment-level lazy loading test:
+    // Populate disk histories for both segments (including internal handoff
+    // request turn on claude and handoff wrapper on codex to verify cleanup!).
+    diskHistories.set('claude:c-1', [
+      {
+        id: 'm1',
+        role: 'user',
+        text: 'Implement auth middleware',
+        createdAt: '2026-12-24T01:00:00.000Z',
+      },
+      {
+        id: 'm2',
+        role: 'assistant',
+        text: 'Claude handled: Implement auth middleware',
+        model: 'claude-opus-4',
+        createdAt: '2026-12-24T01:00:05.000Z',
+      },
+      {
+        id: 'm3',
+        role: 'user',
+        text: '<!-- morse:handoff-request -->\nSummarize',
+        createdAt: '2026-12-24T01:01:00.000Z',
+      },
+      {
+        id: 'm4',
+        role: 'assistant',
+        text: '## Goal\nShip switch-engine feature',
+        createdAt: '2026-12-24T01:01:05.000Z',
+      },
+    ]);
+    diskHistories.set('codex:x-1', [
+      {
+        id: 'm1',
+        role: 'user',
+        text: '<!-- morse:handoff-context:start -->\nSummary\n<!-- morse:handoff-context:end -->\n\nNow add unit tests for it',
+        createdAt: '2026-12-24T01:02:00.000Z',
+      },
+      {
+        id: 'm2',
+        role: 'assistant',
+        text: 'Codex handled: Now add unit tests for it',
+        model: 'gpt-5-codex',
+        createdAt: '2026-12-24T01:02:05.000Z',
+      },
+      {
+        id: 'm3',
+        role: 'user',
+        text: 'Run them',
+        createdAt: '2026-12-24T01:03:00.000Z',
+      },
+      {
+        id: 'm4',
+        role: 'assistant',
+        text: 'Codex handled: Run them',
+        model: 'gpt-5-codex',
+        createdAt: '2026-12-24T01:03:05.000Z',
+      },
+    ]);
+
+    const coldService = new SessionsService(enginesService, store);
+    historyReadCounts['claude:c-1'] = 0;
+    historyReadCounts['codex:x-1'] = 0;
+
+    // Initial page (limit: 2) must satisfy from active Codex segment ONLY
+    // without touching archived Claude disk history!
+    const page1 = await coldService.getSession(sessionId, { limit: 2 });
+    expect(historyReadCounts['codex:x-1']).toBeGreaterThan(0);
+    expect(historyReadCounts['claude:c-1']).toBe(0);
+    expect(page1.hasMoreMessages).toBe(true);
+    expect(page1.messages.map((m) => [m.role, m.text, m.engineId])).toEqual([
+      ['user', 'Run them', 'codex'],
+      ['assistant', 'Codex handled: Run them', 'codex'],
+    ]);
+
+    // Scroll up with beforeId across the handoff divider -> lazily loads Claude segment,
+    // strips internal handoff request & context wrapper, and preserves unique IDs!
+    const page2 = await coldService.getSessionMessages(sessionId, {
+      limit: 10,
+      before: page1.firstMessageIndex,
+      beforeId: page1.messages[0]!.id,
+    });
+    expect(historyReadCounts['claude:c-1']).toBe(1);
+    expect(page2.hasMoreMessages).toBe(false);
+    expect(page2.messages.map((m) => [m.role, m.text, m.engineId])).toEqual([
+      ['user', 'Implement auth middleware', 'claude'],
+      ['assistant', 'Claude handled: Implement auth middleware', 'claude'],
+      ['handoff', prepAuto.summary, 'codex'],
+      ['user', 'Now add unit tests for it', 'codex'],
+      ['assistant', 'Codex handled: Now add unit tests for it', 'codex'],
+    ]);
+    const allIds = [...page2.messages, ...page1.messages].map((m) => m.id);
+    expect(new Set(allIds).size).toBe(allIds.length);
+
+    // 7. Reconcile & delete: deleting the multi-engine session tombstones ALL segments.
+    claudeEngine.listedSessions = [
+      { sessionId: 'c-1', cwd: '/tmp/ws', title: 'Old' },
+    ];
+    codexEngine.listedSessions = [
+      { sessionId: 'x-1', cwd: '/tmp/ws', title: 'New' },
+    ];
+    await coldService.deleteSession(sessionId);
+    await coldService.reconcileAllSessions();
+    expect(await coldService.listSessions()).toEqual([]);
+  });
+
+  it('compacts via Tier 2 native non-ACP hook and falls back to Tier 3 same-engine fresh relay when native fails', async () => {
+    const eventsLog: string[] = [];
+    let sessionSeq = 0;
+    let nativeShouldFail = false;
+    const promptsBySession = new Map<string, string[]>();
+
+    class CompactableSession extends EngineSession {
+      async prompt(text: string): Promise<void> {
+        const list = promptsBySession.get(this.id) ?? [];
+        list.push(text);
+        promptsBySession.set(this.id, list);
+        if (text.startsWith('/compact')) {
+          throw new Error('ACP compact not supported');
+        }
+        const reply = text.includes('morse:handoff-request')
+          ? '## Goal\nCompacted via relay\n## Current State\nClean'
+          : `Reply: ${text.split('\n').at(-1)}`;
+        this.emit({
+          type: 'session/update',
+          sessionId: this.id,
+          payload: { sessionUpdate: 'agent_message_chunk', text: reply },
+        });
+      }
+      async abort(): Promise<void> {}
+      async close(): Promise<void> {
+        eventsLog.push(`close:${this.id}`);
+        this.clearListeners();
+      }
+    }
+
+    class PiLikeEngine extends Engine {
+      readonly id = 'pi';
+      readonly name = 'Pi';
+      readonly transport = 'acp';
+      readonly command = 'pi-acp';
+      readonly capabilities: EngineCapabilities = {
+        streaming: true,
+        modes: false,
+        models: true,
+        resume: true,
+        messageEdit: false,
+        messageFork: true,
+        multiPhase: false,
+        nativeCompact: true,
+      };
+      async start(): Promise<void> {}
+      async stop(): Promise<void> {}
+      async createSession(options: EngineSessionOptions): Promise<EngineSession> {
+        return new CompactableSession(`pi-${++sessionSeq}`, options.cwd, this);
+      }
+      async loadSession(sessionId: string, cwd: string): Promise<EngineSession> {
+        return new CompactableSession(sessionId, cwd, this);
+      }
+      async listSessions(): Promise<EngineSessionSummary[]> {
+        return [];
+      }
+      onEvent(): () => void {
+        return () => {};
+      }
+      override async compactSession(
+        sessionId: string,
+        _cwd: string,
+        options?: { instructions?: string },
+      ) {
+        eventsLog.push(
+          `native-compact:${sessionId}:${options?.instructions ?? ''}`,
+        );
+        if (nativeShouldFail) {
+          throw new Error('pi CLI not found in PATH');
+        }
+        return {
+          summary: 'Native Pi RPC compacted summary',
+          tokensBefore: 12_400,
+        };
+      }
+    }
+
+    const engine = new PiLikeEngine();
+    const store = new InMemorySessionStore();
+    const service = new SessionsService(
+      createFakeEnginesService(engine as unknown as FakeEngine),
+      store,
+    );
+
+    const created = await service.createSession({
+      engineId: 'pi',
+      cwd: '/tmp/pi-ws',
+    });
+    const sessionId = created.id;
+    await service.sendPrompt(sessionId, { text: 'Initial task' });
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Tier 2: Pi skips ACP /compact, closes ACP session first, then runs native compactSession.
+    await service.compactSession(sessionId, 'keep API details');
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(eventsLog).toEqual([
+      'close:pi-1',
+      'native-compact:pi-1:keep API details',
+    ]);
+    const afterNative = await service.getSession(sessionId);
+    const compactionMsg = afterNative.messages.find(
+      (m) => m.role === 'compaction',
+    );
+    expect(compactionMsg).toBeDefined();
+    expect(compactionMsg?.text).toBe('Native Pi RPC compacted summary');
+    expect(compactionMsg?.tokensBefore).toBe(12_400);
+
+    // Add another user turn, then fail Tier 2 so Tier 3 Universal Same-Engine Relay runs!
+    await service.sendPrompt(sessionId, { text: 'Second task' });
+    await new Promise((r) => setTimeout(r, 20));
+
+    nativeShouldFail = true;
+    await service.compactSession(sessionId);
+    await new Promise((r) => setTimeout(r, 40));
+
+    const afterRelay = await service.getSession(sessionId);
+    expect(afterRelay.engineId).toBe('pi');
+    expect(afterRelay.segmentCount).toBe(2);
+    const relayDivider = afterRelay.messages.at(-1);
+    expect(relayDivider?.role).toBe('handoff');
+    expect(relayDivider?.handoff?.fromEngineId).toBe('pi');
+    expect(relayDivider?.handoff?.toEngineId).toBe('pi');
+    expect(relayDivider?.text).toContain('Compacted via relay');
+
+    // Next prompt runs on the fresh pi-2 session with lazy handoff context prepended.
+    await service.sendPrompt(sessionId, { text: 'Third task' });
+    await new Promise((r) => setTimeout(r, 20));
+    const pi2Prompts = promptsBySession.get('pi-2') ?? [];
+    expect(pi2Prompts).toHaveLength(1);
+    expect(pi2Prompts[0]).toContain('<!-- morse:handoff-context:start -->');
+    expect(pi2Prompts[0]).toContain('Compacted via relay');
+    expect(pi2Prompts[0]).toContain('Third task');
+  });
 });

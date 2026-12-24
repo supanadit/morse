@@ -10,6 +10,8 @@ export {
 export {
   Engine,
   type EngineCapabilities,
+  type EngineCompactOptions,
+  type EngineCompactResult,
   type EngineEvent,
   type EngineInteractionHandler,
   type EngineInteractionRequest,
@@ -37,10 +39,14 @@ export {
 export {
   UNTITLED_SESSION,
   parseTimestampMs,
+  recordSegments,
   titleForReport,
   toSessionRecord,
   type AgentEngineRef,
   type MorseSessionRecord,
+  type SessionHandoffTier,
+  type SessionSegmentHandoff,
+  type SessionSegmentRecord,
 } from './session/record.js';
 export {
   planReconcile,

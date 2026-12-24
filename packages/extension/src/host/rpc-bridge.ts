@@ -7,6 +7,7 @@ import type {
   ForkMessageRequest,
   HostToWebviewMessage,
   MorseRpcMethod,
+  PrepareSwitchEngineRequest,
   RenameSessionRequest,
   ReorderQueueRequest,
   ResolveInteractionRequest,
@@ -14,6 +15,7 @@ import type {
   SetSessionModeRequest,
   SetSessionModelRequest,
   SetSessionThinkingRequest,
+  SwitchEngineRequest,
   WebviewToHostMessage,
 } from '@morse/protocol';
 import {
@@ -214,12 +216,16 @@ export class WebviewRpcBridge implements vscode.Disposable {
       case 'sessions/get':
         return this.runtime.sessions.getSession(
           String(p['id'] ?? ''),
-          p['options'] as { limit?: number; before?: number } | undefined,
+          p['options'] as
+            | { limit?: number; before?: number; beforeId?: string }
+            | undefined,
         );
       case 'sessions/messages':
         return this.runtime.sessions.getSessionMessages(
           String(p['id'] ?? ''),
-          p['options'] as { limit?: number; before?: number } | undefined,
+          p['options'] as
+            | { limit?: number; before?: number; beforeId?: string }
+            | undefined,
         );
       case 'sessions/create':
         return this.runtime.sessions.createSession(
@@ -244,6 +250,16 @@ export class WebviewRpcBridge implements vscode.Disposable {
         return this.runtime.sessions.compactSession(
           String(p['id'] ?? ''),
           typeof p['instructions'] === 'string' ? p['instructions'] : undefined,
+        );
+      case 'sessions/switch-engine/prepare':
+        return this.runtime.sessions.prepareSwitchEngine(
+          String(p['id'] ?? ''),
+          p['payload'] as PrepareSwitchEngineRequest,
+        );
+      case 'sessions/switch-engine':
+        return this.runtime.sessions.switchEngine(
+          String(p['id'] ?? ''),
+          p['payload'] as SwitchEngineRequest,
         );
       case 'sessions/queue/get':
         return this.runtime.sessions.getQueueState(String(p['id'] ?? ''));

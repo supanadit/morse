@@ -1,6 +1,11 @@
-import type { EngineCapabilities } from '@morse/core';
+import type {
+  EngineCapabilities,
+  EngineCompactOptions,
+  EngineCompactResult,
+} from '@morse/core';
 import type { EngineTuiAction } from '@morse/protocol';
 import { AcpEngine } from '../acp/acp-engine.js';
+import { runPiRpcCompact } from './compact-cli.js';
 
 /**
  * Oh My Pi (`omp acp`) — a Pi fork that speaks ACP over stdio.
@@ -26,8 +31,23 @@ export class EngineOmp extends AcpEngine {
     messageFork: true,
     multiPhase: true,
     tui: true,
+    nativeCompact: true,
     promptMedia: { image: true, audio: false, video: false },
   };
+
+  override async compactSession(
+    sessionId: string,
+    cwd: string,
+    options?: EngineCompactOptions,
+  ): Promise<EngineCompactResult> {
+    return runPiRpcCompact({
+      command: this.executableCommand,
+      args: ['--mode', 'rpc', '--session', options?.file ?? sessionId],
+      cwd,
+      instructions: options?.instructions,
+      env: this.executableEnv ?? process.env,
+    });
+  }
 
   override getTuiActions(): EngineTuiAction[] {
     return [

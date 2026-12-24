@@ -1,6 +1,10 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { EngineCapabilities } from '@morse/core';
+import type {
+  EngineCapabilities,
+  EngineCompactOptions,
+  EngineCompactResult,
+} from '@morse/core';
 import type {
   EngineQuota,
   EngineQuotaBucket,
@@ -8,6 +12,7 @@ import type {
   EngineTuiAction,
 } from '@morse/protocol';
 import { AcpEngine } from '../acp/acp-engine.js';
+import { runHeadlessCliCompact } from './compact-cli.js';
 
 const execFileAsync = promisify(execFile);
 const QUOTA_TIMEOUT_MS = 15_000;
@@ -146,6 +151,7 @@ export class EngineAntigravity extends AcpEngine {
     multiPhase: true,
     quota: true,
     tui: true,
+    nativeCompact: true,
     promptMedia: { image: true, audio: true, video: false },
   };
 
@@ -161,6 +167,23 @@ export class EngineAntigravity extends AcpEngine {
       },
     );
     return parseAntigravityQuotaOutput(stdout);
+  }
+
+  override async compactSession(
+    sessionId: string,
+    cwd: string,
+    options?: EngineCompactOptions,
+  ): Promise<EngineCompactResult> {
+    const trimmed = options?.instructions?.trim();
+    const prompt = trimmed ? `/compact ${trimmed}` : '/compact';
+    const baseEnv = this.executableEnv ?? process.env;
+    const env = this.buildEnv(baseEnv) ?? baseEnv;
+    return runHeadlessCliCompact({
+      command: this.executableCommand,
+      args: ['-r', sessionId, '-p', prompt, '--output-format', 'text'],
+      cwd,
+      env,
+    });
   }
 
   override getTuiActions(): EngineTuiAction[] {

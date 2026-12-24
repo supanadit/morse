@@ -27,6 +27,7 @@ export interface EngineCapabilitiesDto {
   multiPhase: boolean;
   quota?: boolean;
   tui?: boolean;
+  nativeCompact?: boolean;
   promptMedia?: PromptMediaCapabilities;
 }
 
@@ -40,6 +41,45 @@ export interface EngineInfo {
   capabilities: EngineCapabilitiesDto;
 }
 
+export type SwitchEngineContextMode =
+  | 'auto'
+  | 'handoff-prompt'
+  | 'digest'
+  | 'full-transcript'
+  | 'none';
+
+export type SessionHandoffTier =
+  | 'existing-compaction'
+  | 'handoff-prompt'
+  | 'compaction-plus-digest'
+  | 'transcript-digest'
+  | 'full-transcript'
+  | 'none';
+
+export interface SessionHandoffMeta {
+  fromEngineId: string;
+  toEngineId: string;
+  fromModelId?: string;
+  toModelId?: string;
+  tier: SessionHandoffTier;
+  fallbackReason?: string;
+  estimatedTokens: number;
+}
+
+export interface SessionSegmentSummary {
+  engineId: string;
+  sessionId: string;
+  modelId?: string;
+  startedAt: string;
+  endedAt?: string;
+  messageCount?: number;
+  handoff?: {
+    tier: SessionHandoffTier;
+    estimatedTokens: number;
+    fallbackReason?: string;
+  };
+}
+
 export interface SessionSummary {
   id: string;
   engineId: string;
@@ -48,6 +88,8 @@ export interface SessionSummary {
   title: string;
   titlePinned?: boolean;
   messageCount?: number;
+  segmentCount?: number;
+  engineIds?: string[];
   parentId?: string;
   subagent?: boolean;
   origin?: 'fork' | 'edit' | 'subagent';
@@ -78,15 +120,18 @@ export type SessionMessageSegment =
 
 export interface SessionMessage {
   id: string;
-  role: 'user' | 'assistant' | 'system' | 'compaction';
+  role: 'user' | 'assistant' | 'system' | 'compaction' | 'handoff';
   text: string;
   thinking?: string;
   attachments?: PromptAttachment[];
   steps?: SessionTraceStep[];
   segments?: SessionMessageSegment[];
+  engineId?: string;
+  segmentIndex?: number;
   model?: string;
   thinkingLevel?: string;
   tokensBefore?: number;
+  handoff?: SessionHandoffMeta;
   createdAt: string;
 }
 
@@ -236,6 +281,7 @@ export interface SessionDetail extends SessionSummary {
   hasMoreMessages?: boolean;
   firstMessageIndex?: number;
   turns?: SessionTurnSummary[];
+  segments?: SessionSegmentSummary[];
   usage?: SessionUsage;
   models?: ModelOption[];
   currentModelId?: string;
@@ -568,6 +614,41 @@ export interface EditMessageResponse {
   session: SessionDetail;
 }
 
+export interface PrepareSwitchEngineRequest {
+  targetEngineId: string;
+  contextMode?: SwitchEngineContextMode;
+  instructions?: string;
+}
+
+export interface PrepareSwitchEngineResponse {
+  fromEngineId: string;
+  toEngineId: string;
+  contextMode: SwitchEngineContextMode;
+  tier: SessionHandoffTier;
+  tierLabel: string;
+  summary: string;
+  estimatedTokens: number;
+  fullTranscriptTokens: number;
+  hasExistingCompaction: boolean;
+  fallbackReason?: string;
+  highCostWarning?: boolean;
+}
+
+export interface SwitchEngineRequest {
+  targetEngineId: string;
+  summary?: string;
+  tier?: SessionHandoffTier;
+  fallbackReason?: string;
+  model?: string;
+  mode?: string;
+  thinkingLevel?: string;
+}
+
+export interface SwitchEngineResponse {
+  session: SessionDetail;
+  handoffMessage: SessionMessage;
+}
+
 export interface HostConfirmRequest {
   message: string;
   title?: string;
@@ -637,6 +718,8 @@ export type MorseRpcMethod =
   | 'sessions/fork'
   | 'sessions/edit'
   | 'sessions/compact'
+  | 'sessions/switch-engine/prepare'
+  | 'sessions/switch-engine'
   | 'sessions/queue/get'
   | 'sessions/queue/enqueue'
   | 'sessions/queue/remove'

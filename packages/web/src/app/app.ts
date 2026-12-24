@@ -21,16 +21,19 @@ import type {
   EngineQuota,
   EngineTuiAction,
   HostSurface,
+  PrepareSwitchEngineResponse,
   PromptAttachment,
   QueuePauseReason,
   QueuedPromptItem,
   SessionActivity,
   SessionDetail,
+  SessionHandoffTier,
   SessionMessage,
   SessionMessageSegment,
   SessionQueueState,
   SessionSummary,
   SlashCommandOption,
+  SwitchEngineContextMode,
 } from '@morse/protocol';
 import {
   ChatComposer,
@@ -652,8 +655,31 @@ export class App implements OnInit, OnDestroy {
   protected readonly compactConfirm = signal<{
     instructions?: string;
     engineName: string;
-    supported: boolean;
+    method: 'acp' | 'native' | 'relay';
+    methodLabel: string;
   } | null>(null);
+  protected readonly switchEngineModal = signal<{
+    sessionId: string;
+    fromEngineId: string;
+    targetEngineId: string;
+    contextMode: SwitchEngineContextMode;
+    instructions: string;
+    preparing: boolean;
+    switching: boolean;
+    prepared: PrepareSwitchEngineResponse | null;
+    summaryDraft: string;
+    error: string | null;
+  } | null>(null);
+  protected readonly switchEngineDraftTokens = computed(() => {
+    const modal = this.switchEngineModal();
+    if (!modal) return 0;
+    const trimmed = modal.summaryDraft.trim();
+    return trimmed ? Math.max(1, Math.ceil(trimmed.length / 4)) : 0;
+  });
+  protected readonly availableSwitchEngines = computed(() =>
+    this.engines().filter((e) => e.available),
+  );
+  private switchPrepareSeq = 0;
   protected readonly paletteOpen = signal(false);
   protected readonly paletteInitialQuery = signal('');
   protected readonly keysModalOpen = signal(false);
@@ -1744,6 +1770,19 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected onSelectEngine(engineId: string): void {
+    const active = this.activeSession();
+    if (
+      active &&
+      !active.id.startsWith(DRAFT_TAB_PREFIX) &&
+      !active.id.startsWith(PENDING_SESSION_PREFIX)
+    ) {
+      if (engineId === active.engineId) {
+        return;
+      }
+      this.openSwitchEngineModal(engineId);
+      return;
+    }
+
     this.selectedEngineId.set(engineId);
     this.selectedMode.set(undefined);
     this.selectedThinking.set(undefined);
@@ -1760,6 +1799,194 @@ export class App implements OnInit, OnDestroy {
       this.composerState.replaceControls(undefined, { engineId });
     }
     void this.loadEngineModels(engineId);
+  }
+
+  protected onSwitchEngineRequest(targetEngineId?: string): void {
+    const active = this.activeSession();
+    if (
+      !active ||
+      active.id.startsWith(DRAFT_TAB_PREFIX) ||
+      active.id.startsWith(PENDING_SESSION_PREFIX)
+    ) {
+      if (targetEngineId) {
+        this.onSelectEngine(targetEngineId);
+        return;
+      }
+      this.errorMessage.set(
+        'Start a conversation first, or use the engine dropdown in the composer.',
+      );
+      return;
+    }
+
+    const available = this.availableSwitchEngines();
+    const fallbackTarget =
+      available.find((e) => e.id !== active.engineId)?.id ?? available[0]?.id;
+    const resolvedTarget = targetEngineId || fallbackTarget;
+    if (!resolvedTarget) {
+      this.errorMessage.set('No available target engine found.');
+      return;
+    }
+    this.openSwitchEngineModal(resolvedTarget);
+  }
+
+  protected openSwitchEngineModal(targetEngineId: string): void {
+    const active = this.activeSession();
+    if (!active) return;
+    if (active.subagent) {
+      this.errorMessage.set('Subagent sessions are read-only.');
+      return;
+    }
+    if (this.streaming()) {
+      this.errorMessage.set(
+        'Wait for the current response to finish before switching engines.',
+      );
+      return;
+    }
+    this.errorMessage.set(null);
+    this.switchEngineModal.set({
+      sessionId: active.id,
+      fromEngineId: active.engineId,
+      targetEngineId,
+      contextMode: 'auto',
+      instructions: '',
+      preparing: false,
+      switching: false,
+      prepared: null,
+      summaryDraft: '',
+      error: null,
+    });
+    void this.runPrepareSwitchEngine();
+  }
+
+  protected closeSwitchEngineModal(): void {
+    const modal = this.switchEngineModal();
+    if (modal?.switching) return;
+    this.switchPrepareSeq += 1;
+    this.switchEngineModal.set(null);
+  }
+
+  protected onSwitchTargetEngineChange(event: Event): void {
+    const value = (event.target as HTMLSelectElement).value;
+    if (!value) return;
+    this.switchEngineModal.update((m) =>
+      m ? { ...m, targetEngineId: value, error: null } : null,
+    );
+    const current = this.switchEngineModal();
+    if (current && !current.prepared) {
+      void this.runPrepareSwitchEngine();
+    }
+  }
+
+  protected onSwitchContextModeSelect(mode: SwitchEngineContextMode): void {
+    const current = this.switchEngineModal();
+    if (!current || current.switching) return;
+    this.switchEngineModal.set({
+      ...current,
+      contextMode: mode,
+      error: null,
+    });
+    void this.runPrepareSwitchEngine();
+  }
+
+  protected onSwitchInstructionsInput(event: Event): void {
+    const value = (event.target as HTMLInputElement).value;
+    this.switchEngineModal.update((m) =>
+      m ? { ...m, instructions: value } : null,
+    );
+  }
+
+  protected onSwitchSummaryDraftInput(event: Event): void {
+    const value = (event.target as HTMLTextAreaElement).value;
+    this.switchEngineModal.update((m) =>
+      m ? { ...m, summaryDraft: value } : null,
+    );
+  }
+
+  protected async runPrepareSwitchEngine(): Promise<void> {
+    const current = this.switchEngineModal();
+    if (!current || current.switching) return;
+    const seq = ++this.switchPrepareSeq;
+    this.switchEngineModal.update((m) =>
+      m ? { ...m, preparing: true, error: null } : null,
+    );
+    try {
+      const prepared = await this.api.prepareSwitchEngine(current.sessionId, {
+        targetEngineId: current.targetEngineId,
+        contextMode: current.contextMode,
+        ...(current.instructions.trim()
+          ? { instructions: current.instructions.trim() }
+          : {}),
+      });
+      if (this.switchPrepareSeq !== seq) return;
+      this.switchEngineModal.update((m) =>
+        m
+          ? {
+              ...m,
+              preparing: false,
+              prepared,
+              summaryDraft: prepared.summary,
+              error: null,
+            }
+          : null,
+      );
+    } catch (error) {
+      if (this.switchPrepareSeq !== seq) return;
+      this.switchEngineModal.update((m) =>
+        m
+          ? {
+              ...m,
+              preparing: false,
+              error: extractApiErrorMessage(
+                error,
+                'Failed to prepare handoff summary',
+              ),
+            }
+          : null,
+      );
+    }
+  }
+
+  protected async confirmSwitchEngine(): Promise<void> {
+    const modal = this.switchEngineModal();
+    if (!modal || modal.preparing || modal.switching) return;
+    this.switchEngineModal.update((m) =>
+      m ? { ...m, switching: true, error: null } : null,
+    );
+    try {
+      const tier: SessionHandoffTier =
+        modal.contextMode === 'none' || !modal.summaryDraft.trim()
+          ? 'none'
+          : (modal.prepared?.tier ?? 'transcript-digest');
+      const res = await this.api.switchEngine(modal.sessionId, {
+        targetEngineId: modal.targetEngineId,
+        summary: modal.summaryDraft,
+        tier,
+        ...(modal.prepared?.fallbackReason
+          ? { fallbackReason: modal.prepared.fallbackReason }
+          : {}),
+      });
+      this.switchEngineModal.set(null);
+
+      // Update active session state and composer controls for the new engine.
+      this.activeSession.set(res.session);
+      this.selectedEngineId.set(res.session.engineId);
+      this.selectedModel.set(res.session.currentModelId ?? 'default');
+      this.selectedMode.set(res.session.currentModeId);
+      this.selectedThinking.set(res.session.currentThinkingLevel);
+      this.upsertSessionSummary(res.session);
+      void this.loadEngineModels(res.session.engineId);
+      this.scrollTranscriptToBottom();
+    } catch (error) {
+      this.switchEngineModal.update((m) =>
+        m
+          ? {
+              ...m,
+              switching: false,
+              error: extractApiErrorMessage(error, 'Failed to switch engine'),
+            }
+          : null,
+      );
+    }
   }
 
   protected async onReconcileSessions(): Promise<void> {
@@ -2452,13 +2679,28 @@ export class App implements OnInit, OnDestroy {
       );
       return;
     }
-    const supported =
-      active.engineId === 'opencode' ||
-      this.composerCommands().some((cmd) => cmd.name === 'compact');
+    const acpSupported =
+      active.engineId !== 'pi' &&
+      (active.engineId === 'opencode' ||
+        this.composerCommands().some((cmd) => cmd.name === 'compact'));
+    const nativeSupported =
+      this.activeEngineCapabilities()?.nativeCompact === true;
+    const method: 'acp' | 'native' | 'relay' = acpSupported
+      ? 'acp'
+      : nativeSupported
+        ? 'native'
+        : 'relay';
+    const methodLabel =
+      method === 'acp'
+        ? 'In-place via ACP (auto-falls back to native CLI or fresh relay)'
+        : method === 'native'
+          ? 'In-place via native CLI without ACP (auto-falls back to fresh relay)'
+          : 'Fresh session relay (summarizes into a clean context on the same engine)';
     this.compactConfirm.set({
       instructions,
       engineName: this.activeEngineLabel() || active.engineId,
-      supported,
+      method,
+      methodLabel,
     });
   }
 
@@ -2470,12 +2712,6 @@ export class App implements OnInit, OnDestroy {
     const pending = this.compactConfirm();
     this.compactConfirm.set(null);
     if (!pending) return;
-    if (!pending.supported) {
-      this.errorMessage.set(
-        `${pending.engineName} does not expose compaction over ACP yet.`,
-      );
-      return;
-    }
     const active = this.activeSession();
     if (!active) return;
     if (this.streaming()) {
@@ -3016,6 +3252,9 @@ export class App implements OnInit, OnDestroy {
       const page = await this.api.getSessionMessages(session.id, {
         limit,
         before,
+        ...(session.messages[0]?.id
+          ? { beforeId: session.messages[0].id }
+          : {}),
       });
       if (this.activeSession()?.id !== session.id) {
         return;
@@ -3106,22 +3345,40 @@ export class App implements OnInit, OnDestroy {
     return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }
 
-  protected formatMessageModelLabel(message: SessionMessage): string {
+  protected formatEngineName(engineId: string | undefined): string {
+    if (!engineId) return '';
+    const hit = this.engines().find((e) => e.id === engineId);
+    if (hit?.name) return hit.name;
+    return engineId.charAt(0).toUpperCase() + engineId.slice(1);
+  }
+
+  protected formatMessageEngineLabel(message: SessionMessage): string | null {
+    const id = message.engineId ?? this.activeSession()?.engineId;
+    return id ? this.formatEngineName(id) : null;
+  }
+
+  protected formatMessageModelLabel(message: SessionMessage): string | null {
+    const activeEngineId = this.activeSession()?.engineId;
+    const sameEngine = !message.engineId || message.engineId === activeEngineId;
     const rawId = message.model;
     if (rawId) {
-      const hit = this.models().find(
-        (m) => m.id === rawId || m.id.endsWith(`/${rawId}`),
-      );
-      if (hit) return hit.label;
+      if (sameEngine) {
+        const hit = this.models().find(
+          (m) => m.id === rawId || m.id.endsWith(`/${rawId}`),
+        );
+        if (hit) return hit.label;
+      }
       const slash = rawId.indexOf('/');
       return slash >= 0 ? rawId.slice(slash + 1) : rawId;
     }
-    const activeModel = this.selectedModel();
-    if (activeModel && activeModel !== 'default') {
-      const hit = this.models().find((m) => m.id === activeModel);
-      if (hit) return hit.label;
+    if (sameEngine) {
+      const activeModel = this.selectedModel();
+      if (activeModel && activeModel !== 'default') {
+        const hit = this.models().find((m) => m.id === activeModel);
+        if (hit) return hit.label;
+      }
     }
-    return this.activeEngineLabel() || 'Assistant';
+    return null;
   }
 
   protected formatThinkingLabel(level: string | undefined): string | null {
@@ -3131,12 +3388,31 @@ export class App implements OnInit, OnDestroy {
     return level.charAt(0).toUpperCase() + level.slice(1);
   }
 
+  protected formatHandoffTierShort(tier: SessionHandoffTier): string {
+    switch (tier) {
+      case 'existing-compaction':
+        return 'Reused compaction';
+      case 'handoff-prompt':
+        return 'Compacted';
+      case 'compaction-plus-digest':
+        return 'Compaction + digest';
+      case 'transcript-digest':
+        return 'Offline digest';
+      case 'full-transcript':
+        return 'Full transcript';
+      case 'none':
+        return 'Fresh start';
+    }
+  }
+
   protected formatMessageMetaTooltip(message: SessionMessage): string {
     const parts: string[] = [];
+    const engineName = this.formatMessageEngineLabel(message);
+    if (engineName) {
+      parts.push(engineName);
+    }
     if (message.model) {
       parts.push(message.model);
-    } else if (this.activeEngineLabel()) {
-      parts.push(this.activeEngineLabel()!);
     }
     if (message.thinkingLevel) {
       parts.push(`thinking: ${message.thinkingLevel}`);
@@ -3895,7 +4171,15 @@ export class App implements OnInit, OnDestroy {
       }
       const prevCount = this.activeSession()?.messages.length ?? 0;
       const prevLastText = this.activeSession()?.messages.at(-1)?.text;
+      const prevEngineId = this.activeSession()?.engineId;
       this.activeSession.set(detail);
+      if (detail.engineId && detail.engineId !== prevEngineId) {
+        this.selectedEngineId.set(detail.engineId);
+        this.selectedModel.set(detail.currentModelId ?? 'default');
+        this.selectedMode.set(detail.currentModeId);
+        this.selectedThinking.set(detail.currentThinkingLevel);
+        void this.loadEngineModels(detail.engineId);
+      }
       this.applyQueueState({
         sessionId: detail.id,
         queue: detail.queue ?? [],

@@ -1,6 +1,10 @@
 import type { EngineSessionSummary } from '../engine/session.js';
 import { deriveSessionId, extractLegacyPiUuid } from './identity.js';
-import { toSessionRecord, type MorseSessionRecord } from './record.js';
+import {
+  recordSegments,
+  toSessionRecord,
+  type MorseSessionRecord,
+} from './record.js';
 import type { SessionStore } from './store.js';
 
 export interface ReconcilePlan {
@@ -47,6 +51,14 @@ export function planReconcile(
   const nowMs = options.nowMs ?? Date.now();
   const storedById = new Map<string, MorseSessionRecord>();
   const legacyPiByUuid = new Map<string, MorseSessionRecord>();
+  const ownedSegmentById = new Map<
+    string,
+    { record: MorseSessionRecord; isActiveSegment: boolean }
+  >();
+  const ownedPiSegmentByUuid = new Map<
+    string,
+    { record: MorseSessionRecord; isActiveSegment: boolean }
+  >();
 
   for (const record of records) {
     storedById.set(record.id, record);
@@ -60,6 +72,29 @@ export function planReconcile(
         legacyPiByUuid.set(uuid.toLowerCase(), record);
       }
     }
+    const segments = recordSegments(record);
+    for (let i = 0; i < segments.length; i += 1) {
+      const seg = segments[i]!;
+      const isActiveSegment = i === segments.length - 1;
+      const segDerivedId = deriveSessionId({
+        engine: seg.engine,
+        sessionId: seg.sessionId,
+      });
+      if (!ownedSegmentById.has(segDerivedId) || isActiveSegment) {
+        ownedSegmentById.set(segDerivedId, { record, isActiveSegment });
+      }
+      if (seg.engine === 'pi') {
+        const uuid =
+          extractLegacyPiUuid(seg.sessionId) ??
+          (seg.file ? extractLegacyPiUuid(seg.file) : undefined);
+        if (uuid) {
+          const key = uuid.toLowerCase();
+          if (!ownedPiSegmentByUuid.has(key) || isActiveSegment) {
+            ownedPiSegmentByUuid.set(key, { record, isActiveSegment });
+          }
+        }
+      }
+    }
   }
 
   const present = new Set<string>();
@@ -71,7 +106,20 @@ export function planReconcile(
       engine: engineId,
       sessionId: info.sessionId,
     });
+    const owned =
+      ownedSegmentById.get(directId) ??
+      (engineId === 'pi'
+        ? ownedPiSegmentByUuid.get(info.sessionId.toLowerCase())
+        : undefined);
+    if (owned && !owned.isActiveSegment) {
+      // Archived segment of a multi-engine chain: never duplicate as a separate
+      // session or overwrite the active segment's metadata.
+      present.add(owned.record.id);
+      continue;
+    }
+
     const existing =
+      owned?.record ??
       storedById.get(directId) ??
       (engineId === 'pi'
         ? legacyPiByUuid.get(info.sessionId.toLowerCase())

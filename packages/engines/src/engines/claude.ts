@@ -1,6 +1,11 @@
-import type { EngineCapabilities } from '@morse/core';
+import type {
+  EngineCapabilities,
+  EngineCompactOptions,
+  EngineCompactResult,
+} from '@morse/core';
 import type { EngineTuiAction } from '@morse/protocol';
 import { AcpEngine } from '../acp/acp-engine.js';
+import { runHeadlessCliCompact } from './compact-cli.js';
 
 /**
  * Claude Code via `claude-agent-acp` (`@agentclientprotocol/claude-agent-acp`),
@@ -22,8 +27,24 @@ export class EngineClaude extends AcpEngine {
     messageFork: true,
     multiPhase: true,
     tui: true,
+    nativeCompact: true,
     promptMedia: { image: true, audio: false, video: false },
   };
+
+  override async compactSession(
+    sessionId: string,
+    cwd: string,
+    options?: EngineCompactOptions,
+  ): Promise<EngineCompactResult> {
+    const trimmed = options?.instructions?.trim();
+    const prompt = trimmed ? `/compact ${trimmed}` : '/compact';
+    return runHeadlessCliCompact({
+      command: 'claude',
+      args: ['-r', sessionId, '-p', prompt],
+      cwd,
+      env: this.executableEnv ?? process.env,
+    });
+  }
 
   override getTuiActions(): EngineTuiAction[] {
     return [

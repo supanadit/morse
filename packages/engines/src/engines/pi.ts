@@ -1,6 +1,8 @@
 import {
   extractLegacyPiUuid,
   type EngineCapabilities,
+  type EngineCompactOptions,
+  type EngineCompactResult,
   type EngineReadHistoryOptions,
   type EngineSession,
   type EngineSessionHistory,
@@ -8,7 +10,12 @@ import {
 } from '@morse/core';
 import type { EngineTuiAction } from '@morse/protocol';
 import { AcpEngine } from '../acp/acp-engine.js';
-import { readPiSessionHistory, resolvePiModelLimits } from './pi-history.js';
+import { runPiRpcCompact } from './compact-cli.js';
+import {
+  readPiSessionHistory,
+  resolvePiJsonlPath,
+  resolvePiModelLimits,
+} from './pi-history.js';
 
 export class EnginePi extends AcpEngine {
   readonly id = 'pi';
@@ -26,6 +33,7 @@ export class EnginePi extends AcpEngine {
     messageFork: true,
     multiPhase: false,
     tui: true,
+    nativeCompact: true,
     promptMedia: { image: true, audio: false, video: false },
   };
 
@@ -57,6 +65,25 @@ export class EnginePi extends AcpEngine {
     options?: EngineReadHistoryOptions,
   ): Promise<EngineSessionHistory | undefined> {
     return readPiSessionHistory(sessionId, options);
+  }
+
+  override async compactSession(
+    sessionId: string,
+    cwd: string,
+    options?: EngineCompactOptions,
+  ): Promise<EngineCompactResult> {
+    const normalized = extractLegacyPiUuid(sessionId) ?? sessionId;
+    const filePath = resolvePiJsonlPath(normalized, options?.file);
+    if (!filePath) {
+      throw new Error(`Pi session file not found for ${normalized}`);
+    }
+    return runPiRpcCompact({
+      command: 'pi',
+      args: ['--mode', 'rpc', '--session', filePath],
+      cwd,
+      instructions: options?.instructions,
+      env: this.executableEnv ?? process.env,
+    });
   }
 
   override getTuiActions(): EngineTuiAction[] {
