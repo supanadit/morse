@@ -44,43 +44,45 @@
       </button>
 
       <div class="topbar-right">
-        <button
-          type="button"
-          class="chrome-btn"
-          [class.active]="filesPanelOpen()"
-          [attr.aria-pressed]="filesPanelOpen()"
-          title="Toggle Files sidebar"
-          aria-label="Toggle Files sidebar"
-          (click)="toggleFilesPanel()"
-        >
-          <svg
-            viewBox="0 0 16 16"
-            width="14"
-            height="14"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.35"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
+        @if (hasWorkspaceContext()) {
+          <button
+            type="button"
+            class="chrome-btn"
+            [class.active]="filesPanelOpen()"
+            [attr.aria-pressed]="filesPanelOpen()"
+            title="Toggle Files sidebar"
+            aria-label="Toggle Files sidebar"
+            (click)="toggleFilesPanel()"
           >
-            <path d="M1.75 4.25A1.25 1.25 0 0 1 3 3h2.8l1.4 1.5H13A1.25 1.25 0 0 1 14.25 5.75v6A1.25 1.25 0 0 1 13 13H3a1.25 1.25 0 0 1-1.25-1.25z" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          class="chrome-btn chrome-git-btn"
-          [class.active]="gitPanelOpen()"
-          [attr.aria-pressed]="gitPanelOpen()"
-          title="Toggle Git sidebar"
-          aria-label="Toggle Git sidebar"
-          (click)="toggleGitPanel()"
-        >
-          <span aria-hidden="true">⎇</span>
-          @if (activeGitChangeCount() > 0) {
-            <span class="chrome-git-badge">{{ activeGitChangeCount() }}</span>
-          }
-        </button>
+            <svg
+              viewBox="0 0 16 16"
+              width="14"
+              height="14"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.35"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M1.75 4.25A1.25 1.25 0 0 1 3 3h2.8l1.4 1.5H13A1.25 1.25 0 0 1 14.25 5.75v6A1.25 1.25 0 0 1 13 13H3a1.25 1.25 0 0 1-1.25-1.25z" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="chrome-btn chrome-git-btn"
+            [class.active]="gitPanelOpen()"
+            [attr.aria-pressed]="gitPanelOpen()"
+            title="Toggle Git sidebar"
+            aria-label="Toggle Git sidebar"
+            (click)="toggleGitPanel()"
+          >
+            <span aria-hidden="true">⎇</span>
+            @if (activeGitChangeCount() > 0) {
+              <span class="chrome-git-badge">{{ activeGitChangeCount() }}</span>
+            }
+          </button>
+        }
       </div>
     </header>
   } @else if (showCompactSidebarBar()) {
@@ -823,7 +825,7 @@
       </div>
     </main>
 
-    @if (showWebChrome() && rightPanel(); as panel) {
+    @if (showWebChrome() && hasWorkspaceContext() && rightPanel(); as panel) {
       <div
         class="right-sidebar-pane"
         [class.resizing]="resizingRightPanel()"
@@ -862,7 +864,7 @@
     }
   </div>
 
-  @if (showWebChrome() && gitLogOpen()) {
+  @if (showWebChrome() && hasWorkspaceContext() && gitLogOpen()) {
     <section
       class="bottom-drawer"
       [class.maximized]="gitLogMaximized()"
@@ -923,18 +925,20 @@
   @if (showWebChrome()) {
     <footer class="statusbar">
       <div class="status-left">
-        <button
-          type="button"
-          class="status-toggle-btn"
-          [class.active]="gitLogOpen()"
-          [attr.aria-pressed]="gitLogOpen()"
-          title="Toggle Git Log panel"
-          (click)="toggleGitLog()"
-        >
-          <span aria-hidden="true">⎇</span>
-          <span>Git Log</span>
-        </button>
-        <span class="status-sep">·</span>
+        @if (hasWorkspaceContext()) {
+          <button
+            type="button"
+            class="status-toggle-btn"
+            [class.active]="gitLogOpen()"
+            [attr.aria-pressed]="gitLogOpen()"
+            title="Toggle Git Log panel"
+            (click)="toggleGitLog()"
+          >
+            <span aria-hidden="true">⎇</span>
+            <span>Git Log</span>
+          </button>
+          <span class="status-sep">·</span>
+        }
         <span class="status-item">
           {{ activeEngineLabel() || 'No engine' }}
         </span>

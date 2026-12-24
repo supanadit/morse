@@ -385,6 +385,12 @@ export class App implements OnInit, OnDestroy {
   protected readonly activeWorkspaceCwd = computed(
     () => this.activeSession()?.cwd || this.selectedCwd() || undefined,
   );
+  protected readonly hasWorkspaceContext = computed(
+    () =>
+      this.openTabs().length > 0 ||
+      this.activeFileTab() !== undefined ||
+      this.activeSession() !== null,
+  );
   protected readonly activeGitCwd = computed(
     () => this.gitRepos.activeRepoCwd() ?? this.activeWorkspaceCwd(),
   );
@@ -948,7 +954,7 @@ export class App implements OnInit, OnDestroy {
         run: () => this.toggleSidebar(),
       });
     }
-    if (this.showWebChrome()) {
+    if (this.showWebChrome() && this.hasWorkspaceContext()) {
       items.push({
         id: 'command:explorer.toggle',
         kind: 'command',
@@ -1366,7 +1372,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected toggleFilesPanel(): void {
-    if (!this.showWebChrome()) return;
+    if (!this.showWebChrome() || !this.hasWorkspaceContext()) return;
     const next: RightPanelMode =
       this.rightPanel() === 'files' ? null : 'files';
     this.setRightPanel(next);
@@ -1377,7 +1383,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected toggleGitPanel(): void {
-    if (!this.showWebChrome()) return;
+    if (!this.showWebChrome() || !this.hasWorkspaceContext()) return;
     this.setRightPanel(this.rightPanel() === 'git' ? null : 'git');
   }
 
@@ -1442,6 +1448,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected toggleGitLog(): void {
+    if (!this.showWebChrome() || !this.hasWorkspaceContext()) return;
     const next = !this.gitLogOpen();
     this.gitLogOpen.set(next);
     if (!next) {

@@ -1363,6 +1363,21 @@ describe('App', () => {
     expect(el.querySelector('.sidebar-pane app-session-sidebar')).not.toBeNull();
     expect(el.querySelector('.right-sidebar-pane')).toBeNull();
 
+    // Hidden when no tab or session is active.
+    expect(
+      el.querySelector('button[aria-label="Toggle Files sidebar"]'),
+    ).toBeNull();
+    expect(
+      el.querySelector('button[aria-label="Toggle Git sidebar"]'),
+    ).toBeNull();
+    expect(el.querySelector('button[title="Toggle Git Log panel"]')).toBeNull();
+
+    // Opening a session reveals the tabbar and Files/Git/Git Log controls.
+    (el.querySelector('.session-item') as HTMLElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(el.querySelector('div.tabbar.morse-header-bar')).not.toBeNull();
+
     const filesBtn = el.querySelector(
       'button[aria-label="Toggle Files sidebar"]',
     ) as HTMLButtonElement;
@@ -1371,6 +1386,9 @@ describe('App', () => {
     ) as HTMLButtonElement;
     expect(filesBtn).not.toBeNull();
     expect(gitBtn).not.toBeNull();
+    expect(
+      el.querySelector('button[title="Toggle Git Log panel"]'),
+    ).not.toBeNull();
 
     filesBtn.click();
     await fixture.whenStable();
@@ -1399,12 +1417,6 @@ describe('App', () => {
     expect(
       el.querySelector('header.gp-header.morse-header-bar'),
     ).not.toBeNull();
-
-    // Opening a session shows the tabbar sharing the exact same header bar rule
-    (el.querySelector('.session-item') as HTMLElement).click();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    expect(el.querySelector('div.tabbar.morse-header-bar')).not.toBeNull();
 
     filesBtn.click();
     await fixture.whenStable();
