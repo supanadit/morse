@@ -6,6 +6,8 @@ import {
   type DiscoveredEngine,
 } from '@morse/core';
 import { EngineAntigravity } from '../engines/antigravity.js';
+import { EngineClaude } from '../engines/claude.js';
+import { EngineCodex } from '../engines/codex.js';
 import { EngineCommandCode } from '../engines/command-code.js';
 import { EngineOmp } from '../engines/omp.js';
 import { EngineOpenCode } from '../engines/opencode.js';
@@ -18,6 +20,8 @@ export const DEFAULT_CLI_ENGINES: readonly Engine[] = [
   new EnginePi(),
   new EngineOmp(),
   new EngineCommandCode(),
+  new EngineCodex(),
+  new EngineClaude(),
 ];
 
 export interface CliDiscoveryOptions extends CliProbeOptions {

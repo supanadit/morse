@@ -1,5 +1,7 @@
 import { EngineRegistry } from '@morse/core';
 import { EngineAntigravity } from './engines/antigravity.js';
+import { EngineClaude } from './engines/claude.js';
+import { EngineCodex } from './engines/codex.js';
 import { EngineCommandCode } from './engines/command-code.js';
 import { EngineOmp } from './engines/omp.js';
 import { EngineOpenCode } from './engines/opencode.js';
@@ -21,6 +23,8 @@ export {
   type CliProbeOptions,
 } from './discovery/cli-probe.js';
 export { EngineAntigravity } from './engines/antigravity.js';
+export { EngineClaude } from './engines/claude.js';
+export { EngineCodex } from './engines/codex.js';
 export { EngineCommandCode } from './engines/command-code.js';
 export { EngineOmp } from './engines/omp.js';
 export { EngineOpenCode } from './engines/opencode.js';
@@ -44,5 +48,7 @@ export function createDefaultEngines(
     'command-code',
     () => new EngineCommandCode({ env: resolveEnv() }),
   );
+  registry.register('codex', () => new EngineCodex({ env: resolveEnv() }));
+  registry.register('claude', () => new EngineClaude({ env: resolveEnv() }));
   return registry;
 }

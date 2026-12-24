@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   createDefaultEngines,
   EngineAntigravity,
+  EngineClaude,
+  EngineCodex,
   EngineCommandCode,
   EngineOmp,
   EngineOpenCode,
@@ -138,6 +140,8 @@ describe('CliEngineDiscoveryBatch', () => {
       ['pi', false],
       ['omp', false],
       ['command-code', false],
+      ['codex', false],
+      ['claude', false],
     ]);
     expect(all[0]?.executablePath).toBe(opencodePath);
 
@@ -147,6 +151,8 @@ describe('CliEngineDiscoveryBatch', () => {
       'pi',
       'omp',
       'command-code',
+      'codex',
+      'claude',
     ]);
 
     const available = await discovery.availables();
@@ -159,6 +165,8 @@ describe('CliEngineDiscoveryBatch', () => {
       'pi',
       'omp',
       'command-code',
+      'codex',
+      'claude',
     ]);
   });
 
@@ -184,6 +192,8 @@ describe('CliEngineDiscoveryBatch', () => {
     const customAgy = await createExecutable(dir, 'custom-agy');
     const customOmp = await createExecutable(dir, 'custom-omp');
     const customCommandCode = await createExecutable(dir, 'custom-command-code');
+    const customCodex = await createExecutable(dir, 'custom-codex-acp');
+    const customClaude = await createExecutable(dir, 'custom-claude-agent-acp');
 
     const discovery = new CliEngineDiscoveryBatch({
       env: {
@@ -193,6 +203,8 @@ describe('CliEngineDiscoveryBatch', () => {
         BINARY_PATH_ACP_ANTIGRAVITY: customAgy,
         BINARY_PATH_ACP_OMP: customOmp,
         BINARY_PATH_ACP_COMMAND_CODE: customCommandCode,
+        BINARY_PATH_ACP_CODEX: customCodex,
+        BINARY_PATH_ACP_CLAUDE: customClaude,
       },
       includeCommonDirs: false,
     });
@@ -204,6 +216,8 @@ describe('CliEngineDiscoveryBatch', () => {
       ['pi', customPi],
       ['omp', customOmp],
       ['command-code', customCommandCode],
+      ['codex', customCodex],
+      ['claude', customClaude],
     ]);
   });
 
@@ -248,7 +262,7 @@ describe('CliEngineDiscoveryBatch', () => {
   });
 
   it('uses Engine subclasses for default engines and registry', () => {
-    expect(DEFAULT_CLI_ENGINES).toHaveLength(5);
+    expect(DEFAULT_CLI_ENGINES).toHaveLength(7);
     for (const engine of DEFAULT_CLI_ENGINES) {
       expect(engine).toBeInstanceOf(Engine);
     }
@@ -258,6 +272,8 @@ describe('CliEngineDiscoveryBatch', () => {
       'pi',
       'omp',
       'command-code',
+      'codex',
+      'claude',
     ]);
 
     const registry = createDefaultEngines();
@@ -266,15 +282,23 @@ describe('CliEngineDiscoveryBatch', () => {
     const pi = registry.create('pi');
     const omp = registry.create('omp');
     const commandCode = registry.create('command-code');
+    const codex = registry.create('codex');
+    const claude = registry.create('claude');
 
     expect(opencode).toBeInstanceOf(EngineOpenCode);
     expect(agy).toBeInstanceOf(EngineAntigravity);
     expect(pi).toBeInstanceOf(EnginePi);
     expect(omp).toBeInstanceOf(EngineOmp);
     expect(commandCode).toBeInstanceOf(EngineCommandCode);
+    expect(codex).toBeInstanceOf(EngineCodex);
+    expect(claude).toBeInstanceOf(EngineClaude);
 
     expect(omp.command).toBe('omp');
     expect(omp.args).toEqual(['acp']);
+    expect(codex.command).toBe('codex-acp');
+    expect(codex.args).toBeUndefined();
+    expect(claude.command).toBe('claude-agent-acp');
+    expect(claude.args).toBeUndefined();
 
     expect(opencode.capabilities.messageFork).toBe(true);
     expect(opencode.capabilities.messageEdit).toBe(true);
@@ -301,5 +325,36 @@ describe('CliEngineDiscoveryBatch', () => {
       audio: false,
       video: false,
     });
+    expect(codex.capabilities.modes).toBe(true);
+    expect(codex.capabilities.models).toBe(true);
+    expect(codex.capabilities.messageFork).toBe(true);
+    expect(codex.capabilities.messageEdit).toBe(false);
+    expect(codex.capabilities.multiPhase).toBe(true);
+    expect(codex.capabilities.tui).toBe(true);
+    expect(codex.capabilities.promptMedia).toEqual({
+      image: true,
+      audio: false,
+      video: false,
+    });
+    expect(codex.getTuiActions?.().map((a) => [a.id, a.command])).toEqual([
+      ['interactive', 'codex'],
+      ['login', 'codex'],
+      ['mcp', 'codex'],
+    ]);
+    expect(claude.capabilities.modes).toBe(true);
+    expect(claude.capabilities.models).toBe(true);
+    expect(claude.capabilities.messageFork).toBe(true);
+    expect(claude.capabilities.messageEdit).toBe(false);
+    expect(claude.capabilities.multiPhase).toBe(true);
+    expect(claude.capabilities.tui).toBe(true);
+    expect(claude.capabilities.promptMedia).toEqual({
+      image: true,
+      audio: false,
+      video: false,
+    });
+    expect(claude.getTuiActions?.().map((a) => [a.id, a.command])).toEqual([
+      ['interactive', 'claude'],
+      ['mcp', 'claude'],
+    ]);
   });
 });

@@ -21,6 +21,7 @@ import {
 
 const ENGINE_ID_ALIASES: Record<string, string> = {
   antigravity: 'agy',
+  'claude-code': 'claude',
 };
 
 export interface EnginesRuntimeOptions {
