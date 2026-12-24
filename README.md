@@ -4,6 +4,15 @@
 [![CI](https://github.com/supanadit/morse/actions/workflows/ci.yml/badge.svg)](https://github.com/supanadit/morse/actions/workflows/ci.yml)
 [![Node.js](https://img.shields.io/badge/node-%E2%89%A520-brightgreen)](package.json)
 
+> [!IMPORTANT]
+> **This version is on hold pending [`rewrite/v1`](https://github.com/supanadit/morse/tree/rewrite/v1)**
+>
+> Active development is happening on the [`rewrite/v1`](https://github.com/supanadit/morse/tree/rewrite/v1) branch, which will be merged into `master` as the **stable v1 release**. Until then, updates to this current version on `master` are on hold.
+>
+> **No need to worry about breaking changes:** moving from this older version of Morse to the stable v1 release will remain safe, with **backward compatibility** and a **very similar format**.
+>
+> Anyone can try [`rewrite/v1`](https://github.com/supanadit/morse/tree/rewrite/v1) right now without waiting for the stable release — check out the branch for setup instructions.
+
 ![Morse in VS Code](docs/assets/redesign-v1.png)
 
 **An agent-agnostic GUI for coding agents** — a chat panel inside VS Code, or a browser UI served by a small
