@@ -1,5 +1,7 @@
 .annotation-card {
   position: fixed;
+  top: var(--ann-top, 16px);
+  left: var(--ann-left, 16px);
   z-index: 1250;
   width: min(460px, calc(100vw - 16px));
   display: flex;
@@ -166,4 +168,55 @@
 .ann-btn.danger:hover {
   border-color: var(--danger);
   color: var(--danger);
+}
+
+@media (max-width: 640px) {
+  .annotation-card {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-height: 85dvh;
+    border-radius: 16px 16px 0 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .annotation-hint {
+    display: none;
+  }
+
+  .annotation-foot {
+    justify-content: flex-end;
+    padding: 8px 12px;
+  }
+
+  .annotation-btns {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+@media (pointer: coarse) {
+  .annotation-close {
+    width: 30px;
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .annotation-tabs button,
+  .annotation-fmt button {
+    padding: 6px 10px;
+  }
+
+  .ann-btn {
+    height: 32px;
+    padding: 0 14px;
+    font-size: 12px;
+  }
 }

@@ -3,8 +3,8 @@
   class="annotation-card"
   role="dialog"
   aria-label="Pin annotation"
-  [style.top.px]="spot().top"
-  [style.left.px]="spot().left"
+  [style.--ann-top.px]="spot().top"
+  [style.--ann-left.px]="spot().left"
   (click)="$event.stopPropagation()"
 >
   <header class="annotation-head">

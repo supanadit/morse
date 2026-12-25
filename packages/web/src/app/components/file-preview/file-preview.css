@@ -1,4 +1,6 @@
 :host {
+  container-type: inline-size;
+  container-name: filepreview;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -33,6 +35,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+  flex: 1;
 }
 
 .fp-path {
@@ -137,8 +140,8 @@
   top: calc(100% + 6px);
   right: 0;
   z-index: 80;
-  min-width: 240px;
-  max-width: 320px;
+  min-width: min(240px, calc(100vw - 24px));
+  max-width: min(320px, calc(100vw - 24px));
   border: 1px solid var(--border-strong);
   border-radius: var(--morse-radius-md);
   background: var(--surface-elevated);
@@ -341,4 +344,73 @@
   color: var(--text-primary);
   font-size: 11px;
   cursor: pointer;
+}
+
+@container filepreview (max-width: 620px) {
+  .fp-head {
+    flex-wrap: wrap;
+    row-gap: 6px;
+    column-gap: 8px;
+    padding: 6px 10px;
+  }
+
+  .fp-path-wrap {
+    order: 1;
+    flex: 1 1 calc(100% - 36px);
+  }
+
+  .fp-reload-btn {
+    order: 2;
+    flex-shrink: 0;
+  }
+
+  .fp-meta {
+    order: 3;
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .fp-badge,
+  .fp-size {
+    display: none;
+  }
+
+  .fp-pins-wrap {
+    position: static;
+  }
+
+  .fp-pins-popover {
+    left: 10px;
+    right: 10px;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .fp-head {
+    position: relative;
+  }
+}
+
+@media (pointer: coarse) {
+  .fp-modes button,
+  .fp-pin-btn,
+  .fp-range-btn {
+    height: 28px;
+    padding: 0 10px;
+  }
+
+  .fp-icon-btn {
+    width: 28px;
+    height: 28px;
+  }
+
+  .fp-pin-jump {
+    padding: 8px;
+  }
+
+  .fp-pin-del {
+    width: 30px;
+    height: 30px;
+  }
 }

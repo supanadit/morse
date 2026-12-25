@@ -115,17 +115,18 @@
       }
 
       <span class="fp-badge">{{ tab().language }}</span>
-      <span class="fp-stat">{{ sizeLabel() }}</span>
-      <button
-        type="button"
-        class="fp-icon-btn"
-        title="Reload from disk"
-        aria-label="Reload from disk"
-        (click)="reload()"
-      >
-        ↻
-      </button>
+      <span class="fp-stat fp-size">{{ sizeLabel() }}</span>
     </div>
+
+    <button
+      type="button"
+      class="fp-icon-btn fp-reload-btn"
+      title="Reload from disk"
+      aria-label="Reload from disk"
+      (click)="reload()"
+    >
+      ↻
+    </button>
   </header>
 
   <div class="fp-body">

@@ -1,10 +1,33 @@
-<section class="gl-shell" aria-label="Git commit log">
+<section
+  class="gl-shell"
+  [class.compact]="isCompact()"
+  aria-label="Git commit log"
+>
+  @if (isCompact() && (branchesDrawerOpen() || detailsDrawerOpen())) {
+    <div class="gl-scrim" (click)="closeDrawers()" aria-hidden="true"></div>
+  }
+
   <!-- Left pane: Branches & Tags tree -->
   <aside
     class="gl-branches"
+    [class.drawer-open]="branchesDrawerOpen()"
     aria-label="Branches and tags"
-    [style.width.px]="treeWidth()"
+    [style.width.px]="isCompact() ? null : treeWidth()"
   >
+    @if (isCompact()) {
+      <div class="gl-drawer-head">
+        <span class="gl-drawer-title">Branches &amp; tags</span>
+        <button
+          type="button"
+          class="gl-icon-btn"
+          title="Close branches"
+          aria-label="Close branches"
+          (click)="closeDrawers()"
+        >
+          ×
+        </button>
+      </div>
+    }
     @if (gitRepos.isMultiRepo()) {
       <div class="gl-repo-wrap">
         <app-git-repo-picker />
@@ -180,6 +203,19 @@
   <!-- Center pane: Filter toolbar + Commit graph list -->
   <div class="gl-center">
     <div class="gl-toolbar">
+      @if (isCompact()) {
+        <button
+          type="button"
+          class="gl-branches-btn"
+          [attr.aria-expanded]="branchesDrawerOpen()"
+          title="Show branches and tags"
+          aria-label="Show branches and tags"
+          (click)="toggleBranchesDrawer()"
+        >
+          <span class="gl-ref-glyph" aria-hidden="true">⎇</span>
+          <span class="gl-branches-btn-label">{{ activeRefLabel() }}</span>
+        </button>
+      }
       <input
         type="search"
         class="gl-input gl-filter-query"
@@ -310,8 +346,9 @@
   @if (store.selectedCommit(); as commit) {
     <aside
       class="gl-details"
+      [class.drawer-open]="detailsDrawerOpen()"
       aria-label="Commit details"
-      [style.width.px]="detailsWidth()"
+      [style.width.px]="isCompact() ? null : detailsWidth()"
     >
       <div
         class="gl-splitter left"

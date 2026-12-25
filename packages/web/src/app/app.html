@@ -37,8 +37,24 @@
       <button
         type="button"
         class="command-trigger"
+        title="Search or run a command"
+        aria-label="Search or run a command"
         (click)="openCommandPalette()"
       >
+        <svg
+          class="command-icon"
+          viewBox="0 0 16 16"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.4"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m3 4.5 3.5 3.5L3 11.5M8.5 11.5H13" />
+        </svg>
         <span class="command-placeholder">Search or run a command...</span>
         <kbd class="kbd">{{ commandPaletteShortcut() }}</kbd>
       </button>
@@ -190,7 +206,7 @@
 
   <div class="shell">
     @if (sidebarOpen() && !isEmbeddedTab()) {
-      @if (isVsCode) {
+      @if (useSidebarDrawer()) {
         <button
           type="button"
           class="sidebar-scrim"
@@ -200,9 +216,9 @@
       }
       <div
         class="sidebar-pane"
-        [class.drawer]="isVsCode"
+        [class.drawer]="useSidebarDrawer()"
         [class.resizing]="resizingSidebar()"
-        [style.width.px]="isVsCode ? null : sidebarWidth()"
+        [style.width.px]="useSidebarDrawer() ? null : sidebarWidth()"
       >
         <app-session-sidebar
           [sessions]="sessions()"
@@ -219,7 +235,7 @@
           (renameSession)="onRenameSession($event)"
           (reconcile)="onReconcileSessions()"
         />
-        @if (!isVsCode) {
+        @if (!useSidebarDrawer()) {
           <div
             class="sidebar-resize-handle"
             title="Drag to resize sidebar · Double-click to reset"
@@ -859,21 +875,32 @@
     </main>
 
     @if (showWebChrome() && hasWorkspaceContext() && rightPanel(); as panel) {
+      @if (useRightPanelDrawer()) {
+        <button
+          type="button"
+          class="sidebar-scrim"
+          [attr.aria-label]="panel === 'git' ? 'Close Git drawer' : 'Close Files drawer'"
+          (click)="closeRightPanel()"
+        ></button>
+      }
       <div
         class="right-sidebar-pane"
+        [class.drawer]="useRightPanelDrawer()"
         [class.resizing]="resizingRightPanel()"
-        [style.width.px]="rightPanelWidth()"
+        [style.width.px]="useRightPanelDrawer() ? null : rightPanelWidth()"
       >
-        <div
-          class="right-resize-handle"
-          [title]="
-            panel === 'git'
-              ? 'Drag to resize Git sidebar · Double-click to reset'
-              : 'Drag to resize Files sidebar · Double-click to reset'
-          "
-          (pointerdown)="onRightPanelResizeStart($event)"
-          (dblclick)="resetRightPanelWidth()"
-        ></div>
+        @if (!useRightPanelDrawer()) {
+          <div
+            class="right-resize-handle"
+            [title]="
+              panel === 'git'
+                ? 'Drag to resize Git sidebar · Double-click to reset'
+                : 'Drag to resize Files sidebar · Double-click to reset'
+            "
+            (pointerdown)="onRightPanelResizeStart($event)"
+            (dblclick)="resetRightPanelWidth()"
+          ></div>
+        }
         @if (panel === 'files') {
           <app-file-explorer
             [cwd]="activeWorkspaceCwd()"
@@ -972,18 +999,18 @@
           </button>
           <span class="status-sep">·</span>
         }
-        <span class="status-item">
+        <span class="status-item status-engine">
           {{ activeEngineLabel() || 'No engine' }}
         </span>
         @if (activeSession()?.cwd || selectedCwd(); as cwd) {
-          <span class="status-sep">·</span>
-          <span class="status-item mono" [title]="cwd">{{ cwd }}</span>
+          <span class="status-sep status-cwd-sep">·</span>
+          <span class="status-item mono status-cwd" [title]="cwd">{{ cwd }}</span>
         }
       </div>
       <div class="status-right">
-        <span class="status-item">{{ openTabs().length }} tabs</span>
-        <span class="status-sep">·</span>
-        <span class="status-item">{{ sessions().length }} sessions</span>
+        <span class="status-item status-tabs">{{ openTabs().length }} tabs</span>
+        <span class="status-sep status-sessions-sep">·</span>
+        <span class="status-item status-sessions">{{ sessions().length }} sessions</span>
       </div>
     </footer>
   }

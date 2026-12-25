@@ -283,7 +283,19 @@
           aria-label="Fold the composer away"
           (click)="toggleFolded()"
         >
-          ▾
+          <svg
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 6l4 4 4-4" />
+          </svg>
         </button>
 
         <button
@@ -472,16 +484,12 @@
         class="composer-editor"
         inputClass="prompt-input"
         [value]="draft()"
-        [placeholder]="
-          maximized()
-            ? 'Write your prompt in Markdown... (Ctrl+Enter to send, Esc to restore)'
-            : 'Ask Morse... (Enter to send, Shift+Enter for a new line)'
-        "
+        [placeholder]="composerPlaceholder()"
         [disabled]="disabled()"
         [heightPx]="editorHeightPx()"
         [autoGrow]="!maximized()"
-        [minHeight]="minEditorHeight"
-        [maxHeight]="maxAutoHeight"
+        [minHeight]="minEditorHeight()"
+        [maxHeight]="maxAutoHeight()"
         (valueChange)="onDraftInput($event)"
         (editorKeydown)="onKeydown($event)"
         (editorPaste)="onPaste($event)"
@@ -496,9 +504,9 @@
         </div>
       }
 
-      <div class="composer-meta-row">
-        <div class="composer-meta">
-          @if (!isFreshSession()) {
+      @if (!isFreshSession()) {
+        <div class="composer-meta-row">
+          <div class="composer-meta">
             @if (engineLabel(); as engine) {
               <span>{{ engine }}</span>
             }
@@ -507,13 +515,11 @@
               <span>{{ provider }}</span>
             }
             @if (sessionId(); as id) {
-              <span class="meta-sep">·</span>
+              <span class="meta-sep meta-sep-id">·</span>
               <span class="meta-id">{{ id }}</span>
             }
-          }
-        </div>
+          </div>
 
-        @if (!isFreshSession()) {
           <div class="composer-right-meta">
             @if (streaming()) {
               <span class="composer-working" title="Elapsed time for current turn">
@@ -536,8 +542,8 @@
               (refreshQuota)="requestQuota.emit(true)"
             />
           </div>
-        }
-      </div>
+        </div>
+      }
 
       <div class="composer-bar">
         <div class="left-controls">
@@ -583,22 +589,54 @@
           }
         </div>
 
+        <div class="compact-controls">
+          <button
+            type="button"
+            class="compact-model-btn"
+            [disabled]="disabled() || loadingEngines()"
+            [attr.aria-expanded]="controlsSheetOpen()"
+            aria-label="Choose engine, mode, model, and thinking settings"
+            (click)="openControlsSheet()"
+          >
+            <span class="compact-model-label">{{ compactModelLabel() }}</span>
+            @if (compactThinkingLabel(); as think) {
+              <span class="compact-thinking-badge">✦ {{ think }}</span>
+            }
+            <svg
+              class="compact-caret"
+              viewBox="0 0 16 16"
+              width="12"
+              height="12"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M4 6l4 4 4-4" />
+            </svg>
+          </button>
+        </div>
+
         <div class="right-controls">
           @if (streaming()) {
             <button
               type="button"
               class="queue-follow-up-btn"
               title="Queue follow-up message (Enter)"
+              aria-label="Queue follow-up message"
               [disabled]="!canQueue()"
               (click)="send()"
             >
               <span aria-hidden="true">↳</span>
-              <span>Follow up</span>
+              <span class="queue-follow-up-label">Follow up</span>
             </button>
             <button
               type="button"
               class="icon-action abort-btn"
               title="Stop generating"
+              aria-label="Stop generating"
               (click)="abortTurn.emit()"
             >
               ■
@@ -608,6 +646,7 @@
               type="button"
               class="icon-action send-btn"
               title="Send message"
+              aria-label="Send message"
               [disabled]="!canSend()"
               (click)="send()"
             >
@@ -618,4 +657,148 @@
       </div>
     </div>
   </div>
+
+  @if (controlsSheetOpen()) {
+    <div
+      class="controls-sheet-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Composer settings"
+      (click)="closeControlsSheet()"
+    >
+      <div class="controls-sheet" (click)="$event.stopPropagation()">
+        <div class="controls-sheet-handle" aria-hidden="true"></div>
+        <div class="controls-sheet-head">
+          <span class="controls-sheet-title">Model &amp; settings</span>
+          <button
+            type="button"
+            class="controls-sheet-close"
+            aria-label="Close"
+            (click)="closeControlsSheet()"
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 4l8 8M12 4l-8 8" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="controls-sheet-settings">
+          @if (sheetEngineOptions().length > 0) {
+            <div class="sheet-field">
+              <span class="sheet-label">Engine</span>
+              <div class="sheet-chips" role="radiogroup" aria-label="Engine">
+                @for (eng of sheetEngineOptions(); track eng.id) {
+                  <button
+                    type="button"
+                    role="radio"
+                    class="sheet-chip"
+                    [class.active]="eng.id === selectedEngineId()"
+                    [attr.aria-checked]="eng.id === selectedEngineId()"
+                    [disabled]="eng.disabled || (!isFreshSession() && (disabled() || streaming()))"
+                    (click)="engineChange.emit(eng.id)"
+                  >
+                    {{ eng.label }}
+                  </button>
+                }
+              </div>
+            </div>
+          }
+
+          @if (modeOptions().length > 0) {
+            <div class="sheet-field">
+              <span class="sheet-label">Mode</span>
+              <div class="sheet-segmented" role="radiogroup" aria-label="Mode">
+                @for (mode of modeOptions(); track mode.id) {
+                  <button
+                    type="button"
+                    role="radio"
+                    class="sheet-seg"
+                    [class.active]="mode.id === selectedMode()"
+                    [attr.aria-checked]="mode.id === selectedMode()"
+                    [disabled]="disabled() || loadingModels()"
+                    (click)="modeChange.emit(mode.id)"
+                  >
+                    {{ mode.label }}
+                  </button>
+                }
+              </div>
+            </div>
+          }
+
+          @if (thinkingOptions().length > 0) {
+            <div class="sheet-field">
+              <span class="sheet-label">Thinking</span>
+              <div class="sheet-segmented" role="radiogroup" aria-label="Thinking">
+                @for (think of thinkingOptions(); track think.id) {
+                  <button
+                    type="button"
+                    role="radio"
+                    class="sheet-seg"
+                    [class.active]="think.id === selectedThinking()"
+                    [attr.aria-checked]="think.id === selectedThinking()"
+                    [disabled]="disabled() || loadingModels()"
+                    (click)="thinkingChange.emit(think.id)"
+                  >
+                    {{ think.label }}
+                  </button>
+                }
+              </div>
+            </div>
+          }
+        </div>
+
+        <div class="controls-sheet-models">
+          @if (modelOptions().length > 6) {
+            <label class="sheet-search-wrap">
+              <svg class="sheet-search-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.5" />
+                <path d="m10.5 10.5 3 3" />
+              </svg>
+              <input
+                type="text"
+                class="sheet-search"
+                placeholder="Search models"
+                aria-label="Search models"
+                [value]="sheetModelFilter()"
+                (input)="onSheetModelFilterInput($event)"
+              />
+            </label>
+          }
+          <div class="sheet-model-list" role="listbox" aria-label="Models">
+            @for (group of groupedSheetModels(); track group.label ?? $index) {
+              @if (group.label) {
+                <div class="sheet-group-label">{{ group.label }}</div>
+              }
+              @for (opt of group.items; track opt.id) {
+                <button
+                  type="button"
+                  role="option"
+                  class="sheet-model-item"
+                  [class.selected]="opt.id === selectedModel()"
+                  [attr.aria-selected]="opt.id === selectedModel()"
+                  [disabled]="disabled() || loadingModels() || opt.disabled"
+                  (click)="selectSheetModel(opt)"
+                >
+                  <span class="sheet-model-main">
+                    <span class="sheet-model-name">{{ opt.label }}</span>
+                    @if (opt.description) {
+                      <span class="sheet-model-desc">{{ opt.description }}</span>
+                    }
+                  </span>
+                  @if (opt.meta) {
+                    <span class="sheet-model-meta">{{ opt.meta }}</span>
+                  }
+                  <svg class="sheet-model-check" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3.5 8.5l3 3 6-7" />
+                  </svg>
+                </button>
+              }
+            } @empty {
+              <div class="sheet-empty">No models found</div>
+            }
+          </div>
+        </div>
+      </div>
+    </div>
+  }
 }

@@ -1,7 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
-  type ElementRef,
+  ElementRef,
   HostListener,
   computed,
   effect,
@@ -70,6 +70,9 @@ export interface PinNoteEditRequest {
 
 const MIN_EDITOR_HEIGHT = 48;
 const MAX_AUTO_HEIGHT = 220;
+const COMPACT_MIN_EDITOR_HEIGHT = 36;
+const COMPACT_MAX_AUTO_HEIGHT = 120;
+const COMPACT_CONTAINER_WIDTH = 560;
 const MAX_TEXT_FILE_BYTES = 256 * 1024;
 const MAX_IMAGE_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_MEDIA_FILE_BYTES = 25 * 1024 * 1024;
@@ -125,10 +128,12 @@ const BUILTIN_SLASH_COMMANDS: readonly PaletteCommand[] = [
   host: {
     '[class.folded]': 'folded()',
     '[class.maximized]': 'maximized()',
+    '[class.sheet-open]': 'controlsSheetOpen()',
   },
 })
 export class ChatComposer {
   private readonly composerState = inject(ComposerStateService);
+  private readonly hostRef = inject(ElementRef<HTMLElement>);
 
   private readonly editorRef = viewChild(MarkdownEditor);
   private readonly fileInputRef =
@@ -237,6 +242,8 @@ export class ChatComposer {
   protected readonly dragOverQueueId = signal<string | null>(null);
   protected readonly folded = signal(false);
   protected readonly maximized = signal(false);
+  protected readonly controlsSheetOpen = signal(false);
+  protected readonly sheetModelFilter = signal('');
   protected readonly composing = signal(false);
   protected readonly draggingOver = signal(false);
   protected readonly dragMode = signal<'none' | 'files' | 'pin' | 'mention'>(
@@ -244,8 +251,26 @@ export class ChatComposer {
   );
   protected readonly resizing = signal(false);
   protected readonly manualHeight = signal<number | null>(null);
-  protected readonly minEditorHeight = MIN_EDITOR_HEIGHT;
-  protected readonly maxAutoHeight = MAX_AUTO_HEIGHT;
+  protected readonly isCompact = signal(
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 680px)').matches
+      : false,
+  );
+  protected readonly minEditorHeight = computed(() =>
+    this.isCompact() ? COMPACT_MIN_EDITOR_HEIGHT : MIN_EDITOR_HEIGHT,
+  );
+  protected readonly maxAutoHeight = computed(() =>
+    this.isCompact() ? COMPACT_MAX_AUTO_HEIGHT : MAX_AUTO_HEIGHT,
+  );
+  protected readonly composerPlaceholder = computed(() => {
+    if (this.maximized()) {
+      return 'Write your prompt in Markdown... (Ctrl+Enter to send, Esc to restore)';
+    }
+    if (this.isCompact()) {
+      return 'Ask Morse…';
+    }
+    return 'Ask Morse... (Enter to send, Shift+Enter for a new line)';
+  });
 
   private resizeStartY = 0;
   private resizeStartHeight = MIN_EDITOR_HEIGHT;
@@ -335,6 +360,21 @@ export class ChatComposer {
   );
 
   constructor() {
+    effect((onCleanup) => {
+      const hostEl = this.hostRef.nativeElement;
+      if (typeof ResizeObserver === 'undefined') return;
+      const syncCompact = () => {
+        const width = hostEl.getBoundingClientRect().width;
+        if (width > 0) {
+          this.isCompact.set(width <= COMPACT_CONTAINER_WIDTH);
+        }
+      };
+      syncCompact();
+      const observer = new ResizeObserver(() => syncCompact());
+      observer.observe(hostEl);
+      onCleanup(() => observer.disconnect());
+    });
+
     effect(() => {
       const key = this.activeScopeKey();
       untracked(() => {
@@ -445,6 +485,69 @@ export class ChatComposer {
   protected readonly thinkingOptions = computed<DropdownOption[]>(() =>
     this.thinkingLevels().map((t) => ({ id: t.id, label: t.label })),
   );
+
+  /** Engines for the mobile sheet: available first, unavailable last. */
+  protected readonly sheetEngineOptions = computed<DropdownOption[]>(() => {
+    const list = this.engineOptions();
+    return [
+      ...list.filter((e) => !e.disabled),
+      ...list.filter((e) => e.disabled),
+    ];
+  });
+
+  protected readonly compactModelLabel = computed(() => {
+    if (this.loadingEngines()) return 'Finding engines...';
+    if (this.loadingModels()) return 'Loading models...';
+    const current = this.selectedModel();
+    return (
+      this.modelOptions().find((m) => m.id === current)?.label ??
+      (current || 'Model')
+    );
+  });
+
+  protected readonly compactThinkingLabel = computed(() => {
+    const current = this.selectedThinking();
+    if (!current || this.thinkingOptions().length === 0) return null;
+    return (
+      this.thinkingOptions().find((t) => t.id === current)?.label ?? current
+    );
+  });
+
+  protected readonly filteredSheetModels = computed<DropdownOption[]>(() => {
+    const q = this.sheetModelFilter().trim().toLowerCase();
+    const list = this.modelOptions();
+    if (!q) return list;
+    return list.filter(
+      (o) =>
+        o.label.toLowerCase().includes(q) ||
+        o.id.toLowerCase().includes(q) ||
+        (o.group?.toLowerCase().includes(q) ?? false),
+    );
+  });
+
+  protected readonly groupedSheetModels = computed(() => {
+    const items = this.filteredSheetModels();
+    const hasGroups = items.some((o) => Boolean(o.group));
+    if (!hasGroups) {
+      return items.length > 0 ? [{ label: null as string | null, items }] : [];
+    }
+    const order: string[] = [];
+    const buckets = new Map<string, DropdownOption[]>();
+    for (const item of items) {
+      const key = item.group ?? '';
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = [];
+        buckets.set(key, bucket);
+        order.push(key);
+      }
+      bucket.push(item);
+    }
+    return order.map((key) => ({
+      label: (key || null) as string | null,
+      items: buckets.get(key)!,
+    }));
+  });
 
   protected readonly slashDismissed = signal(false);
   protected readonly slashActiveIndex = signal(0);
@@ -772,7 +875,35 @@ export class ChatComposer {
     this.folded.update((v) => !v);
     if (this.folded()) {
       this.maximized.set(false);
+      this.controlsSheetOpen.set(false);
     }
+  }
+
+  protected openControlsSheet(): void {
+    this.sheetModelFilter.set('');
+    this.controlsSheetOpen.set(true);
+  }
+
+  protected closeControlsSheet(): void {
+    this.controlsSheetOpen.set(false);
+  }
+
+  protected onSheetModelFilterInput(event: Event): void {
+    const target = event.target as HTMLInputElement | null;
+    this.sheetModelFilter.set(target?.value ?? '');
+  }
+
+  protected selectSheetModel(option: DropdownOption): void {
+    if (option.disabled) return;
+    this.modelChange.emit(option.id);
+    this.controlsSheetOpen.set(false);
+  }
+
+  @HostListener('document:keydown.escape', ['$event'])
+  protected onSheetEscape(event: Event): void {
+    if (!this.controlsSheetOpen()) return;
+    event.stopPropagation();
+    this.controlsSheetOpen.set(false);
   }
 
   protected toggleMaximized(): void {
@@ -906,7 +1037,7 @@ export class ChatComposer {
     this.resizeStartHeight =
       this.manualHeight() ??
       this.editorRef()?.currentHeight() ??
-      MIN_EDITOR_HEIGHT;
+      this.minEditorHeight();
   }
 
   protected resetResize(): void {
@@ -921,7 +1052,10 @@ export class ChatComposer {
     const maxHeight = Math.max(240, Math.round(window.innerHeight * 0.65));
     const next = Math.min(
       maxHeight,
-      Math.max(MIN_EDITOR_HEIGHT, Math.round(this.resizeStartHeight + deltaY)),
+      Math.max(
+        this.minEditorHeight(),
+        Math.round(this.resizeStartHeight + deltaY),
+      ),
     );
     this.manualHeight.set(next);
   }

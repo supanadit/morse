@@ -1,6 +1,8 @@
 /* Every selector is scoped under app-code-viewer (ViewEncapsulation.None). */
 
 app-code-viewer {
+  container-type: inline-size;
+  container-name: codeviewer;
   display: flex;
   position: relative;
   flex: 1;
@@ -308,4 +310,50 @@ app-code-viewer .cv-band-actions.pane-left {
   right: auto;
   left: calc(50% - 12px);
   transform: translate(-100%, -50%);
+}
+
+@container codeviewer (max-width: 640px) {
+  app-code-viewer .cv-panes.split {
+    flex-direction: column;
+  }
+
+  app-code-viewer .cv-panes.split .cv-host {
+    flex: 1 1 50%;
+    height: auto;
+    min-height: 0;
+  }
+
+  app-code-viewer .cv-panes.split .cv-host + .cv-host {
+    border-left: 0;
+    border-top: 1px solid var(--border-strong);
+  }
+
+  app-code-viewer .cv-band-actions.pane-left {
+    left: auto;
+    right: 12px;
+    transform: translateY(-50%);
+  }
+}
+
+@container codeviewer (max-width: 600px) {
+  app-code-viewer {
+    --cv-number-width: 34px;
+    --cv-fold-width: 12px;
+    --cv-line-pad: 8px;
+  }
+
+  app-code-viewer .cv-host .cm-search {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 6px 8px;
+  }
+}
+
+/* Touch devices have no hover, so keep visible pin actions tappable. */
+@media (pointer: coarse) {
+  app-code-viewer .cv-band-actions:not([data-offscreen]) {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }

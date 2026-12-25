@@ -647,3 +647,132 @@ body,
     scrollbar-color: rgb(255 255 255 / 18%) transparent !important;
   }
 }
+
+/* Responsive shell overrides (kept global to stay within app.css component style budget) */
+@media (min-width: 681px) {
+  app-root .workbench .topbar {
+    height: calc(var(--morse-toolbar-height) + 4px);
+    padding: 2px 10px;
+  }
+}
+
+app-root .workbench .command-icon {
+  display: none;
+  flex-shrink: 0;
+}
+
+app-root .workbench .floating-dock:has(.sheet-open),
+app-root .workbench .floating-dock:has(.maximized) {
+  z-index: 120;
+}
+
+app-root .workbench .status-toggle-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+app-root .workbench .right-sidebar-pane.drawer {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  z-index: 40;
+  width: min(88%, 320px);
+  height: 100dvh;
+  min-width: 0;
+  max-width: 340px;
+  box-shadow: -8px 0 28px rgb(0 0 0 / 45%);
+}
+
+@media (max-width: 680px) {
+  app-root .workbench .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    height: max(var(--morse-toolbar-height), 38px);
+    padding: 0 8px;
+  }
+
+  app-root .workbench .topbar-left {
+    flex-shrink: 0;
+    gap: 6px;
+  }
+
+  app-root .workbench .topbar-right {
+    flex-shrink: 0;
+    gap: 2px;
+  }
+
+  app-root .workbench .command-trigger {
+    margin-left: auto;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    justify-content: center;
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+
+  app-root .workbench .command-trigger:hover {
+    background: var(--surface-hover);
+    border-color: transparent;
+    color: var(--text-primary);
+  }
+
+  app-root .workbench .command-icon {
+    display: block;
+  }
+
+  app-root .workbench .command-placeholder,
+  app-root .workbench .command-trigger .kbd {
+    display: none;
+  }
+
+  app-root .workbench .transcript {
+    padding: 12px 12px 216px;
+  }
+
+  app-root .workbench app-turn-minimap {
+    display: none;
+  }
+
+  app-root .workbench .error-banner,
+  app-root .workbench .subagent-readonly-bar {
+    width: calc(100% - 20px);
+    transform: none;
+  }
+
+  app-root .workbench .statusbar {
+    padding: 0 8px;
+    gap: 8px;
+    overflow: hidden;
+  }
+
+  app-root .workbench .status-cwd-sep,
+  app-root .workbench .status-cwd,
+  app-root .workbench .status-sessions-sep,
+  app-root .workbench .status-sessions {
+    display: none;
+  }
+}
+
+@media (max-width: 420px) {
+  app-root .workbench .status-engine {
+    max-width: 120px;
+  }
+}
+
+@media (pointer: coarse) {
+  app-root .workbench .chrome-btn,
+  app-root .workbench .command-trigger {
+    min-width: 34px;
+    height: 34px;
+  }
+
+  app-root .workbench .chrome-git-btn {
+    padding: 0 8px;
+  }
+}

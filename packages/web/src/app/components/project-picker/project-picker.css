@@ -161,6 +161,14 @@
   color: var(--text-muted);
 }
 
+.project-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
 .project-name {
   flex: 0 1 auto;
   min-width: 0;
@@ -274,4 +282,100 @@
 .btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+  .picker-backdrop {
+    place-items: stretch;
+    padding: 0;
+  }
+
+  .picker-card {
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .modal-head {
+    padding: max(12px, env(safe-area-inset-top)) 14px 12px;
+  }
+
+  .icon-btn {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+  }
+
+  .search input,
+  .path-row input {
+    height: 34px;
+  }
+
+  .roots {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .roots::-webkit-scrollbar {
+    display: none;
+  }
+
+  .chip {
+    flex-shrink: 0;
+    padding: 5px 11px;
+  }
+
+  .listing {
+    min-height: 0;
+    padding: 6px 8px;
+  }
+
+  .project-row,
+  .row {
+    padding: 9px 10px;
+    gap: 10px;
+  }
+
+  .project-info {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+  }
+
+  .project-path {
+    font-size: 11px;
+  }
+
+  .modal-foot {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 14px max(12px, env(safe-area-inset-bottom));
+  }
+
+  .foot-note {
+    display: none;
+  }
+
+  .selected {
+    flex: none;
+    width: 100%;
+  }
+
+  .actions {
+    width: 100%;
+  }
+
+  .actions .btn {
+    flex: 1;
+    height: 36px;
+  }
 }

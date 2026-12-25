@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   HostListener,
   computed,
   effect,
@@ -62,6 +63,7 @@ const MAX_TREE_WIDTH = 380;
 const DEFAULT_DETAILS_WIDTH = 330;
 const MIN_DETAILS_WIDTH = 220;
 const MAX_DETAILS_WIDTH = 560;
+const COMPACT_CONTAINER_WIDTH = 720;
 
 /**
  * OpenIDEA / JetBrains-inspired 3-pane Git Log panel:
@@ -83,8 +85,21 @@ export class GitLog {
 
   protected readonly store = inject(GitLogService);
   protected readonly gitRepos = inject(GitReposService);
+  private readonly hostRef = inject(ElementRef<HTMLElement>);
 
   protected readonly rowHeight = ROW_HEIGHT;
+  protected readonly isCompact = signal(
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(`(max-width: ${COMPACT_CONTAINER_WIDTH}px)`).matches
+      : false,
+  );
+  protected readonly branchesDrawerOpen = signal(false);
+  protected readonly detailsDrawerOpen = signal(false);
+  protected readonly activeRefLabel = computed(() => {
+    const ref = this.store.activeRef();
+    if (ref === '--all') return 'All';
+    return ref.split('/').pop() || ref;
+  });
   protected readonly branchFilter = signal('');
   protected readonly query = signal('');
   protected readonly author = signal('');
@@ -183,6 +198,28 @@ export class GitLog {
   });
 
   constructor() {
+    effect((onCleanup) => {
+      const hostEl = this.hostRef.nativeElement;
+      if (typeof ResizeObserver === 'undefined') return;
+      const syncCompact = () => {
+        const width = hostEl.getBoundingClientRect().width;
+        if (width > 0) {
+          const next = width <= COMPACT_CONTAINER_WIDTH;
+          if (this.isCompact() !== next) {
+            this.isCompact.set(next);
+            if (!next) {
+              this.branchesDrawerOpen.set(false);
+              this.detailsDrawerOpen.set(false);
+            }
+          }
+        }
+      };
+      syncCompact();
+      const observer = new ResizeObserver(() => syncCompact());
+      observer.observe(hostEl);
+      onCleanup(() => observer.disconnect());
+    });
+
     effect(() => {
       const dir = this.cwd();
       untracked(() => {
@@ -245,6 +282,32 @@ export class GitLog {
 
   protected selectRef(ref: string): void {
     void this.store.selectRef(ref);
+    if (this.isCompact()) {
+      this.branchesDrawerOpen.set(false);
+    }
+  }
+
+  protected toggleBranchesDrawer(): void {
+    const next = !this.branchesDrawerOpen();
+    this.branchesDrawerOpen.set(next);
+    if (next) {
+      this.detailsDrawerOpen.set(false);
+    }
+  }
+
+  protected closeDrawers(): void {
+    this.branchesDrawerOpen.set(false);
+    this.detailsDrawerOpen.set(false);
+  }
+
+  @HostListener('document:keydown.escape')
+  protected onEscape(): void {
+    if (
+      this.isCompact() &&
+      (this.branchesDrawerOpen() || this.detailsDrawerOpen())
+    ) {
+      this.closeDrawers();
+    }
   }
 
   protected toggleBranchFolder(key: string): void {
@@ -262,6 +325,10 @@ export class GitLog {
 
   protected selectCommit(commit: GitCommit): void {
     this.store.selectCommit(commit.hash);
+    if (this.isCompact()) {
+      this.detailsDrawerOpen.set(true);
+      this.branchesDrawerOpen.set(false);
+    }
   }
 
   protected selectParentCommit(parentHash: string): void {
@@ -271,7 +338,10 @@ export class GitLog {
   }
 
   protected closeDetails(): void {
-    this.store.selectCommit(null);
+    this.detailsDrawerOpen.set(false);
+    if (!this.isCompact()) {
+      this.store.selectCommit(null);
+    }
   }
 
   protected onCommitsScroll(event: Event): void {

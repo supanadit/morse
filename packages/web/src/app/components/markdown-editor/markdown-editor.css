@@ -14,7 +14,7 @@
 .editor-surface {
   position: relative;
   width: 100%;
-  min-height: 48px;
+  min-height: 32px;
   overflow: hidden;
 }
 
@@ -257,4 +257,12 @@
 :host ::ng-deep .cm-command {
   color: #c4b5fd;
   font-weight: 600;
+}
+
+/* Keep 16px only on iOS Safari to prevent auto-zoom on focus without bloating fonts elsewhere. */
+@supports (-webkit-touch-callout: none) {
+  .md-mirror,
+  .md-editor-input {
+    font-size: max(16px, var(--me-font-size, 13px));
+  }
 }

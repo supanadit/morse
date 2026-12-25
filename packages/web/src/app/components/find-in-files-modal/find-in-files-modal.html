@@ -2,6 +2,7 @@
   <div
     class="fif-card"
     [class.resizing]="resizingSplit()"
+    [class.has-selection]="activeRow() !== undefined"
     role="dialog"
     aria-modal="true"
     aria-label="Find in Files"
@@ -18,7 +19,7 @@
         }
       </div>
 
-      <div class="fif-header-right">
+      <div class="fif-mask-controls">
         <label class="fif-mask-toggle" [title]="'File mask (' + altLabel + 'M)'">
           <input
             type="checkbox"
@@ -64,7 +65,9 @@
             </div>
           }
         </div>
+      </div>
 
+      <div class="fif-header-actions">
         <button
           type="button"
           class="fif-icon-btn"
@@ -237,7 +240,7 @@
         #resultsList
         id="fif-results-list"
         class="fif-results"
-        [style.flexBasis]="resultsFlexPercent()"
+        [style.--fif-results-basis]="resultsFlexPercent()"
         role="listbox"
         aria-label="Search results"
       >
@@ -279,7 +282,7 @@
         (dblclick)="resetSplitRatio()"
       ></div>
 
-      <div class="fif-preview" [style.flexBasis]="previewFlexPercent()">
+      <div class="fif-preview" [style.--fif-preview-basis]="previewFlexPercent()">
         <div class="fif-preview-header">
           @if (activeRow(); as row) {
             <app-file-icon [kind]="activeIcon()" />

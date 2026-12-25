@@ -169,6 +169,7 @@ const STORAGE_GIT_LOG_HEIGHT_KEY = 'morse.v2.gitLogHeight';
 const DEFAULT_GIT_LOG_HEIGHT = 310;
 const MIN_GIT_LOG_HEIGHT = 170;
 const MAX_GIT_LOG_HEIGHT = 680;
+const COMPACT_VIEWPORT_MEDIA = '(max-width: 900px)';
 const DRAFT_TAB_PREFIX = 'draft:';
 const PENDING_SESSION_PREFIX = 'pending:';
 const OPTIMISTIC_USER_PREFIX = 'optimistic-user-';
@@ -413,10 +414,36 @@ export class App implements OnInit, OnDestroy {
   protected readonly liveSelection = signal<EditorSelectionPayload | null>(null);
   private dismissedSelectionKey: string | null = null;
 
-  protected readonly sidebarOpen = signal(!this.vscode.isVsCode);
+  private compactMediaQuery: MediaQueryList | null = null;
+  private readonly onCompactMediaChange = (event: MediaQueryListEvent) => {
+    const compact = event.matches;
+    this.isCompactViewport.set(compact);
+    if (compact) {
+      this.sidebarOpen.set(false);
+      this.rightPanel.set(null);
+    }
+  };
+
+  protected readonly isCompactViewport = signal(
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(COMPACT_VIEWPORT_MEDIA).matches
+      : false,
+  );
+  protected readonly useSidebarDrawer = computed(
+    () => this.isVsCode || this.isCompactViewport(),
+  );
+  protected readonly useRightPanelDrawer = computed(() =>
+    this.isCompactViewport(),
+  );
+
+  protected readonly sidebarOpen = signal(
+    !this.vscode.isVsCode && !this.isCompactViewport(),
+  );
   protected readonly sidebarWidth = signal(readStoredSidebarWidth());
   protected readonly rightPanel = signal<RightPanelMode>(
-    this.vscode.isVsCode ? null : readStoredRightPanel(),
+    this.vscode.isVsCode || this.isCompactViewport()
+      ? null
+      : readStoredRightPanel(),
   );
   protected readonly gitPanelOpen = computed(() => this.rightPanel() === 'git');
   protected readonly filesPanelOpen = computed(
@@ -935,7 +962,12 @@ export class App implements OnInit, OnDestroy {
       this.closeImagePreview();
       return;
     }
-    if (this.isVsCode && this.sidebarOpen()) {
+    if (this.useRightPanelDrawer() && this.rightPanel()) {
+      event.preventDefault();
+      this.rightPanel.set(null);
+      return;
+    }
+    if (this.useSidebarDrawer() && this.sidebarOpen()) {
       event.preventDefault();
       this.closeSidebarDrawer();
     }
@@ -1373,6 +1405,21 @@ export class App implements OnInit, OnDestroy {
   }
 
   async ngOnInit(): Promise<void> {
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function'
+    ) {
+      this.compactMediaQuery = window.matchMedia(COMPACT_VIEWPORT_MEDIA);
+      this.isCompactViewport.set(this.compactMediaQuery.matches);
+      if (this.compactMediaQuery.matches) {
+        this.sidebarOpen.set(false);
+        this.rightPanel.set(null);
+      }
+      this.compactMediaQuery.addEventListener(
+        'change',
+        this.onCompactMediaChange,
+      );
+    }
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.streamWatchdogTimer = setInterval(() => {
       if (
@@ -1488,6 +1535,11 @@ export class App implements OnInit, OnDestroy {
       dispose();
     }
     this.vscodeDisposables.length = 0;
+    this.compactMediaQuery?.removeEventListener(
+      'change',
+      this.onCompactMediaChange,
+    );
+    this.compactMediaQuery = null;
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     if (this.streamWatchdogTimer !== null) {
       clearInterval(this.streamWatchdogTimer);
@@ -1507,14 +1559,27 @@ export class App implements OnInit, OnDestroy {
 
   protected toggleSidebar(): void {
     if (this.isEmbeddedTab()) return;
-    this.sidebarOpen.update((v) => !v);
+    this.sidebarOpen.update((open) => {
+      const next = !open;
+      if (next && this.useRightPanelDrawer()) {
+        this.rightPanel.set(null);
+      }
+      return next;
+    });
   }
 
   protected toggleFilesPanel(): void {
     if (!this.showWebChrome() || !this.hasWorkspaceContext()) return;
     const next: RightPanelMode =
       this.rightPanel() === 'files' ? null : 'files';
-    this.setRightPanel(next);
+    if (next && this.useSidebarDrawer()) {
+      this.sidebarOpen.set(false);
+    }
+    if (this.useRightPanelDrawer()) {
+      this.rightPanel.set(next);
+    } else {
+      this.setRightPanel(next);
+    }
     const cwd = this.activeWorkspaceCwd();
     if (next === 'files' && cwd) {
       void this.workspaceTabs.refreshFilesIndex(cwd);
@@ -1523,11 +1588,23 @@ export class App implements OnInit, OnDestroy {
 
   protected toggleGitPanel(): void {
     if (!this.showWebChrome() || !this.hasWorkspaceContext()) return;
-    this.setRightPanel(this.rightPanel() === 'git' ? null : 'git');
+    const next: RightPanelMode = this.rightPanel() === 'git' ? null : 'git';
+    if (next && this.useSidebarDrawer()) {
+      this.sidebarOpen.set(false);
+    }
+    if (this.useRightPanelDrawer()) {
+      this.rightPanel.set(next);
+    } else {
+      this.setRightPanel(next);
+    }
   }
 
   protected closeRightPanel(): void {
-    this.setRightPanel(null);
+    if (this.useRightPanelDrawer()) {
+      this.rightPanel.set(null);
+    } else {
+      this.setRightPanel(null);
+    }
   }
 
   private setRightPanel(panel: RightPanelMode): void {
@@ -1547,7 +1624,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected closeSidebarDrawer(): void {
-    if (this.isVsCode) {
+    if (this.useSidebarDrawer()) {
       this.sidebarOpen.set(false);
     }
   }
@@ -2180,7 +2257,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected async onSelectSession(id: string, force = false): Promise<void> {
-    if (this.isVsCode) {
+    if (this.useSidebarDrawer()) {
       this.sidebarOpen.set(false);
     }
     const prevSessionId = this.activeSession()?.id;

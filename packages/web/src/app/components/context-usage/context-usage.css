@@ -297,3 +297,18 @@ section h4 {
   margin-top: 6px;
   color: var(--danger);
 }
+
+@container composer (max-width: 480px) {
+  .panel {
+    width: min(320px, calc(100cqi - 24px));
+    max-width: calc(100cqi - 24px);
+    max-height: 68dvh;
+  }
+}
+
+@media (max-width: 600px) {
+  .panel {
+    max-width: calc(100vw - 32px);
+    max-height: 68dvh;
+  }
+}
