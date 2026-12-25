@@ -104,4 +104,27 @@ describe('ContextUsage', () => {
 
     expect(el.querySelector('.quota-section')).toBeNull();
   });
+
+  it('closes on pointerdown outside the component and stays open on inside clicks', () => {
+    const opened: boolean[] = [];
+    const fixture = TestBed.createComponent(ContextUsage);
+    fixture.componentInstance.openChange.subscribe((v) => opened.push(v));
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('button.mini') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('.panel')).not.toBeNull();
+
+    el.querySelector('.panel')!.dispatchEvent(
+      new Event('pointerdown', { bubbles: true }),
+    );
+    fixture.detectChanges();
+    expect(el.querySelector('.panel')).not.toBeNull();
+
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    fixture.detectChanges();
+    expect(el.querySelector('.panel')).toBeNull();
+    expect(opened).toEqual([true, false]);
+  });
 });

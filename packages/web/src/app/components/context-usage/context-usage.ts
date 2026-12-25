@@ -1,8 +1,10 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   HostListener,
   computed,
+  inject,
   input,
   output,
   signal,
@@ -20,6 +22,8 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ContextUsage {
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+
   readonly usage = input<SessionUsage | undefined>(undefined);
   readonly modelLabel = input<string | undefined>(undefined);
   readonly modelContextWindow = input<number | undefined>(undefined);
@@ -175,6 +179,16 @@ export class ContextUsage {
       this.open.set(false);
       this.openChange.emit(false);
     }
+  }
+
+  @HostListener('document:pointerdown', ['$event'])
+  protected onDocumentPointerDown(event: PointerEvent): void {
+    if (!this.open()) return;
+    const target = event.target;
+    if (target instanceof Node && this.host.nativeElement.contains(target)) {
+      return;
+    }
+    this.close();
   }
 
   @HostListener('document:keydown.escape')
