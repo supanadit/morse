@@ -266,6 +266,10 @@ export class OmpNative extends EngineNative {
         env: context.env,
         timeout: OMP_CLI_TIMEOUT_MS,
         maxBuffer: OMP_CLI_MAX_BUFFER_BYTES,
+        windowsHide: true,
+        ...(process.platform === 'win32' && /\.(cmd|bat)$/i.test(context.command)
+          ? { shell: true }
+          : {}),
       },
     );
     return parseOmpUsageOutput(stdout);
@@ -281,6 +285,10 @@ export class OmpNative extends EngineNative {
         env: context.env,
         timeout: OMP_CLI_TIMEOUT_MS,
         maxBuffer: OMP_CLI_MAX_BUFFER_BYTES,
+        windowsHide: true,
+        ...(process.platform === 'win32' && /\.(cmd|bat)$/i.test(context.command)
+          ? { shell: true }
+          : {}),
       },
     );
     return parseOmpModelsOutput(stdout);

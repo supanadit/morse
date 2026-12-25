@@ -139,7 +139,15 @@ export async function fetchOpenCodeQuota(
   const env = options.env ?? process.env;
   const command = options.command ?? 'opencode';
   const execFn: OpenCodeQuotaExec =
-    options.execFileFn ?? ((file, args, opts) => execFileAsync(file, args, opts));
+    options.execFileFn ??
+    ((file, args, opts) =>
+      execFileAsync(file, args, {
+        ...opts,
+        windowsHide: true,
+        ...(process.platform === 'win32' && /\.(cmd|bat)$/i.test(file)
+          ? { shell: true }
+          : {}),
+      }));
 
   let apiResponded = false;
   try {

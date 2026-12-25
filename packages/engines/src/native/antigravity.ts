@@ -177,6 +177,10 @@ export class AntigravityNative extends EngineNative {
         env: context.env,
         timeout: QUOTA_TIMEOUT_MS,
         maxBuffer: QUOTA_MAX_BUFFER_BYTES,
+        windowsHide: true,
+        ...(process.platform === 'win32' && /\.(cmd|bat)$/i.test(context.command)
+          ? { shell: true }
+          : {}),
       },
     );
     return parseAntigravityQuotaOutput(stdout);

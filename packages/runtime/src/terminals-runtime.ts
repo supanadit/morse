@@ -282,6 +282,7 @@ export class TerminalsRuntime {
       ['-u', '-c', PYTHON_PTY_BRIDGE, String(cols), String(rows), cwd, ...cmdArgs],
       {
         stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
         env: {
           ...process.env,
           ...(this.envProvider?.() ?? {}),
