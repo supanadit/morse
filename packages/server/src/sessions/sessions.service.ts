@@ -239,15 +239,41 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
   }
 
   streamEvents(id: string): Observable<MessageEvent> {
-    return wrapRuntimeSync(() => {
-      const subject = new Subject<MessageEvent>();
-      const unsubscribe = this.runtime.subscribeSessionEvents(id, (event) => {
-        subject.next({ type: event.type, data: event.data as string | object });
-      });
+    if (this.runtime.hasHotSession(id)) {
       return this.withHeartbeat(
-        subject.asObservable().pipe(finalize(() => unsubscribe())),
+        this.fromRuntimeSubscription((listener) =>
+          this.runtime.subscribeSessionEvents(id, listener),
+        ),
       );
+    }
+
+    const stream$ = new Observable<MessageEvent>((subscriber) => {
+      let disposed = false;
+      let unsubscribe: (() => void) | undefined;
+
+      void wrapRuntimeAsync(() => this.runtime.warmSession(id))
+        .then(() => {
+          if (disposed) return;
+          unsubscribe = this.runtime.subscribeSessionEvents(id, (event) => {
+            subscriber.next({
+              type: event.type,
+              data: event.data as string | object,
+            });
+          });
+        })
+        .catch((error: unknown) => {
+          if (!disposed) {
+            subscriber.error(error);
+          }
+        });
+
+      return () => {
+        disposed = true;
+        unsubscribe?.();
+      };
     });
+
+    return this.withHeartbeat(stream$);
   }
 
   onModuleDestroy(): Promise<void> {

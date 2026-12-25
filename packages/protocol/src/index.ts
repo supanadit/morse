@@ -1,16 +1,3 @@
-export interface ClientMessage {
-  type: string;
-}
-
-export interface HostEvent {
-  type: string;
-}
-
-export interface HostTransport {
-  send(message: ClientMessage): void;
-  onEvent(handler: (event: HostEvent) => void): () => void;
-}
-
 export interface PromptMediaCapabilities {
   image?: boolean;
   audio?: boolean;
@@ -24,7 +11,6 @@ export interface EngineCapabilitiesDto {
   resume: boolean;
   messageEdit: boolean;
   messageFork: boolean;
-  multiPhase: boolean;
   quota?: boolean;
   tui?: boolean;
   nativeCompact?: boolean;
@@ -283,6 +269,7 @@ export interface SessionDetail extends SessionSummary {
   turns?: SessionTurnSummary[];
   segments?: SessionSegmentSummary[];
   usage?: SessionUsage;
+  activity?: SessionActivity;
   models?: ModelOption[];
   currentModelId?: string;
   modes?: ModelOption[];

@@ -54,7 +54,6 @@ class FakeEngine extends Engine {
     resume: true,
     messageEdit: false,
     messageFork: false,
-    multiPhase: false,
   };
 
   listedSessions: EngineSessionSummary[] = [];
@@ -493,7 +492,6 @@ describe('SessionsService', () => {
         resume: true,
         messageEdit: false,
         messageFork: false,
-        multiPhase: false,
         promptMedia: { image: true, audio: false, video: false },
       };
     }
@@ -815,7 +813,6 @@ describe('SessionsService', () => {
         resume: true,
         messageEdit: false,
         messageFork: true,
-        multiPhase: false,
       };
       forkCalls: Array<{ sessionId: string; messageId?: string }> = [];
 
@@ -867,7 +864,6 @@ describe('SessionsService', () => {
         resume: true,
         messageEdit: true,
         messageFork: true,
-        multiPhase: false,
       };
 
       override async revertSession(
@@ -924,7 +920,6 @@ describe('SessionsService', () => {
         resume: true,
         messageEdit: true,
         messageFork: true,
-        multiPhase: false,
       };
 
       override async readHistory() {
@@ -985,7 +980,6 @@ describe('SessionsService', () => {
         resume: true,
         messageEdit: false,
         messageFork: true,
-        multiPhase: false,
       };
     }
 
@@ -1184,7 +1178,6 @@ describe('SessionsService', () => {
         resume: true,
         messageEdit: false,
         messageFork: false,
-        multiPhase: false,
       };
       listedSessions: EngineSessionSummary[] = [];
 
@@ -1513,7 +1506,6 @@ describe('SessionsService', () => {
         resume: true,
         messageEdit: false,
         messageFork: true,
-        multiPhase: false,
         nativeCompact: true,
       };
       async start(): Promise<void> {}
@@ -1604,5 +1596,150 @@ describe('SessionsService', () => {
     expect(pi2Prompts[0]).toContain('<!-- morse:handoff-context:start -->');
     expect(pi2Prompts[0]).toContain('Compacted via relay');
     expect(pi2Prompts[0]).toContain('Third task');
+  });
+
+  it('warms a cold persisted session on streamEvents and replays active activity to late SSE subscribers', async () => {
+    let releasePrompt: (() => void) | undefined;
+    class SlowFakeSession extends FakeSession {
+      override async prompt(text: string): Promise<void> {
+        this.emit({
+          type: 'session/update',
+          sessionId: this.id,
+          payload: { sessionUpdate: 'agent_thought_chunk', text: `Thinking about ${text}` },
+        });
+        await new Promise<void>((resolve) => {
+          releasePrompt = resolve;
+        });
+      }
+    }
+    class SlowFakeEngine extends FakeEngine {
+      override async createSession(
+        options: EngineSessionOptions,
+      ): Promise<EngineSession> {
+        return new SlowFakeSession('slow-1', options.cwd, this);
+      }
+      override async loadSession(
+        sessionId: string,
+        cwd: string,
+      ): Promise<EngineSession> {
+        return new SlowFakeSession(sessionId, cwd, this);
+      }
+    }
+
+    const store = new InMemorySessionStore();
+    const coldId = deriveSessionId({ engine: 'fake', sessionId: 'cold-1' });
+    await store.write({
+      version: 2,
+      id: coldId,
+      title: 'Cold session',
+      cwd: '/tmp/workspace',
+      engineRef: { engine: 'fake', sessionId: 'cold-1' },
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      messageCount: 0,
+    });
+
+    const service = new SessionsService(
+      createFakeEnginesService(new SlowFakeEngine()),
+      store,
+    );
+
+    // Subscribing to a cold persisted session warms it instead of throwing 404.
+    const coldEvents: string[] = [];
+    const coldSub = service.streamEvents(coldId).subscribe((ev) => {
+      if (ev.type) coldEvents.push(ev.type);
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    await service.sendPrompt(coldId, { text: 'Warm me up' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(coldEvents).toContain('session/activity');
+
+    // A second late SSE subscriber attaching mid-turn receives the live activity snapshot immediately,
+    // and getSession also includes the current live activity.
+    const detail = await service.getSession(coldId);
+    expect(detail.streaming).toBe(true);
+    expect(detail.activity?.status).toBe('thinking');
+
+    const lateEvent = await firstValueFrom(service.streamEvents(coldId));
+    expect(lateEvent.type).toBe('session/activity');
+    expect(lateEvent.data).toMatchObject({
+      sessionId: coldId,
+      status: 'thinking',
+    });
+
+    releasePrompt?.();
+    await new Promise((r) => setTimeout(r, 20));
+    coldSub.unsubscribe();
+    await service.onModuleDestroy();
+  });
+
+  it('reconciles engines in parallel using zero-boot listNativeSessions when available', async () => {
+    let startCalls = 0;
+    let acpListCalls = 0;
+
+    class NativeListEngine extends FakeEngine {
+      override readonly id = 'native-fast';
+      override async start(): Promise<void> {
+        startCalls += 1;
+      }
+      override async listNativeSessions(): Promise<EngineSessionSummary[]> {
+        return [
+          {
+            sessionId: 'tui-sess-1',
+            cwd: '/tmp/tui-project',
+            title: 'Started in TUI',
+            updatedAt: '2026-12-25T12:00:00.000Z',
+          },
+        ];
+      }
+      override async listSessions(): Promise<EngineSessionSummary[]> {
+        acpListCalls += 1;
+        return [];
+      }
+    }
+
+    const engine = new NativeListEngine();
+    const store = new InMemorySessionStore();
+    const mockEngines = {
+      listEngines: async () => [
+        {
+          id: engine.id,
+          name: engine.name,
+          transport: engine.transport,
+          available: true,
+          capabilities: engine.capabilities,
+        },
+      ],
+      listEngineSessions: async (id: string) => {
+        expect(id).toBe('native-fast');
+        const fast = await engine.listNativeSessions?.();
+        if (fast !== undefined) return fast;
+        await engine.start();
+        return engine.listSessions();
+      },
+      getOrStartEngine: async () => {
+        await engine.start();
+        return engine;
+      },
+    } as unknown as EnginesService;
+
+    const service = new SessionsService(mockEngines, store);
+    const res = await service.reconcileAllSessions();
+
+    expect(startCalls).toBe(0);
+    expect(acpListCalls).toBe(0);
+    expect(res.engines).toHaveLength(1);
+    expect(res.engines[0]).toMatchObject({
+      engineId: 'native-fast',
+      reported: 1,
+      upserted: 1,
+    });
+    const sessions = await service.listSessions();
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]).toMatchObject({
+      engineId: 'native-fast',
+      cwd: '/tmp/tui-project',
+      title: 'Started in TUI',
+    });
   });
 });

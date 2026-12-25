@@ -123,6 +123,7 @@ interface ManagedSession {
   unsubscribe: () => void;
   streaming: boolean;
   externalStreaming?: boolean;
+  currentActivity?: SessionActivity;
   diskWatchRefCount?: number;
   diskWatchTimer?: ReturnType<typeof setInterval>;
   diskSyncInFlight?: boolean;
@@ -1091,7 +1092,9 @@ export class SessionsRuntime {
         const promptText = trimmed ? `/compact ${trimmed}` : '/compact';
         await engineSession.prompt(promptText);
         if (managed.turnSeq !== myTurn) return;
-        await this.finalizeInPlaceCompaction(managed);
+        await this.finalizeInPlaceCompaction(managed, {
+          fallbackText: `Context compacted via ACP (${engine.name}).`,
+        });
         return;
       } catch (error: unknown) {
         if (managed.turnSeq !== myTurn) return;
@@ -2017,6 +2020,14 @@ export class SessionsRuntime {
     return this.globalEvents$.subscribe(listener);
   }
 
+  hasHotSession(id: string): boolean {
+    return this.sessions.has(id);
+  }
+
+  async warmSession(id: string): Promise<void> {
+    await this.ensureHotSession(id);
+  }
+
   subscribeSessionEvents(
     id: string,
     listener: (event: RuntimeEvent) => void,
@@ -2032,6 +2043,21 @@ export class SessionsRuntime {
     }
     const unsubscribe = managed.events$.subscribe(listener);
     let cleanedUp = false;
+    if (managed.streaming || managed.externalStreaming) {
+      const snapshot: SessionActivity = managed.currentActivity ?? {
+        sessionId: id,
+        status: 'thinking',
+        detail: 'Working...',
+      };
+      queueMicrotask(() => {
+        if (!cleanedUp && (managed.streaming || managed.externalStreaming)) {
+          listener({
+            type: 'session/activity',
+            data: snapshot,
+          });
+        }
+      });
+    }
     return () => {
       if (cleanedUp) return;
       cleanedUp = true;
@@ -2090,35 +2116,53 @@ export class SessionsRuntime {
       }
     }
 
-    for (const info of availableEngines) {
-      try {
-        const engine = await this.enginesService.getOrStartEngine(info.id);
-        const res = await reconcileSessions({
-          engineId: info.id,
-          scan: () => engine.listSessions(),
-          store: this.store,
-          running: runningIds,
-          pruneMissing: false,
-          tombstones: await this.store.tombstones(),
-          continuations: await this.store.continuations?.(),
-        });
+    const scans = await Promise.all(
+      availableEngines.map(async (info) => {
+        try {
+          const reported = this.enginesService.listEngineSessions
+            ? await this.enginesService.listEngineSessions(info.id)
+            : await (
+                await this.enginesService.getOrStartEngine(info.id)
+              ).listSessions();
+          return { engineId: info.id, reported };
+        } catch (error: unknown) {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          this.logger.warn(`Reconcile failed for engine ${info.id}: ${message}`);
+          return { engineId: info.id, error: message };
+        }
+      }),
+    );
+
+    const tombstones = await this.store.tombstones();
+    const continuations = await this.store.continuations?.();
+
+    for (const scan of scans) {
+      if ('error' in scan && scan.error !== undefined) {
         results.push({
-          engineId: info.id,
-          reported: res.reported,
-          upserted: res.upserts.length,
-          removed: res.removals.length,
-        });
-      } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : String(error);
-        this.logger.warn(`Reconcile failed for engine ${info.id}: ${message}`);
-        results.push({
-          engineId: info.id,
+          engineId: scan.engineId,
           reported: 0,
           upserted: 0,
           removed: 0,
-          error: message,
+          error: scan.error,
         });
+        continue;
       }
+      const res = await reconcileSessions({
+        engineId: scan.engineId,
+        scan: async () => scan.reported,
+        store: this.store,
+        running: runningIds,
+        pruneMissing: false,
+        tombstones,
+        continuations,
+      });
+      results.push({
+        engineId: scan.engineId,
+        reported: res.reported,
+        upserted: res.upserts.length,
+        removed: res.removals.length,
+      });
     }
 
     const totalSessions = (await this.store.list()).length;
@@ -2925,6 +2969,10 @@ export class SessionsRuntime {
       turns,
       segments,
       usage,
+      ...(managed.currentActivity &&
+      (managed.streaming || managed.externalStreaming)
+        ? { activity: managed.currentActivity }
+        : {}),
       models: managed.engineSession ? [...managed.engineSession.models] : [],
       currentModelId:
         managed.engineSession?.currentModelId ?? managed.currentModelId,
@@ -2973,6 +3021,8 @@ export class SessionsRuntime {
     managed: ManagedSession,
     activity: SessionActivity,
   ): void {
+    managed.currentActivity =
+      activity.status === 'idle' ? undefined : activity;
     managed.events$.next({
       type: 'session/activity',
       data: activity,
@@ -4121,15 +4171,6 @@ function asNonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim().length > 0
     ? value.trim()
     : undefined;
-}
-
-function extractToolLabel(payload: unknown): string | undefined {
-  if (!payload || typeof payload !== 'object') {
-    return undefined;
-  }
-  const record = payload as Record<string, unknown>;
-  const label = record['title'] ?? record['name'] ?? record['kind'];
-  return typeof label === 'string' && label.trim() ? label.trim() : undefined;
 }
 
 const TURN_ATTACHED_TAG_RE =

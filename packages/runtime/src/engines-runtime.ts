@@ -4,6 +4,8 @@ import type {
   EngineReadHistoryOptions,
   EngineRegistry,
   EngineSessionHistory,
+  EngineSessionListOptions,
+  EngineSessionSummary,
 } from '@morse/core';
 import { CliEngineDiscoveryBatch, createDefaultEngines } from '@morse/engines';
 import type {
@@ -274,6 +276,36 @@ export class EnginesRuntime {
     return this.getTuiActions(engineId).find(
       (action) => action.id === actionId,
     );
+  }
+
+  /**
+   * Tiered session listing for reconcile:
+   * - Tier 1: Zero-boot native local storage scan (`engine.listNativeSessions`)
+   *   when available (OpenCode SQLite, Pi/OMP/Claude/Codex JSONL).
+   * - Tier 2: Start the engine transport and call `engine.listSessions(...)`.
+   */
+  async listEngineSessions(
+    engineId: string,
+    options?: EngineSessionListOptions,
+  ): Promise<EngineSessionSummary[]> {
+    const resolvedId = ENGINE_ID_ALIASES[engineId] ?? engineId;
+    const candidate =
+      this.running.get(resolvedId) ??
+      (this.registry.has(resolvedId)
+        ? this.registry.create(resolvedId)
+        : undefined);
+    if (candidate?.listNativeSessions) {
+      try {
+        const nativeSessions = await candidate.listNativeSessions(options);
+        if (nativeSessions !== undefined) {
+          return nativeSessions;
+        }
+      } catch {
+        // Fall through to live transport listing.
+      }
+    }
+    const engine = await this.getOrStartEngine(resolvedId);
+    return engine.listSessions(options);
   }
 
   async readSessionHistory(
