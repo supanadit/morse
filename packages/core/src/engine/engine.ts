@@ -25,7 +25,6 @@ export interface EngineCapabilities {
   resume: boolean;
   messageEdit: boolean;
   messageFork: boolean;
-  multiPhase: boolean;
   quota?: boolean;
   tui?: boolean;
   /** True when the engine implements a native non-ACP `compactSession(...)` hook. */
@@ -130,6 +129,16 @@ export abstract class Engine implements EngineDescriptor {
   ): Promise<EngineCompactResult | void>;
 
   deleteSession?(sessionId: string): Promise<void>;
+
+  /**
+   * Optional fast-path for listing persisted sessions directly from the
+   * engine's local storage without starting the engine process or calling ACP.
+   * Returns `undefined` when local session listing is unavailable so hosts can
+   * fall back to `start()` + `listSessions(...)`.
+   */
+  listNativeSessions?(
+    options?: EngineSessionListOptions,
+  ): Promise<EngineSessionSummary[] | undefined>;
 
   /**
    * Optional fast-path for reading persisted session history without starting

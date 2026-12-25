@@ -5,13 +5,13 @@ import {
   EngineDiscoveryBatch,
   type DiscoveredEngine,
 } from '@morse/core';
-import { EngineAntigravity } from '../engines/antigravity.js';
-import { EngineClaude } from '../engines/claude.js';
-import { EngineCodex } from '../engines/codex.js';
-import { EngineCommandCode } from '../engines/command-code.js';
-import { EngineOmp } from '../engines/omp.js';
-import { EngineOpenCode } from '../engines/opencode.js';
-import { EnginePi } from '../engines/pi.js';
+import { EngineAntigravity } from '../acp/antigravity.js';
+import { EngineClaude } from '../acp/claude.js';
+import { EngineCodex } from '../acp/codex.js';
+import { EngineCommandCode } from '../acp/command-code.js';
+import { EngineOmp } from '../acp/omp.js';
+import { EngineOpenCode } from '../acp/opencode.js';
+import { EnginePi } from '../acp/pi.js';
 import { CliProbe, type CliProbeOptions } from './cli-probe.js';
 
 export const DEFAULT_CLI_ENGINES: readonly Engine[] = [

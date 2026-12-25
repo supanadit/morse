@@ -1,6 +1,4 @@
-import type { ClientMessage, HostEvent } from '@morse/protocol';
-
-export { EngineCLI } from './engine/cli-engine.js';
+export { EngineCLI } from './engine/engine-cli.js';
 export {
   EngineDiscovery,
   EngineDiscoveryBatch,
@@ -67,8 +65,3 @@ export {
   InMemorySessionStore,
   type SessionStore,
 } from './session/store.js';
-
-export interface HostRuntime {
-  handleMessage(message: ClientMessage): void | Promise<void>;
-  onEvent(handler: (event: HostEvent) => void): () => void;
-}

@@ -302,16 +302,12 @@ describe('CliEngineDiscoveryBatch', () => {
 
     expect(opencode.capabilities.messageFork).toBe(true);
     expect(opencode.capabilities.messageEdit).toBe(true);
-    expect(opencode.capabilities.multiPhase).toBe(true);
     expect(agy.capabilities.messageFork).toBe(true);
     expect(agy.capabilities.messageEdit).toBe(false);
-    expect(agy.capabilities.multiPhase).toBe(true);
     expect(pi.capabilities.messageFork).toBe(true);
     expect(pi.capabilities.messageEdit).toBe(false);
-    expect(pi.capabilities.multiPhase).toBe(false);
     expect(omp.capabilities.messageFork).toBe(true);
     expect(omp.capabilities.messageEdit).toBe(false);
-    expect(omp.capabilities.multiPhase).toBe(true);
     expect(omp.capabilities.promptMedia).toEqual({
       image: true,
       audio: false,
@@ -319,7 +315,6 @@ describe('CliEngineDiscoveryBatch', () => {
     });
     expect(commandCode.capabilities.messageFork).toBe(false);
     expect(commandCode.capabilities.messageEdit).toBe(false);
-    expect(commandCode.capabilities.multiPhase).toBe(true);
     expect(commandCode.capabilities.promptMedia).toEqual({
       image: true,
       audio: false,
@@ -329,7 +324,6 @@ describe('CliEngineDiscoveryBatch', () => {
     expect(codex.capabilities.models).toBe(true);
     expect(codex.capabilities.messageFork).toBe(true);
     expect(codex.capabilities.messageEdit).toBe(false);
-    expect(codex.capabilities.multiPhase).toBe(true);
     expect(codex.capabilities.tui).toBe(true);
     expect(codex.capabilities.promptMedia).toEqual({
       image: true,
@@ -345,7 +339,6 @@ describe('CliEngineDiscoveryBatch', () => {
     expect(claude.capabilities.models).toBe(true);
     expect(claude.capabilities.messageFork).toBe(true);
     expect(claude.capabilities.messageEdit).toBe(false);
-    expect(claude.capabilities.multiPhase).toBe(true);
     expect(claude.capabilities.tui).toBe(true);
     expect(claude.capabilities.promptMedia).toEqual({
       image: true,
