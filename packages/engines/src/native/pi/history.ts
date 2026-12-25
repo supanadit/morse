@@ -15,6 +15,13 @@ import type {
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveHomeDir, type EngineModelMetadata } from '../adapter.js';
+import {
+  JsonlSummaryCache,
+  readJsonlHead,
+  readJsonlTail,
+} from '../jsonl-head.js';
+
+const piSummaryCache = new JsonlSummaryCache<EngineSessionSummary | undefined>();
 
 export function readPiSessionHistory(
   sessionId: string,
@@ -499,15 +506,23 @@ function readPiSessionSummary(
   filePath: string,
   fileName: string,
 ): EngineSessionSummary | undefined {
-  try {
-    const raw = readFileSync(filePath, 'utf8');
-    const lines = raw.split('\n');
-    let sessionId: string | undefined;
-    let cwd = '';
-    let title: string | undefined;
-    let parentSessionId: string | undefined;
-    let updatedAt: string | undefined;
+  const cached = piSummaryCache.get(filePath);
+  if (cached.hit) {
+    return cached.value;
+  }
 
+  const head = readJsonlHead(filePath);
+  if (!head) {
+    return undefined;
+  }
+
+  let sessionId: string | undefined;
+  let cwd = '';
+  let title: string | undefined;
+  let parentSessionId: string | undefined;
+  let updatedAt: string | undefined;
+
+  const inspectLines = (lines: readonly string[], allowFirstUserTitle: boolean) => {
     for (const line of lines) {
       if (!line.trim()) continue;
       let record: Record<string, unknown>;
@@ -533,7 +548,7 @@ function readPiSessionSummary(
         if (name) title = name;
         continue;
       }
-      if (!title && type === 'message') {
+      if (allowFirstUserTitle && !title && type === 'message') {
         const msg = record['message'] as Record<string, unknown> | undefined;
         if (msg?.['role'] === 'user') {
           const text = extractText(msg['content']);
@@ -541,26 +556,32 @@ function readPiSessionSummary(
         }
       }
     }
+  };
 
-    if (!sessionId) {
-      const underscore = fileName.lastIndexOf('_');
-      const stem = fileName.slice(0, -'.jsonl'.length);
-      sessionId = underscore !== -1 ? stem.slice(underscore + 1) : stem;
-    }
-    if (!updatedAt) {
-      updatedAt = new Date(statSync(filePath).mtimeMs).toISOString();
-    }
-
-    return {
-      sessionId,
-      cwd,
-      ...(title ? { title } : {}),
-      ...(updatedAt ? { updatedAt } : {}),
-      ...(parentSessionId ? { parentSessionId, origin: 'fork' as const } : {}),
-    };
-  } catch {
-    return undefined;
+  inspectLines(head.lines, true);
+  if (head.truncated) {
+    // Check only the bounded tail for any late `session_info` rename or final timestamp.
+    inspectLines(readJsonlTail(filePath, head.size), false);
   }
+
+  if (!sessionId) {
+    const underscore = fileName.lastIndexOf('_');
+    const stem = fileName.slice(0, -'.jsonl'.length);
+    sessionId = underscore !== -1 ? stem.slice(underscore + 1) : stem;
+  }
+  if (!updatedAt) {
+    updatedAt = new Date(head.mtimeMs).toISOString();
+  }
+
+  const summary: EngineSessionSummary = {
+    sessionId,
+    cwd,
+    ...(title ? { title } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
+    ...(parentSessionId ? { parentSessionId, origin: 'fork' as const } : {}),
+  };
+  piSummaryCache.set(filePath, head.mtimeMs, head.size, summary);
+  return summary;
 }
 
 function extractImageAttachments(content: unknown): PromptAttachment[] {

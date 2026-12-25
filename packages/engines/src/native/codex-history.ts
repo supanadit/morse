@@ -7,9 +7,12 @@ import {
   type EngineSessionSummary,
 } from '@morse/core';
 import type { SessionMessage, SessionTraceStep } from '@morse/protocol';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { resolveHomeDir } from './adapter.js';
+import { JsonlSummaryCache, readJsonlHead } from './jsonl-head.js';
+
+const codexSummaryCache = new JsonlSummaryCache<EngineSessionSummary | undefined>();
 
 const MAX_TOOL_OUTPUT_CHARS = 16_000;
 const ROLLOUT_UUID_RE =
@@ -358,14 +361,16 @@ export function readCodexSessionHistory(
 function readCodexSessionSummary(
   filePath: string,
 ): EngineSessionSummary | undefined {
-  let raw: string;
-  let mtimeIso: string | undefined;
-  try {
-    raw = readFileSync(filePath, 'utf8');
-    mtimeIso = statSync(filePath).mtime.toISOString();
-  } catch {
+  const cached = codexSummaryCache.get(filePath);
+  if (cached.hit) {
+    return cached.value;
+  }
+
+  const head = readJsonlHead(filePath);
+  if (!head) {
     return undefined;
   }
+  const mtimeIso = new Date(head.mtimeMs).toISOString();
 
   let sessionId: string | undefined;
   let cwd = '';
@@ -374,7 +379,7 @@ function readCodexSessionSummary(
   let parentSessionId: string | undefined;
   let subagent = false;
 
-  for (const line of raw.split('\n')) {
+  for (const line of head.lines) {
     if (!line.trim()) continue;
     let entry: Record<string, unknown>;
     try {
@@ -438,10 +443,11 @@ function readCodexSessionSummary(
     sessionId = match?.[1];
   }
   if (!sessionId) {
+    codexSummaryCache.set(filePath, head.mtimeMs, head.size, undefined);
     return undefined;
   }
 
-  return {
+  const summary: EngineSessionSummary = {
     sessionId,
     cwd,
     ...(title ? { title } : {}),
@@ -453,6 +459,8 @@ function readCodexSessionSummary(
         }
       : {}),
   };
+  codexSummaryCache.set(filePath, head.mtimeMs, head.size, summary);
+  return summary;
 }
 
 function collectJsonlFiles(dir: string): string[] {

@@ -7,9 +7,16 @@ import {
   type EngineSessionSummary,
 } from '@morse/core';
 import type { SessionMessage, SessionTraceStep } from '@morse/protocol';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveHomeDir } from '../adapter.js';
+import {
+  JsonlSummaryCache,
+  readJsonlHead,
+  readJsonlTail,
+} from '../jsonl-head.js';
+
+const claudeSummaryCache = new JsonlSummaryCache<EngineSessionSummary | undefined>();
 
 export function resolveClaudeConfigDir(
   env: NodeJS.ProcessEnv = process.env,
@@ -264,49 +271,69 @@ function readClaudeSessionSummary(
   filePath: string,
   fileName: string,
 ): EngineSessionSummary | undefined {
-  try {
-    const raw = readFileSync(filePath, 'utf8');
-    let sessionId = fileName.slice(0, -'.jsonl'.length);
-    let cwd = '';
-    let title: string | undefined;
-    let updatedAt: string | undefined;
+  const cached = claudeSummaryCache.get(filePath);
+  if (cached.hit) {
+    return cached.value;
+  }
 
-    for (const line of raw.split('\n')) {
+  const head = readJsonlHead(filePath);
+  if (!head) {
+    return undefined;
+  }
+
+  let sessionId = fileName.slice(0, -'.jsonl'.length);
+  let cwd = '';
+  let title: string | undefined;
+  let updatedAt: string | undefined;
+
+  for (const line of head.lines) {
+    if (!line.trim()) continue;
+    let record: Record<string, unknown>;
+    try {
+      record = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+
+    const sid = asString(record['sessionId']);
+    if (sid) sessionId = sid;
+    const recordCwd = asString(record['cwd']);
+    if (recordCwd && !cwd) cwd = recordCwd;
+    const ts = asString(record['timestamp']);
+    if (ts) updatedAt = ts;
+
+    if (!title && record['type'] === 'user' && record['isMeta'] !== true) {
+      const msg = asRecord(record['message']);
+      const text = extractTextContent(msg?.['content']);
+      if (text) title = summarize(text);
+    }
+  }
+
+  if (head.truncated) {
+    for (const line of readJsonlTail(filePath, head.size)) {
       if (!line.trim()) continue;
-      let record: Record<string, unknown>;
       try {
-        record = JSON.parse(line) as Record<string, unknown>;
+        const record = JSON.parse(line) as Record<string, unknown>;
+        const ts = asString(record['timestamp']);
+        if (ts) updatedAt = ts;
       } catch {
         continue;
       }
-
-      const sid = asString(record['sessionId']);
-      if (sid) sessionId = sid;
-      const recordCwd = asString(record['cwd']);
-      if (recordCwd && !cwd) cwd = recordCwd;
-      const ts = asString(record['timestamp']);
-      if (ts) updatedAt = ts;
-
-      if (!title && record['type'] === 'user' && record['isMeta'] !== true) {
-        const msg = asRecord(record['message']);
-        const text = extractTextContent(msg?.['content']);
-        if (text) title = summarize(text);
-      }
     }
-
-    if (!updatedAt) {
-      updatedAt = new Date(statSync(filePath).mtimeMs).toISOString();
-    }
-
-    return {
-      sessionId,
-      cwd,
-      ...(title ? { title } : {}),
-      ...(updatedAt ? { updatedAt } : {}),
-    };
-  } catch {
-    return undefined;
   }
+
+  if (!updatedAt) {
+    updatedAt = new Date(head.mtimeMs).toISOString();
+  }
+
+  const summary: EngineSessionSummary = {
+    sessionId,
+    cwd,
+    ...(title ? { title } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
+  };
+  claudeSummaryCache.set(filePath, head.mtimeMs, head.size, summary);
+  return summary;
 }
 
 function extractTextContent(content: unknown): string {
