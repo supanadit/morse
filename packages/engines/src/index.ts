@@ -62,8 +62,13 @@ export {
 } from './native/omp.js';
 export {
   OpenCodeNative,
+  fetchOpenCodeQuota,
   listOpenCodeSessions,
   listOpenCodeSessionsFromDb,
+  parseOpenCodeUsagePayload,
+  type FetchOpenCodeQuotaOptions,
+  type OpenCodeQuotaExec,
+  type OpenCodeQuotaFetch,
 } from './native/opencode/index.js';
 export { PiNative } from './native/pi/index.js';
 

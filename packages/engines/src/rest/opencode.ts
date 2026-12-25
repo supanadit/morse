@@ -12,8 +12,11 @@ import type {
   EngineSessionOptions,
   EngineSessionSummary,
 } from '@morse/core';
-import type { EngineTuiAction } from '@morse/protocol';
-import { OpenCodeNative } from '../native/opencode/index.js';
+import type { EngineQuota, EngineTuiAction } from '@morse/protocol';
+import {
+  OpenCodeNative,
+  parseOpenCodeUsagePayload,
+} from '../native/opencode/index.js';
 import { RestEngine, type RestEngineOptions } from './engine.js';
 import { RestSession } from './session.js';
 import type {
@@ -49,6 +52,7 @@ export class EngineOpenCodeRest extends RestEngine {
     resume: true,
     messageEdit: true,
     messageFork: true,
+    quota: true,
     tui: true,
     nativeCompact: true,
     promptMedia: { image: true, audio: false, video: false },
@@ -196,6 +200,20 @@ export class EngineOpenCodeRest extends RestEngine {
     const existing = this.sessions.get(sessionId);
     this.sessions.delete(sessionId);
     await existing?.close();
+  }
+
+  override async getQuota(): Promise<EngineQuota | undefined> {
+    if (this.client) {
+      try {
+        const payload = await this.client.get<unknown>(
+          '/experimental/usage/limits',
+        );
+        return parseOpenCodeUsagePayload(payload);
+      } catch {
+        // Fall through to native CLI/HTTP lookup.
+      }
+    }
+    return this.native?.getQuota?.(this.nativeContext());
   }
 
   override async revertSession(

@@ -18,6 +18,7 @@ export class EngineOpenCode extends AcpEngine {
     resume: true,
     messageEdit: true,
     messageFork: true,
+    quota: true,
     tui: true,
     nativeCompact: true,
     promptMedia: { image: true, audio: false, video: false },

@@ -8,6 +8,7 @@ import type {
   EngineSessionListOptions,
   EngineSessionSummary,
 } from '@morse/core';
+import type { EngineQuota } from '@morse/protocol';
 import {
   EngineNative,
   resolveHomeDir,
@@ -25,6 +26,7 @@ import {
   readOpenCodeSessionLineage,
   resolveOpenCodeModelLimits,
 } from './history.js';
+import { fetchOpenCodeQuota } from './quota.js';
 
 export class OpenCodeNative extends EngineNative {
   readonly engineId = 'opencode';
@@ -69,6 +71,15 @@ export class OpenCodeNative extends EngineNative {
     ReadonlyMap<string, EngineSessionLineage>
   > {
     return readOpenCodeSessionLineage();
+  }
+
+  override async getQuota(
+    context: EngineNativeContext,
+  ): Promise<EngineQuota | undefined> {
+    return fetchOpenCodeQuota({
+      command: context.command,
+      env: context.env,
+    });
   }
 
   override async compactSession(
@@ -182,3 +193,10 @@ export {
   readOpenCodeSessionLineageFromDb,
   resolveOpenCodeModelLimits,
 } from './history.js';
+export {
+  fetchOpenCodeQuota,
+  parseOpenCodeUsagePayload,
+  type FetchOpenCodeQuotaOptions,
+  type OpenCodeQuotaExec,
+  type OpenCodeQuotaFetch,
+} from './quota.js';
