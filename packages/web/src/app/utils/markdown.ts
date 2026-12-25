@@ -50,15 +50,23 @@ function renderMarkdownUncached(source: string): string {
       if (i < lines.length) {
         i += 1;
       }
+      const rawCode = codeLines.join('\n');
       const langLabel = lang || 'text';
-      const highlighted = highlightCode(codeLines.join('\n'), fence.lang);
+      const highlighted = highlightCode(rawCode, fence.lang);
       const codeClass =
         highlighted.language !== 'text'
           ? ` class="hljs language-${escapeHtml(highlighted.language)}"`
           : '';
-      out.push(
-        `<div class="md-code-block"><div class="md-code-head"><span class="md-code-lang">${langLabel}</span><span role="button" tabindex="0" class="md-copy-btn">Copy</span></div><pre class="md-pre"><code${codeClass}>${highlighted.html}</code></pre></div>`,
-      );
+      const diagramKind = getDiagramKind(fence.lang);
+      if (diagramKind) {
+        out.push(
+          `<div class="md-code-block md-diagram-block" data-diagram-kind="${diagramKind}"><div class="md-code-head md-diagram-head"><span class="md-code-lang">${langLabel}</span><div class="md-diagram-actions"><span role="button" tabindex="0" class="md-diagram-btn" data-diagram-action="toggle-code" title="Toggle source code">Code</span><span role="button" tabindex="0" class="md-diagram-btn" data-diagram-action="zoom-out" title="Zoom out">−</span><span class="md-diagram-zoom" data-diagram-zoom>100%</span><span role="button" tabindex="0" class="md-diagram-btn" data-diagram-action="zoom-in" title="Zoom in">+</span><span role="button" tabindex="0" class="md-diagram-btn" data-diagram-action="fit" title="Fit diagram to view">Fit</span><span role="button" tabindex="0" class="md-diagram-btn" data-diagram-action="reset" title="Reset zoom (100%)">1:1</span><span role="button" tabindex="0" class="md-diagram-btn" data-diagram-action="expand" title="Expand canvas">Expand</span><span role="button" tabindex="0" class="md-copy-btn">Copy</span></div></div><div class="md-diagram-viewport" data-diagram-viewport><div class="md-diagram-stage" data-diagram-stage></div><div class="md-diagram-status" data-diagram-status>Rendering diagram…</div><div class="md-diagram-hint">Drag to pan · Ctrl+Scroll to zoom · Double-click to fit</div></div><pre class="md-pre md-diagram-source" hidden><code${codeClass}>${highlighted.html}</code></pre></div>`,
+        );
+      } else {
+        out.push(
+          `<div class="md-code-block"><div class="md-code-head"><span class="md-code-lang">${langLabel}</span><span role="button" tabindex="0" class="md-copy-btn">Copy</span></div><pre class="md-pre"><code${codeClass}>${highlighted.html}</code></pre></div>`,
+        );
+      }
       continue;
     }
 
@@ -451,6 +459,17 @@ function replaceInlineCodeSpans(
     i = closeStart + tickCount;
   }
   return out;
+}
+
+function getDiagramKind(lang: string): 'mermaid' | 'svg' | undefined {
+  const normalized = lang.trim().toLowerCase();
+  if (normalized === 'mermaid' || normalized === 'mmd') {
+    return 'mermaid';
+  }
+  if (normalized === 'svg') {
+    return 'svg';
+  }
+  return undefined;
 }
 
 function escapeHtml(value: string): string {

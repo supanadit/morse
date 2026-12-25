@@ -85,6 +85,7 @@ import type { MorseToast } from './services/notification.service';
 import { NotificationService } from './services/notification.service';
 import { CodeBlockModalService } from './services/code-block-modal.service';
 import { CodePinsService } from './services/code-pins.service';
+import { DiagramCanvasService } from './services/diagram-canvas.service';
 import {
   ComposerStateService,
   type SessionComposerControls,
@@ -224,6 +225,7 @@ export class App implements OnInit, OnDestroy {
   protected readonly codeBlockModal = inject(CodeBlockModalService);
   protected readonly workspaceTabs = inject(WorkspaceTabsService);
   protected readonly codePins = inject(CodePinsService);
+  private readonly diagramCanvas = inject(DiagramCanvasService);
   protected readonly gitPanel = inject(GitPanelService);
   protected readonly gitRepos = inject(GitReposService);
   private readonly composerState = inject(ComposerStateService);
@@ -233,6 +235,13 @@ export class App implements OnInit, OnDestroy {
   >();
   private unsubscribeStream?: () => void;
   private unsubscribeGlobalEvents?: () => void;
+  private activeStreamSessionId: string | null = null;
+  private sessionStreamClosed = false;
+  private sessionReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastGlobalEventAt = 0;
+  private globalStreamClosed = false;
+  private globalReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private selectSessionSeq = 0;
   private readonly vscodeDisposables: Array<() => void> = [];
   private readonly pendingPromptStarts = new Set<string>();
   private readonly safeHtmlCache = new Map<string, SafeHtml>();
@@ -340,6 +349,13 @@ export class App implements OnInit, OnDestroy {
       const observer = new ResizeObserver(() => syncPad());
       observer.observe(dockEl);
       onCleanup(() => observer.disconnect());
+    });
+
+    effect((onCleanup) => {
+      const transcriptEl = this.transcriptRef()?.nativeElement;
+      if (!transcriptEl) return;
+      const detach = this.diagramCanvas.attach(transcriptEl);
+      onCleanup(detach);
     });
 
     this.notifications.setTitleResolver((id) =>
@@ -1282,51 +1298,111 @@ export class App implements OnInit, OnDestroy {
 
   private lastStreamEventAt = 0;
   private streamWatchdogTimer: ReturnType<typeof setInterval> | null = null;
+  private activeRealSessionId(): string | null {
+    const id = this.activeSession()?.id ?? this.activeTabId();
+    if (
+      !id ||
+      isFileTabId(id) ||
+      id.startsWith(DRAFT_TAB_PREFIX) ||
+      id.startsWith(PENDING_SESSION_PREFIX)
+    ) {
+      return null;
+    }
+    return id;
+  }
+
   private readonly onVisibilityChange = () => {
     if (document.visibilityState !== 'visible') return;
-    const activeId = this.activeTabId();
     if (
-      !activeId ||
-      activeId.startsWith(DRAFT_TAB_PREFIX) ||
-      activeId.startsWith(PENDING_SESSION_PREFIX)
+      !this.isVsCode &&
+      (this.globalStreamClosed || Date.now() - this.lastGlobalEventAt > 20_000)
     ) {
+      this.connectGlobalSessionEvents();
+      void this.loadSessions();
+    }
+    const activeId = this.activeRealSessionId();
+    if (!activeId) {
       return;
     }
-    if (this.streaming() || Date.now() - this.lastStreamEventAt > 20_000) {
+    const streamStale =
+      this.sessionStreamClosed ||
+      this.activeStreamSessionId !== activeId ||
+      Date.now() - this.lastStreamEventAt > 20_000;
+    if (!this.isVsCode && streamStale) {
+      void this.subscribeToSession(activeId);
+    }
+    if (this.streaming() || streamStale || Date.now() - this.lastStreamEventAt > 5_000) {
       void this.refreshActiveSessionQuietly(activeId);
     }
   };
 
-  async ngOnInit(): Promise<void> {
-    document.addEventListener('visibilitychange', this.onVisibilityChange);
-    this.streamWatchdogTimer = setInterval(() => {
-      if (!this.streaming()) return;
-      const activeId = this.activeTabId();
-      if (
-        !activeId ||
-        activeId.startsWith(DRAFT_TAB_PREFIX) ||
-        activeId.startsWith(PENDING_SESSION_PREFIX)
-      ) {
-        return;
-      }
-      if (Date.now() - this.lastStreamEventAt > 20_000) {
-        void this.refreshActiveSessionQuietly(activeId);
-      }
-    }, 10_000);
+  private connectGlobalSessionEvents(): void {
+    if (this.globalReconnectTimer !== null) {
+      clearTimeout(this.globalReconnectTimer);
+      this.globalReconnectTimer = null;
+    }
+    this.unsubscribeGlobalEvents?.();
+    this.lastGlobalEventAt = Date.now();
+    this.globalStreamClosed = false;
     this.unsubscribeGlobalEvents = this.api.subscribeGlobalSessionEvents(
       (event) => this.handleGlobalSessionEvent(event),
       () => {
+        this.lastGlobalEventAt = Date.now();
+        this.globalStreamClosed = false;
         void this.loadSessions();
-        const activeId = this.activeTabId();
-        if (
-          activeId &&
-          !activeId.startsWith(DRAFT_TAB_PREFIX) &&
-          !activeId.startsWith(PENDING_SESSION_PREFIX)
-        ) {
+        const activeId = this.activeRealSessionId();
+        if (activeId) {
           void this.onSelectSession(activeId, true);
         }
       },
+      () => {
+        this.lastGlobalEventAt = Date.now();
+        this.globalStreamClosed = false;
+      },
+      (closed) => {
+        if (!closed) return;
+        this.globalStreamClosed = true;
+        if (this.globalReconnectTimer !== null) return;
+        this.globalReconnectTimer = setTimeout(() => {
+          this.globalReconnectTimer = null;
+          this.connectGlobalSessionEvents();
+          void this.loadSessions();
+        }, 2_000);
+      },
     );
+  }
+
+  async ngOnInit(): Promise<void> {
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    this.streamWatchdogTimer = setInterval(() => {
+      if (
+        !this.isVsCode &&
+        (this.globalStreamClosed ||
+          Date.now() - this.lastGlobalEventAt > 40_000)
+      ) {
+        this.connectGlobalSessionEvents();
+        void this.loadSessions();
+      }
+      const activeId = this.activeRealSessionId();
+      if (!activeId) {
+        return;
+      }
+      const streamDead =
+        !this.isVsCode &&
+        (this.sessionStreamClosed ||
+          this.activeStreamSessionId !== activeId ||
+          Date.now() - this.lastStreamEventAt > 35_000);
+      if (streamDead) {
+        void this.subscribeToSession(activeId);
+        void this.refreshActiveSessionQuietly(activeId);
+      } else if (
+        this.streaming() &&
+        Date.now() - this.lastStreamEventAt > 20_000
+      ) {
+        void this.refreshActiveSessionQuietly(activeId);
+      }
+    }, 10_000);
+    this.connectGlobalSessionEvents();
     if (this.vscode.isVsCode) {
       const ctx = this.vscode.context;
       this.hostSurface.set(ctx.surface);
@@ -1417,8 +1493,12 @@ export class App implements OnInit, OnDestroy {
       clearInterval(this.streamWatchdogTimer);
       this.streamWatchdogTimer = null;
     }
+    if (this.globalReconnectTimer !== null) {
+      clearTimeout(this.globalReconnectTimer);
+      this.globalReconnectTimer = null;
+    }
     this.unsubscribeGlobalEvents?.();
-    this.unsubscribeStream?.();
+    this.disconnectSessionStream();
     if (this.scrollRafId !== null) {
       cancelAnimationFrame(this.scrollRafId);
       this.scrollRafId = null;
@@ -2114,12 +2194,20 @@ export class App implements OnInit, OnDestroy {
         this.activeTabId.set(id);
         this.persistActiveTab(id);
         this.restoreTranscriptScroll(id);
+        if (
+          !this.isVsCode &&
+          (this.sessionStreamClosed || this.activeStreamSessionId !== id)
+        ) {
+          void this.subscribeToSession(id);
+        }
+        void this.refreshActiveSessionQuietly(id);
       }
       return;
     }
+    const seq = ++this.selectSessionSeq;
     this.cancelEditUserMessage();
     this.errorMessage.set(null);
-    this.unsubscribeStream?.();
+    this.disconnectSessionStream();
     this.streaming.set(false);
     this.activity.set(null);
     this.loadingSession.set(true);
@@ -2131,7 +2219,7 @@ export class App implements OnInit, OnDestroy {
       const detail = await this.api.getSession(id, {
         limit: MESSAGE_PAGE_SIZE,
       });
-      if (this.activeTabId() !== id) {
+      if (seq !== this.selectSessionSeq || this.activeTabId() !== id) {
         return;
       }
       this.activeSession.set(detail);
@@ -2140,9 +2228,11 @@ export class App implements OnInit, OnDestroy {
         queue: detail.queue ?? [],
         ...(detail.queuePaused ? { paused: detail.queuePaused } : {}),
       });
-      this.streaming.set(Boolean(detail.streaming));
-      this.setSessionStreaming(id, Boolean(detail.streaming));
-      if (detail.streaming) {
+      const isStreaming = Boolean(detail.streaming);
+      this.streaming.set(isStreaming);
+      this.setSessionStreaming(id, isStreaming);
+      this.activity.set(isStreaming ? (detail.activity ?? null) : null);
+      if (isStreaming) {
         this.startSessionRunClock(id, detail.messages);
       } else {
         this.stopSessionRunClock(id);
@@ -2157,11 +2247,11 @@ export class App implements OnInit, OnDestroy {
       ) {
         void this.loadEngineModels(detail.engineId);
       }
-      this.subscribeToSession(id);
+      void this.subscribeToSession(id);
       this.loadingSession.set(false);
       this.restoreTranscriptScroll(id);
     } catch (error) {
-      if (this.activeTabId() !== id) {
+      if (seq !== this.selectSessionSeq || this.activeTabId() !== id) {
         return;
       }
       this.loadingSession.set(false);
@@ -2479,6 +2569,7 @@ export class App implements OnInit, OnDestroy {
           ...(this.selectedCwd() ? { cwd: this.selectedCwd() } : {}),
         });
         createdSessionId = current.id;
+        this.pendingPromptStarts.add(current.id);
 
         const stillOnPending = this.activeSession()?.id === pendingId;
         if (activeDraftId?.startsWith(DRAFT_TAB_PREFIX)) {
@@ -2572,6 +2663,9 @@ export class App implements OnInit, OnDestroy {
         this.pendingPromptStarts.delete(current.id);
       }
     } catch (error) {
+      if (createdSessionId) {
+        this.pendingPromptStarts.delete(createdSessionId);
+      }
       if (creatingNew && !createdSessionId && this.activeSession()?.id === pendingId) {
         this.activeSession.set(null);
       } else {
@@ -2845,6 +2939,7 @@ export class App implements OnInit, OnDestroy {
       status: 'thinking',
       detail: 'Compacting context',
     });
+    this.pendingPromptStarts.add(active.id);
     try {
       await this.api.compactSession(active.id, pending.instructions);
     } catch (error) {
@@ -2855,6 +2950,8 @@ export class App implements OnInit, OnDestroy {
       this.errorMessage.set(
         extractApiErrorMessage(error, 'Failed to compact session'),
       );
+    } finally {
+      this.pendingPromptStarts.delete(active.id);
     }
   }
 
@@ -3730,8 +3827,7 @@ export class App implements OnInit, OnDestroy {
   private activateDraftTab(draftId: string): void {
     this.cancelEditUserMessage();
     const meta = this.draftTabs()[draftId];
-    this.unsubscribeStream?.();
-    this.unsubscribeStream = undefined;
+    this.disconnectSessionStream();
     this.activeSession.set(null);
     this.activeTabId.set(draftId);
     this.persistActiveTab(draftId);
@@ -3757,8 +3853,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   private clearActiveView(): void {
-    this.unsubscribeStream?.();
-    this.unsubscribeStream = undefined;
+    this.disconnectSessionStream();
     this.activeSession.set(null);
     this.activeTabId.set(null);
     this.persistActiveTab(null);
@@ -4072,6 +4167,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   private handleGlobalSessionEvent(event: GlobalSessionEvent): void {
+    this.lastGlobalEventAt = Date.now();
     if (!this.vscode.isVsCode) {
       this.notifications.handleEvent(event);
     }
@@ -4112,6 +4208,13 @@ export class App implements OnInit, OnDestroy {
         }
         if (isStreaming && !this.streaming()) {
           this.streaming.set(true);
+          if (
+            !this.isVsCode &&
+            (this.sessionStreamClosed ||
+              this.activeStreamSessionId !== incoming.id)
+          ) {
+            void this.subscribeToSession(incoming.id);
+          }
         } else if (!isStreaming && this.streaming()) {
           this.streaming.set(false);
           this.activity.set(null);
@@ -4139,6 +4242,15 @@ export class App implements OnInit, OnDestroy {
             if (this.activeSession()?.id === active.id && !this.streaming()) {
               this.activeSession.set(detail);
               this.syncSelectedModel(detail);
+              const isStreaming = Boolean(detail.streaming);
+              this.streaming.set(isStreaming);
+              this.setSessionStreaming(detail.id, isStreaming);
+              this.activity.set(isStreaming ? (detail.activity ?? null) : null);
+              if (isStreaming) {
+                this.startSessionRunClock(detail.id, detail.messages);
+              } else {
+                this.stopSessionRunClock(detail.id);
+              }
             }
           })
           .catch(() => {
@@ -4200,8 +4312,21 @@ export class App implements OnInit, OnDestroy {
     });
   }
 
-  private subscribeToSession(id: string): Promise<void> {
+  private disconnectSessionStream(): void {
+    if (this.sessionReconnectTimer !== null) {
+      clearTimeout(this.sessionReconnectTimer);
+      this.sessionReconnectTimer = null;
+    }
     this.unsubscribeStream?.();
+    this.unsubscribeStream = undefined;
+    this.activeStreamSessionId = null;
+    this.sessionStreamClosed = false;
+  }
+
+  private subscribeToSession(id: string): Promise<void> {
+    this.disconnectSessionStream();
+    this.activeStreamSessionId = id;
+    this.sessionStreamClosed = false;
     return new Promise<void>((resolve) => {
       let settled = false;
       const done = () => {
@@ -4215,18 +4340,44 @@ export class App implements OnInit, OnDestroy {
       this.unsubscribeStream = this.api.subscribeSessionEvents(
         id,
         (event) => {
+          if (this.activeStreamSessionId !== id) {
+            return;
+          }
           this.lastStreamEventAt = Date.now();
+          this.sessionStreamClosed = false;
           if (event.type === 'session/message') {
             this.upsertMessage(event.message);
+            if (
+              event.message.role === 'assistant' &&
+              event.message.steps?.some((s) => s.status === 'running') &&
+              !this.streaming()
+            ) {
+              this.streaming.set(true);
+              this.setSessionStreaming(id, true);
+              this.startSessionRunClock(
+                id,
+                this.activeSession()?.messages ?? [],
+              );
+            }
             if (!this.userScrolledAway) {
               this.scrollTranscriptToBottom();
             }
           } else if (event.type === 'session/sync') {
             void this.refreshActiveSessionQuietly(id);
           } else if (event.type === 'session/activity') {
-            this.activity.set(
-              event.activity.status === 'idle' ? null : event.activity,
-            );
+            if (event.activity.status === 'idle') {
+              this.activity.set(null);
+            } else {
+              this.activity.set(event.activity);
+              if (!this.streaming()) {
+                this.streaming.set(true);
+                this.setSessionStreaming(id, true);
+                this.startSessionRunClock(
+                  id,
+                  this.activeSession()?.messages ?? [],
+                );
+              }
+            }
             if (!this.userScrolledAway) {
               this.scrollTranscriptToBottom();
             }
@@ -4285,10 +4436,26 @@ export class App implements OnInit, OnDestroy {
         },
         done,
         () => {
+          if (this.activeStreamSessionId !== id) return;
+          this.lastStreamEventAt = Date.now();
+          this.sessionStreamClosed = false;
           void this.refreshActiveSessionQuietly(id);
         },
         () => {
+          if (this.activeStreamSessionId !== id) return;
           this.lastStreamEventAt = Date.now();
+          this.sessionStreamClosed = false;
+        },
+        (closed) => {
+          if (!closed || this.activeStreamSessionId !== id) return;
+          this.sessionStreamClosed = true;
+          if (this.sessionReconnectTimer !== null) return;
+          this.sessionReconnectTimer = setTimeout(() => {
+            this.sessionReconnectTimer = null;
+            if (this.activeSession()?.id !== id) return;
+            void this.subscribeToSession(id);
+            void this.refreshActiveSessionQuietly(id);
+          }, 1_500);
         },
       );
 
@@ -4301,7 +4468,7 @@ export class App implements OnInit, OnDestroy {
       const detail = await this.api.getSession(id, {
         limit: MESSAGE_PAGE_SIZE,
       });
-      if (this.activeTabId() !== id) {
+      if (this.activeSession()?.id !== id) {
         return;
       }
       const prevCount = this.activeSession()?.messages.length ?? 0;
@@ -4324,10 +4491,17 @@ export class App implements OnInit, OnDestroy {
       this.streaming.set(isStreaming);
       this.setSessionStreaming(id, isStreaming);
       if (isStreaming) {
+        this.activity.set(detail.activity ?? this.activity());
         this.startSessionRunClock(id, detail.messages);
       } else {
         this.activity.set(null);
         this.stopSessionRunClock(id);
+      }
+      if (
+        !this.isVsCode &&
+        (this.sessionStreamClosed || this.activeStreamSessionId !== id)
+      ) {
+        void this.subscribeToSession(id);
       }
       if (
         !this.userScrolledAway &&

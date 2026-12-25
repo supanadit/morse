@@ -305,14 +305,6 @@ export class VsCodeBridgeService implements OnDestroy {
     };
   }
 
-  getStateValue<T>(key: string): T | undefined {
-    const state = this.vscodeApi?.getState<Record<string, unknown>>();
-    if (!state || typeof state !== 'object') {
-      return undefined;
-    }
-    return state[key] as T | undefined;
-  }
-
   setStateValue(key: string, value: unknown): void {
     if (!this.vscodeApi) return;
     const prev = this.vscodeApi.getState<Record<string, unknown>>();

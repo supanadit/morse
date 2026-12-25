@@ -576,11 +576,16 @@ export class MorseApiService {
   subscribeGlobalSessionEvents(
     onEvent: (event: GlobalSessionEvent) => void,
     onReconnect?: () => void,
+    onPing?: () => void,
+    onError?: (closed: boolean) => void,
   ): () => void {
     if (this.vscode.isVsCode) {
       return this.vscode.subscribeStream('global', {
         onEvent: (raw) => {
           switch (raw.type) {
+            case 'ping':
+              onPing?.();
+              break;
             case 'session/upsert':
               onEvent({
                 type: 'session/upsert',
@@ -653,6 +658,16 @@ export class MorseApiService {
       }
       openedOnce = true;
     });
+
+    if (onPing) {
+      source.addEventListener('ping', () => onPing());
+    }
+
+    if (onError) {
+      source.addEventListener('error', () => {
+        onError(source.readyState === EventSource.CLOSED);
+      });
+    }
 
     source.addEventListener('session/upsert', (ev) => {
       const session = JSON.parse(
@@ -734,6 +749,7 @@ export class MorseApiService {
     onOpen?: () => void,
     onReconnect?: () => void,
     onPing?: () => void,
+    onError?: (closed: boolean) => void,
   ): () => void {
     if (this.vscode.isVsCode) {
       return this.vscode.subscribeStream('session', {
@@ -822,6 +838,12 @@ export class MorseApiService {
 
     if (onPing) {
       source.addEventListener('ping', () => onPing());
+    }
+
+    if (onError) {
+      source.addEventListener('error', () => {
+        onError(source.readyState === EventSource.CLOSED);
+      });
     }
 
     source.addEventListener('session/message', (ev) => {

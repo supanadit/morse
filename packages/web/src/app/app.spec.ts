@@ -28,7 +28,6 @@ describe('App', () => {
         resume: true,
         messageEdit: true,
         messageFork: true,
-        multiPhase: true,
       },
     },
     {
@@ -43,7 +42,6 @@ describe('App', () => {
         resume: true,
         messageEdit: false,
         messageFork: true,
-        multiPhase: true,
       },
     },
   ];
@@ -1507,5 +1505,79 @@ describe('App', () => {
     const divider = el.querySelector('.handoff-divider');
     expect(divider).not.toBeNull();
     expect(divider?.textContent).toContain('Switched');
+  });
+
+  it('recovers active tab running state from session/activity and sessions/reconciled events', async () => {
+    const api = TestBed.inject(MorseApiService) as unknown as {
+      getSession: (id: string) => Promise<SessionDetail>;
+    };
+    let returnStreaming = false;
+    api.getSession = async () => ({
+      ...mockDetail,
+      streaming: returnStreaming,
+      ...(returnStreaming
+        ? {
+            activity: {
+              sessionId: mockDetail.id,
+              status: 'tool',
+              detail: 'Running tests...',
+            },
+          }
+        : {}),
+    });
+
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('.session-item') as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const app = fixture.componentInstance as unknown as {
+      streaming: () => boolean;
+      openTabs: () => Array<{ id: string; streaming: boolean }>;
+      activity: () => { status: string; detail?: string } | null;
+    };
+    expect(app.streaming()).toBe(false);
+
+    // Non-idle session/activity arriving on the session SSE stream must restore running state
+    // even if a prior turn/done or missed global session/upsert left streaming=false.
+    streamListener?.({
+      type: 'session/activity',
+      activity: {
+        sessionId: mockDetail.id,
+        status: 'thinking',
+        detail: 'Thinking...',
+      },
+    });
+    fixture.detectChanges();
+
+    expect(app.streaming()).toBe(true);
+    expect(app.openTabs().find((t) => t.id === mockDetail.id)?.streaming).toBe(
+      true,
+    );
+    expect(app.activity()?.detail).toBe('Thinking...');
+
+    // Simulate turn finishing, then sessions/reconciled discovering the session is running again.
+    streamListener?.({ type: 'turn/done' });
+    fixture.detectChanges();
+    expect(app.streaming()).toBe(false);
+
+    returnStreaming = true;
+    globalListener?.({ type: 'sessions/reconciled' });
+    await new Promise((r) => setTimeout(r, 0));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(app.streaming()).toBe(true);
+    expect(app.openTabs().find((t) => t.id === mockDetail.id)?.streaming).toBe(
+      true,
+    );
+    expect(app.activity()?.detail).toBe('Running tests...');
   });
 });

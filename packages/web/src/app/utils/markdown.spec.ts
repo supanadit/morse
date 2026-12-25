@@ -134,4 +134,24 @@ describe('renderMarkdown', () => {
     expect(html).toContain('<strong>bold</strong>');
     expect(html).not.toContain('<code class="md-inline-code">, ganti</code>');
   });
+
+  it('renders mermaid and svg fenced code blocks as interactive diagram canvases', () => {
+    const mermaidHtml = renderMarkdown(
+      '```mermaid\nflowchart LR\n  A --> B\n```',
+    );
+    expect(mermaidHtml).toContain('md-diagram-block');
+    expect(mermaidHtml).toContain('data-diagram-kind="mermaid"');
+    expect(mermaidHtml).toContain('data-diagram-action="zoom-in"');
+    expect(mermaidHtml).toContain('data-diagram-action="zoom-out"');
+    expect(mermaidHtml).toContain('data-diagram-action="fit"');
+    expect(mermaidHtml).toContain('data-diagram-action="toggle-code"');
+    expect(mermaidHtml).toContain('data-diagram-action="expand"');
+    expect(mermaidHtml).toContain('class="md-copy-btn"');
+    expect(mermaidHtml).toContain('md-diagram-source');
+
+    const svgHtml = renderMarkdown(
+      '```svg\n<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="40"/></svg>\n```',
+    );
+    expect(svgHtml).toContain('data-diagram-kind="svg"');
+  });
 });
