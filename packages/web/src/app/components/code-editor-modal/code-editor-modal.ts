@@ -2,7 +2,6 @@ import {
   ChangeDetectionStrategy,
   Component,
   type ComponentRef,
-  HostListener,
   ViewContainerRef,
   computed,
   effect,
@@ -73,6 +72,9 @@ type MountedEditorSurface = ComponentRef<unknown> & {
   templateUrl: './code-editor-modal.html',
   styleUrl: './code-editor-modal.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:keydown)': 'onDocumentKeydown($event)',
+  },
 })
 export class CodeEditorModal {
   readonly block = input.required<ComposerCodeBlock>();
@@ -279,7 +281,6 @@ export class CodeEditorModal {
     });
   }
 
-  @HostListener('document:keydown', ['$event'])
   protected onDocumentKeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
       // Let CodeMirror's own search panel consume Escape first if it is open.

@@ -4,7 +4,6 @@ import {
   Directive,
   ElementRef,
   EnvironmentInjector,
-  HostListener,
   type OnDestroy,
   createComponent,
   inject,
@@ -18,7 +17,11 @@ import { NoteHover } from './note-hover';
  */
 @Directive({
   selector: '[appNoteHover]',
-  standalone: true,
+  host: {
+    '(pointerenter)': 'onEnter()',
+    '(pointerleave)': 'onLeave()',
+    '(click)': 'onLeave()',
+  },
 })
 export class NoteHoverDirective implements OnDestroy {
   readonly appNoteHover = input<string | undefined>(undefined);
@@ -29,7 +32,6 @@ export class NoteHoverDirective implements OnDestroy {
   private hoverRef: ComponentRef<NoteHover> | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
-  @HostListener('pointerenter')
   protected onEnter(): void {
     const note = (this.appNoteHover() ?? '').trim();
     if (!note) return;
@@ -37,8 +39,6 @@ export class NoteHoverDirective implements OnDestroy {
     this.timer = setTimeout(() => this.show(note), 180);
   }
 
-  @HostListener('pointerleave')
-  @HostListener('click')
   protected onLeave(): void {
     this.hide();
   }

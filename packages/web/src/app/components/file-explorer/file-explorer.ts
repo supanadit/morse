@@ -14,6 +14,7 @@ import { WorkspaceApiService } from '../../services/workspace-api.service';
 import { WorkspaceTabsService } from '../../services/workspace-tabs.service';
 import { fileIconKind, rankFiles, type FileIconKind } from '../../utils/file-tree';
 import type { ChangeKind } from '../../utils/git-status';
+import { readStorageJson, writeStorageJson } from '../../utils/storage';
 import { setWorkspaceDragData } from '../../utils/workspace-drag';
 import { FileIcon } from '../file-icon/file-icon';
 
@@ -246,26 +247,16 @@ export class FileExplorer {
   }
 
   private readExpanded(cwd: string): Set<string> {
-    try {
-      const raw = localStorage.getItem(`${EXPANDED_STORAGE_PREFIX}${cwd}`);
-      if (!raw) return new Set();
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed)
-        ? new Set(parsed.filter((v): v is string => typeof v === 'string'))
-        : new Set();
-    } catch {
-      return new Set();
-    }
+    const parsed = readStorageJson<unknown>(
+      `${EXPANDED_STORAGE_PREFIX}${cwd}`,
+      [],
+    );
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((v): v is string => typeof v === 'string'))
+      : new Set();
   }
 
   private persistExpanded(cwd: string, set: ReadonlySet<string>): void {
-    try {
-      localStorage.setItem(
-        `${EXPANDED_STORAGE_PREFIX}${cwd}`,
-        JSON.stringify([...set]),
-      );
-    } catch {
-      // Ignore storage quota / privacy mode failures.
-    }
+    writeStorageJson(`${EXPANDED_STORAGE_PREFIX}${cwd}`, [...set]);
   }
 }

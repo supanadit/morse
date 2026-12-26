@@ -1,7 +1,6 @@
 import {
   ChangeDetectionStrategy,
   Component,
-  HostListener,
   computed,
   inject,
   input,
@@ -23,6 +22,9 @@ import { safeBacktickFence } from '../../utils/pin';
   templateUrl: './pin-detail-modal.html',
   styleUrl: './pin-detail-modal.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:keydown.escape)': 'onEscape()',
+  },
 })
 export class PinDetailModal {
   readonly pin = input.required<ParsedPinChip>();
@@ -49,7 +51,6 @@ export class PinDetailModal {
     return this.sanitizer.bypassSecurityTrustHtml(renderMarkdown(note));
   });
 
-  @HostListener('document:keydown.escape')
   protected onEscape(): void {
     this.dismiss.emit();
   }

@@ -1,5 +1,6 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import type { GitBranches, GitStatus, GitSync } from '@morse/protocol';
+import { extractApiErrorMessage } from '../utils/api-error';
 import {
   partitionGitChanges,
   type GitChangeGroup,
@@ -376,15 +377,6 @@ export class GitPanelService {
   }
 
   private formatError(err: unknown): string {
-    if (err && typeof err === 'object') {
-      const candidate = err as { error?: { message?: string }; message?: string };
-      if (typeof candidate.error?.message === 'string') {
-        return candidate.error.message;
-      }
-      if (typeof candidate.message === 'string') {
-        return candidate.message;
-      }
-    }
-    return String(err);
+    return extractApiErrorMessage(err, String(err));
   }
 }

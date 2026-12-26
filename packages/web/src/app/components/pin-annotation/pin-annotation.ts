@@ -3,7 +3,6 @@ import {
   Component,
   DestroyRef,
   type ElementRef,
-  HostListener,
   afterNextRender,
   computed,
   inject,
@@ -43,6 +42,10 @@ const PREFERRED_SIZE: PopoverSize = { width: 460, height: 290 };
   templateUrl: './pin-annotation.html',
   styleUrl: './pin-annotation.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:pointerdown)': 'onOutsidePointer($event)',
+    '(document:keydown.escape)': 'onEscape()',
+  },
 })
 export class PinAnnotation {
   readonly anchor = input.required<PopoverAnchor>();
@@ -83,7 +86,6 @@ export class PinAnnotation {
     inject(DestroyRef).onDestroy(() => this.observer?.disconnect());
   }
 
-  @HostListener('document:pointerdown', ['$event'])
   protected onOutsidePointer(event: PointerEvent): void {
     if (this.codeBlockModal.isOpen()) {
       return;
@@ -96,7 +98,6 @@ export class PinAnnotation {
     this.dismiss.emit();
   }
 
-  @HostListener('document:keydown.escape')
   protected onEscape(): void {
     if (this.codeBlockModal.isOpen()) {
       return;

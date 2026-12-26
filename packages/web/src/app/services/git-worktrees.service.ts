@@ -4,6 +4,7 @@ import type {
   GitWorktreeAddRequest,
   GitWorktreeInfo,
 } from '@morse/protocol';
+import { extractApiErrorMessage } from '../utils/api-error';
 import { GitLogService } from './git-log.service';
 import { GitPanelService } from './git-panel.service';
 import { WorkspaceApiService } from './workspace-api.service';
@@ -288,15 +289,6 @@ export class GitWorktreesService {
   }
 
   private formatError(err: unknown): string {
-    if (err && typeof err === 'object') {
-      const candidate = err as { error?: { message?: string }; message?: string };
-      if (typeof candidate.error?.message === 'string') {
-        return candidate.error.message;
-      }
-      if (typeof candidate.message === 'string') {
-        return candidate.message;
-      }
-    }
-    return String(err);
+    return extractApiErrorMessage(err, String(err));
   }
 }

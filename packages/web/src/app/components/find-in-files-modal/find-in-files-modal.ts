@@ -2,7 +2,6 @@ import {
   ChangeDetectionStrategy,
   Component,
   type ElementRef,
-  HostListener,
   OnDestroy,
   afterNextRender,
   computed,
@@ -29,6 +28,7 @@ import {
   languageLabelForPath,
   type FileIconKind,
 } from '../../utils/file-tree';
+import { readStorageJson, writeStorageJson } from '../../utils/storage';
 import {
   FIND_FILE_MASKS,
   compilePreviewRegExp,
@@ -94,22 +94,12 @@ function clampSplitRatio(ratio: number): number {
 }
 
 function readStoredState(): StoredFindState {
-  try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as StoredFindState) : {};
-  } catch {
-    return {};
-  }
+  const parsed = readStorageJson<unknown>(STORAGE_KEY, {});
+  return parsed && typeof parsed === 'object' ? (parsed as StoredFindState) : {};
 }
 
 function writeStoredState(state: StoredFindState): void {
-  try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // Ignore storage quota or privacy-mode errors.
-  }
+  writeStorageJson(STORAGE_KEY, state);
 }
 
 /**
@@ -123,6 +113,13 @@ function writeStoredState(state: StoredFindState): void {
   templateUrl: './find-in-files-modal.html',
   styleUrl: './find-in-files-modal.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(window:pointermove)': 'onSplitResizeMove($event)',
+    '(window:pointerup)': 'onSplitResizeEnd()',
+    '(window:pointercancel)': 'onSplitResizeEnd()',
+    '(document:click)': 'onDocumentClick()',
+    '(document:keydown)': 'onDocumentKeydown($event)',
+  },
 })
 export class FindInFilesModal implements OnDestroy {
   readonly cwd = input.required<string>();
@@ -312,22 +309,19 @@ export class FindInFilesModal implements OnDestroy {
   });
 
   constructor() {
-    effect(
-      () => {
-        const seedQuery = this.initialQuery();
-        const seedDir = this.initialDirectory();
-        if (!this.initialized) {
-          this.initialized = true;
-          if (seedQuery) {
-            this.query.set(seedQuery);
-          }
-          if (seedDir) {
-            this.directory.set(seedDir);
-          }
+    effect(() => {
+      const seedQuery = this.initialQuery();
+      const seedDir = this.initialDirectory();
+      if (!this.initialized) {
+        this.initialized = true;
+        if (seedQuery) {
+          this.query.set(seedQuery);
         }
-      },
-      { allowSignalWrites: true },
-    );
+        if (seedDir) {
+          this.directory.set(seedDir);
+        }
+      }
+    });
 
     effect(() => {
       // Persist filter preferences whenever they change.
@@ -481,7 +475,6 @@ export class FindInFilesModal implements OnDestroy {
     this.splitRatio.set(DEFAULT_SPLIT_RATIO);
   }
 
-  @HostListener('window:pointermove', ['$event'])
   protected onSplitResizeMove(event: PointerEvent): void {
     if (!this.resizingSplit() || this.splitDragHeight <= 0) return;
     const deltaRatio = (event.clientY - this.splitDragStartY) / this.splitDragHeight;
@@ -492,8 +485,6 @@ export class FindInFilesModal implements OnDestroy {
     this.splitRatio.set(Math.min(max, Math.max(min, raw)));
   }
 
-  @HostListener('window:pointerup')
-  @HostListener('window:pointercancel')
   protected onSplitResizeEnd(): void {
     if (this.resizingSplit()) {
       this.resizingSplit.set(false);
@@ -528,14 +519,12 @@ export class FindInFilesModal implements OnDestroy {
     return `fif-row-${index}`;
   }
 
-  @HostListener('document:click')
   protected onDocumentClick(): void {
     if (this.maskMenuOpen()) {
       this.maskMenuOpen.set(false);
     }
   }
 
-  @HostListener('document:keydown', ['$event'])
   protected onDocumentKeydown(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.isComposing) {
       return;

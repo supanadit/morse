@@ -3,7 +3,6 @@ import {
   Component,
   type ComponentRef,
   type ElementRef,
-  HostListener,
   ViewContainerRef,
   computed,
   effect,
@@ -72,6 +71,10 @@ type MountedViewer = ComponentRef<unknown> & {
   templateUrl: './file-preview.html',
   styleUrl: './file-preview.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:pointerdown)': 'onDocumentPointerDown($event)',
+    '(document:keydown.escape)': 'onEscape()',
+  },
 })
 export class FilePreview {
   readonly tab = input.required<FileTabState>();
@@ -268,7 +271,6 @@ export class FilePreview {
     return first ?? '';
   }
 
-  @HostListener('document:pointerdown', ['$event'])
   protected onDocumentPointerDown(event: PointerEvent): void {
     if (!this.pinsMenuOpen()) return;
     const el = this.pinsWrapRef()?.nativeElement;
@@ -279,7 +281,6 @@ export class FilePreview {
     this.pinsMenuOpen.set(false);
   }
 
-  @HostListener('document:keydown.escape')
   protected onEscape(): void {
     if (this.pinsMenuOpen()) {
       this.pinsMenuOpen.set(false);

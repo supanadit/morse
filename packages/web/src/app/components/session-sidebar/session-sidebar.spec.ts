@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import type { SessionSummary } from '@morse/protocol';
-import { MorseApiService } from '../../services/morse-api.service';
+import { HostDialogService } from '../../services/host-dialog.service';
 import { SessionSidebar } from './session-sidebar';
 
 describe('SessionSidebar', () => {
@@ -129,9 +129,9 @@ describe('SessionSidebar', () => {
   };
 
   it('does not emit delete when the host confirmation is declined', async () => {
-    const api = TestBed.inject(MorseApiService);
+    const dialog = TestBed.inject(HostDialogService);
     let confirmed = false;
-    api.confirmAction = () => {
+    dialog.confirmAction = () => {
       confirmed = true;
       return Promise.resolve(false);
     };
@@ -154,9 +154,9 @@ describe('SessionSidebar', () => {
   });
 
   it('emits delete after the host confirmation is accepted', async () => {
-    const api = TestBed.inject(MorseApiService);
+    const dialog = TestBed.inject(HostDialogService);
     let message = '';
-    api.confirmAction = (request) => {
+    dialog.confirmAction = (request) => {
       message = request.message;
       return Promise.resolve(true);
     };

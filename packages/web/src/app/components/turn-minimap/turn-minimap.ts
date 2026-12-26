@@ -99,13 +99,14 @@ export class TurnMinimap implements OnDestroy {
       );
     });
 
-    effect(() => {
+    effect((onCleanup) => {
       const index = this.hovered();
       this.previewList();
       if (index === null) {
         return;
       }
-      setTimeout(() => this.revealRow(index), 0);
+      const timer = setTimeout(() => this.revealRow(index), 0);
+      onCleanup(() => clearTimeout(timer));
     });
   }
 

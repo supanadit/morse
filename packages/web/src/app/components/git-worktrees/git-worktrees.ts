@@ -1,7 +1,6 @@
 import {
   ChangeDetectionStrategy,
   Component,
-  HostListener,
   computed,
   effect,
   inject,
@@ -32,6 +31,9 @@ export type AddWorktreeMode = 'new-branch' | 'existing-branch' | 'detached';
   templateUrl: './git-worktrees.html',
   styleUrl: './git-worktrees.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:keydown.escape)': 'onEscape()',
+  },
 })
 export class GitWorktrees {
   readonly cwd = input<string | undefined>(undefined);
@@ -291,7 +293,6 @@ export class GitWorktrees {
     void this.store.prune();
   }
 
-  @HostListener('document:keydown.escape')
   protected onEscape(): void {
     if (this.addOpen()) {
       this.closeAddModal();

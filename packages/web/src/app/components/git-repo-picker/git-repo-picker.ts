@@ -2,7 +2,6 @@ import {
   ChangeDetectionStrategy,
   Component,
   type ElementRef,
-  HostListener,
   computed,
   inject,
   signal,
@@ -18,8 +17,11 @@ import { GitReposService } from '../../services/git-repos.service';
  */
 @Component({
   selector: 'app-git-repo-picker',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:pointerdown)': 'onOutsidePointer($event)',
+    '(document:keydown.escape)': 'onEscape()',
+  },
   template: `
     @if (repos.isMultiRepo()) {
       <div class="grp-wrap" #wrap>
@@ -333,7 +335,6 @@ export class GitRepoPicker {
     this.open.set(false);
   }
 
-  @HostListener('document:pointerdown', ['$event'])
   protected onOutsidePointer(event: PointerEvent): void {
     if (!this.open()) return;
     const el = this.wrapRef()?.nativeElement;
@@ -344,7 +345,6 @@ export class GitRepoPicker {
     this.open.set(false);
   }
 
-  @HostListener('document:keydown.escape')
   protected onEscape(): void {
     if (this.open()) {
       this.open.set(false);

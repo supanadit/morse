@@ -1,7 +1,6 @@
 import {
   ChangeDetectionStrategy,
   Component,
-  HostListener,
   type ElementRef,
   computed,
   inject,
@@ -11,7 +10,7 @@ import {
   viewChild,
 } from '@angular/core';
 import type { SessionSummary } from '@morse/protocol';
-import { MorseApiService } from '../../services/morse-api.service';
+import { HostDialogService } from '../../services/host-dialog.service';
 import {
   canonicalCwdKey,
   normalizeDisplayCwd,
@@ -61,9 +60,13 @@ type SidebarContextMenu =
   templateUrl: './session-sidebar.html',
   styleUrl: './session-sidebar.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:click)': 'onDocumentClick()',
+    '(document:keydown.escape)': 'onEscape()',
+  },
 })
 export class SessionSidebar {
-  private readonly api = inject(MorseApiService);
+  private readonly dialog = inject(HostDialogService);
 
   readonly sessions = input.required<SessionSummary[]>();
   readonly activeSessionId = input<string | null>(null);
@@ -376,7 +379,7 @@ export class SessionSidebar {
     const menu = this.contextMenu();
     this.contextMenu.set(null);
     if (!menu || menu.kind !== 'session') return;
-    const ok = await this.api.confirmAction({
+    const ok = await this.dialog.confirmAction({
       title: 'Delete session',
       message: `Delete session "${menu.session.title}"? This cannot be undone.`,
       confirmLabel: 'Delete',
@@ -391,7 +394,7 @@ export class SessionSidebar {
     this.contextMenu.set(null);
     if (!menu || menu.kind !== 'project') return;
     const noun = menu.sessionCount === 1 ? 'session' : 'sessions';
-    const ok = await this.api.confirmAction({
+    const ok = await this.dialog.confirmAction({
       title: 'Delete project',
       message: `Delete project "${menu.name}" and all ${menu.sessionCount} ${noun}? This cannot be undone.`,
       confirmLabel: 'Delete',
@@ -401,12 +404,10 @@ export class SessionSidebar {
     this.deleteProject.emit(menu.cwd === '(No workspace)' ? '' : menu.cwd);
   }
 
-  @HostListener('document:click')
   protected onDocumentClick(): void {
     this.closeContextMenu();
   }
 
-  @HostListener('document:keydown.escape')
   protected onEscape(): void {
     this.closeContextMenu();
   }

@@ -3,6 +3,7 @@ import type {
   HostNotificationKind,
   HostNotificationPayload,
 } from '@morse/protocol';
+import { readStorageBool, writeStorage } from '../utils/storage';
 import type { GlobalSessionEvent } from './morse-api.service';
 import { VsCodeBridgeService } from './vscode-bridge.service';
 
@@ -488,20 +489,9 @@ function readNotificationPermission(): BrowserNotificationPermission {
 }
 
 function readStoredBoolean(key: string, fallback: boolean): boolean {
-  try {
-    const raw = globalThis.localStorage?.getItem(key);
-    if (raw === 'true') return true;
-    if (raw === 'false') return false;
-  } catch {
-    // Ignore storage errors
-  }
-  return fallback;
+  return readStorageBool(key, fallback);
 }
 
 function writeStoredBoolean(key: string, value: boolean): void {
-  try {
-    globalThis.localStorage?.setItem(key, String(value));
-  } catch {
-    // Ignore storage errors
-  }
+  writeStorage(key, String(value));
 }

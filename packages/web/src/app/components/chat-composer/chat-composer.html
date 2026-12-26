@@ -30,122 +30,17 @@
 
   <div class="composer-wrap">
     @if (queue().length > 0) {
-      <div class="queue-panel" role="region" aria-label="Queued follow-up messages">
-        @if (queuePaused(); as paused) {
-          <div class="queue-paused" role="status">
-            <span class="queue-paused-text">
-              @if (paused === 'failed') {
-                The queue is paused because the run failed.
-              } @else {
-                The queue is paused because you stopped the run.
-              }
-            </span>
-            <button
-              type="button"
-              class="queue-continue"
-              (click)="queueContinueAnswer.emit()"
-            >
-              Continue answer
-            </button>
-            <button
-              type="button"
-              class="queue-continue secondary"
-              (click)="queueContinue.emit()"
-            >
-              Send queued
-            </button>
-          </div>
-        }
-        <button
-          type="button"
-          class="queue-head"
-          [attr.aria-expanded]="queueOpen()"
-          (click)="toggleQueue()"
-        >
-          <span class="queue-glyph" aria-hidden="true">⏲</span>
-          <span class="queue-title">Queued messages</span>
-          <span class="queue-count">{{ queue().length }}</span>
-          <span class="queue-caret" aria-hidden="true">›</span>
-        </button>
-        @if (queueOpen()) {
-          <div class="queue-list">
-            @for (item of queue(); track item.id) {
-              <div
-                class="queue-row"
-                [class.compaction]="item.compaction !== undefined"
-                [class.dragging]="draggingQueueId() === item.id"
-                [class.drag-over]="dragOverQueueId() === item.id"
-                draggable="true"
-                (dragstart)="onQueueDragStart($event, item)"
-                (dragover)="onQueueDragOver($event, item)"
-                (drop)="onQueueDrop($event, item)"
-                (dragend)="onQueueDragEnd()"
-              >
-                <span class="queue-grip" title="Drag to reorder" aria-hidden="true">⠿</span>
-                @if (item.compaction; as compaction) {
-                  <span
-                    class="queue-text"
-                    title="Runs where you place it: drag it before or after the queued messages."
-                  >
-                    Compact context
-                    @if (compaction.instructions) {
-                      <span class="queue-note">· “{{ compaction.instructions }}”</span>
-                    }
-                  </span>
-                  <div class="queue-actions">
-                    <button
-                      type="button"
-                      class="queue-remove"
-                      title="Cancel this scheduled compaction"
-                      aria-label="Cancel this scheduled compaction"
-                      (click)="queueRemove.emit(item.id)"
-                    >
-                      ×
-                    </button>
-                  </div>
-                } @else {
-                  <span class="queue-text" [title]="item.text">
-                    {{ item.text || (item.attachments?.length ? item.attachments![0]!.name : '') }}
-                    @if (item.attachments?.length) {
-                      <span class="queue-note">· {{ item.attachments!.length }} file{{ item.attachments!.length === 1 ? '' : 's' }}</span>
-                    }
-                    @if (queuedModelLabel(item); as model) {
-                      <span class="queue-note" title="The model this message runs on">· {{ model }}</span>
-                    }
-                  </span>
-                  <div class="queue-actions">
-                    <button
-                      type="button"
-                      class="queue-action"
-                      title="Edit in the composer"
-                      (click)="editQueued(item)"
-                    >
-                      ✎ <span>edit</span>
-                    </button>
-                    <button
-                      type="button"
-                      class="queue-action"
-                      title="Send now"
-                      (click)="queueSendNow.emit(item.id)"
-                    >
-                      ➤ <span>send</span>
-                    </button>
-                    <button
-                      type="button"
-                      class="queue-remove"
-                      title="Remove from the queue"
-                      aria-label="Remove from the queue"
-                      (click)="queueRemove.emit(item.id)"
-                    >
-                      ×
-                    </button>
-                  </div>
-                }
-              </div>
-            }
-          </div>
-        }
-      </div>
+      <app-queued-prompts-panel
+        [queue]="queue()"
+        [queuePaused]="queuePaused()"
+        [models]="models()"
+        (edit)="editQueued($event)"
+        (sendNow)="queueSendNow.emit($event)"
+        (remove)="queueRemove.emit($event)"
+        (reorder)="queueReorder.emit($event)"
+        (continueQueue)="queueContinue.emit()"
+        (continueAnswer)="queueContinueAnswer.emit()"
+      />
     }
 
     <div
@@ -675,204 +570,26 @@
   </div>
 
   @if (controlsSheetOpen()) {
-    <div
-      class="controls-sheet-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Composer settings"
-      (click)="closeControlsSheet()"
-    >
-      <div
-        class="controls-sheet"
-        [class.dragging]="sheetDragging()"
-        [style.height.px]="sheetHeight()"
-        [style.transform]="sheetTranslateY() ? 'translateY(' + sheetTranslateY() + 'px)' : null"
-        (click)="$event.stopPropagation()"
-      >
-        <div
-          class="controls-sheet-handle-area"
-          aria-hidden="true"
-          (pointerdown)="onSheetDragStart($event)"
-        >
-          <div class="controls-sheet-handle"></div>
-        </div>
-        <div class="controls-sheet-head" (pointerdown)="onSheetDragStart($event)">
-          <span class="controls-sheet-title">Model &amp; settings</span>
-          <button
-            type="button"
-            class="controls-sheet-close"
-            aria-label="Close"
-            (click)="closeControlsSheet()"
-          >
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
-              <path d="M4 4l8 8M12 4l-8 8" />
-            </svg>
-          </button>
-        </div>
-
-        <div class="controls-sheet-settings">
-          @if (sheetEngineOptions().length > 0) {
-            <div class="sheet-field">
-              <div class="sheet-field-head">
-                <span class="sheet-label">Engine</span>
-                @if (loadingModels()) {
-                  <span
-                    class="sheet-label-status"
-                    [attr.role]="modelOptions().length > 0 ? 'status' : null"
-                    [attr.aria-live]="modelOptions().length > 0 ? 'polite' : null"
-                  >
-                    <span class="sheet-spinner" aria-hidden="true"></span>
-                    <span>Loading…</span>
-                  </span>
-                }
-              </div>
-              <div class="sheet-chips" role="radiogroup" aria-label="Engine">
-                @for (eng of sheetEngineOptions(); track eng.id) {
-                  <button
-                    type="button"
-                    role="radio"
-                    class="sheet-chip"
-                    [class.active]="eng.id === selectedEngineId()"
-                    [attr.aria-checked]="eng.id === selectedEngineId()"
-                    [disabled]="eng.disabled || (!isFreshSession() && (disabled() || streaming()))"
-                    (click)="engineChange.emit(eng.id)"
-                  >
-                    {{ eng.label }}
-                  </button>
-                }
-              </div>
-            </div>
-          } @else if (loadingEngines()) {
-            <div class="sheet-field">
-              <div class="sheet-field-head">
-                <span class="sheet-label">Engine</span>
-                <span class="sheet-label-status" role="status" aria-live="polite">
-                  <span class="sheet-spinner" aria-hidden="true"></span>
-                  <span>Finding engines…</span>
-                </span>
-              </div>
-            </div>
-          }
-
-          @if (modeOptions().length > 0) {
-            <div class="sheet-field">
-              <span class="sheet-label">Mode</span>
-              <div class="sheet-segmented" role="radiogroup" aria-label="Mode">
-                @for (mode of modeOptions(); track mode.id) {
-                  <button
-                    type="button"
-                    role="radio"
-                    class="sheet-seg"
-                    [class.active]="mode.id === selectedMode()"
-                    [attr.aria-checked]="mode.id === selectedMode()"
-                    [disabled]="disabled() || loadingModels()"
-                    (click)="modeChange.emit(mode.id)"
-                  >
-                    {{ mode.label }}
-                  </button>
-                }
-              </div>
-            </div>
-          }
-
-          @if (thinkingOptions().length > 0) {
-            <div class="sheet-field">
-              <span class="sheet-label">Thinking</span>
-              <div class="sheet-segmented" role="radiogroup" aria-label="Thinking">
-                @for (think of thinkingOptions(); track think.id) {
-                  <button
-                    type="button"
-                    role="radio"
-                    class="sheet-seg"
-                    [class.active]="think.id === selectedThinking()"
-                    [attr.aria-checked]="think.id === selectedThinking()"
-                    [disabled]="disabled() || loadingModels()"
-                    (click)="thinkingChange.emit(think.id)"
-                  >
-                    {{ think.label }}
-                  </button>
-                }
-              </div>
-            </div>
-          }
-        </div>
-
-        <div
-          class="controls-sheet-models"
-          [attr.aria-busy]="loadingEngines() || loadingModels()"
-        >
-          @if (loadingModels() && modelOptions().length === 0) {
-            <div class="sheet-loading" role="status" aria-live="polite">
-              <span class="sheet-spinner sheet-spinner-lg" aria-hidden="true"></span>
-              <span>
-                @if (selectedEngineLabel(); as eng) {
-                  Loading {{ eng }} models &amp; settings…
-                } @else {
-                  Loading models &amp; settings…
-                }
-              </span>
-            </div>
-            <div class="sheet-skeleton-list" aria-hidden="true">
-              <span class="sheet-skeleton-row w-65"></span>
-              <span class="sheet-skeleton-row w-80"></span>
-              <span class="sheet-skeleton-row w-55"></span>
-              <span class="sheet-skeleton-row w-70"></span>
-            </div>
-          } @else {
-            @if (modelOptions().length > 6) {
-              <label class="sheet-search-wrap">
-                <svg class="sheet-search-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                  <circle cx="7" cy="7" r="4.5" />
-                  <path d="m10.5 10.5 3 3" />
-                </svg>
-                <input
-                  type="text"
-                  class="sheet-search"
-                  placeholder="Search models"
-                  aria-label="Search models"
-                  [value]="sheetModelFilter()"
-                  (input)="onSheetModelFilterInput($event)"
-                />
-              </label>
-            }
-            <div class="sheet-model-list" role="listbox" aria-label="Models">
-              @for (group of groupedSheetModels(); track group.label ?? $index) {
-                @if (group.label) {
-                  <div class="sheet-group-label">{{ group.label }}</div>
-                }
-                @for (opt of group.items; track opt.id) {
-                  <button
-                    type="button"
-                    role="option"
-                    class="sheet-model-item"
-                    [class.selected]="opt.id === selectedModel()"
-                    [attr.aria-selected]="opt.id === selectedModel()"
-                    [disabled]="disabled() || loadingModels() || opt.disabled"
-                    (click)="selectSheetModel(opt)"
-                  >
-                    <span class="sheet-model-main">
-                      <span class="sheet-model-name">{{ opt.label }}</span>
-                      @if (opt.description) {
-                        <span class="sheet-model-desc">{{ opt.description }}</span>
-                      }
-                    </span>
-                    @if (opt.meta) {
-                      <span class="sheet-model-meta">{{ opt.meta }}</span>
-                    }
-                    <svg class="sheet-model-check" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M3.5 8.5l3 3 6-7" />
-                    </svg>
-                  </button>
-                }
-              } @empty {
-                <div class="sheet-empty">
-                  {{ sheetModelFilter().trim() ? 'No models found' : 'No models available' }}
-                </div>
-              }
-            </div>
-          }
-        </div>
-      </div>
-    </div>
+    <app-composer-controls-sheet
+      [engineOptions]="engineOptions()"
+      [modelOptions]="modelOptions()"
+      [modeOptions]="modeOptions()"
+      [thinkingOptions]="thinkingOptions()"
+      [selectedEngineId]="selectedEngineId()"
+      [selectedEngineLabel]="selectedEngineLabel()"
+      [selectedModel]="selectedModel()"
+      [selectedMode]="selectedMode()"
+      [selectedThinking]="selectedThinking()"
+      [loadingEngines]="loadingEngines()"
+      [loadingModels]="loadingModels()"
+      [isFreshSession]="isFreshSession()"
+      [disabled]="disabled()"
+      [streaming]="streaming()"
+      (engineChange)="engineChange.emit($event)"
+      (modelChange)="modelChange.emit($event)"
+      (modeChange)="modeChange.emit($event)"
+      (thinkingChange)="thinkingChange.emit($event)"
+      (dismiss)="closeControlsSheet()"
+    />
   }
 }

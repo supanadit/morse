@@ -1,0 +1,183 @@
+@let sw = state();
+<div
+  class="image-lightbox"
+  role="dialog"
+  aria-modal="true"
+  aria-label="Switch engine"
+  (click)="dismiss.emit()"
+>
+  <div
+    class="lightbox-card modal-card switch-modal-card"
+    (click)="$event.stopPropagation()"
+  >
+    <div class="lightbox-header">
+      <span class="lightbox-title">
+        Switch engine · {{ fromEngineLabel() }} → {{ targetEngineLabel() }}
+      </span>
+      <button
+        type="button"
+        class="lightbox-close"
+        aria-label="Close"
+        [disabled]="sw.switching"
+        (click)="dismiss.emit()"
+      >
+        ×
+      </button>
+    </div>
+
+    <div class="modal-body switch-modal-body">
+      <div class="switch-section">
+        <span class="switch-label">Context handoff mode</span>
+        <div class="switch-mode-grid">
+          <button
+            type="button"
+            class="switch-mode-btn"
+            [class.active]="sw.contextMode === 'auto'"
+            [disabled]="sw.switching"
+            (click)="contextModeChange.emit('auto')"
+          >
+            <span class="switch-mode-title">Auto · Compact + Fallback</span>
+            <span class="switch-mode-desc">
+              Low token · tries engine compact, auto-falls back if limited
+            </span>
+          </button>
+          <button
+            type="button"
+            class="switch-mode-btn"
+            [class.active]="sw.contextMode === 'digest'"
+            [disabled]="sw.switching"
+            (click)="contextModeChange.emit('digest')"
+          >
+            <span class="switch-mode-title">Offline Compact Digest</span>
+            <span class="switch-mode-desc">
+              Instant · 0 outgoing engine calls · bounded ~1.5k tok
+            </span>
+          </button>
+          <button
+            type="button"
+            class="switch-mode-btn"
+            [class.active]="sw.contextMode === 'full-transcript'"
+            [disabled]="sw.switching"
+            (click)="contextModeChange.emit('full-transcript')"
+          >
+            <span class="switch-mode-title">
+              Full Transcript
+              @if (sw.prepared && sw.prepared.fullTranscriptTokens > 0) {
+                <span class="switch-cost-tag">
+                  ~{{ formatCompactTokens(sw.prepared.fullTranscriptTokens) }} tok
+                </span>
+              }
+            </span>
+            <span class="switch-mode-desc">
+              ⚠ High token cost · sends all prior turns verbatim
+            </span>
+          </button>
+          <button
+            type="button"
+            class="switch-mode-btn"
+            [class.active]="sw.contextMode === 'none'"
+            [disabled]="sw.switching"
+            (click)="contextModeChange.emit('none')"
+          >
+            <span class="switch-mode-title">No Context (Fresh)</span>
+            <span class="switch-mode-desc">
+              0 tokens · keeps unified transcript only
+            </span>
+          </button>
+        </div>
+      </div>
+
+      @if (sw.contextMode === 'auto' || sw.contextMode === 'digest') {
+        <div class="switch-row switch-instructions-row">
+          <input
+            type="text"
+            class="switch-input"
+            placeholder="Optional handoff focus (e.g., focus on auth bug & pending tests)"
+            [value]="sw.instructions"
+            [disabled]="sw.preparing || sw.switching"
+            (input)="onInstructionsInput($event)"
+            (keydown.enter)="regenerate.emit()"
+          />
+          <button
+            type="button"
+            class="modal-btn"
+            [disabled]="sw.preparing || sw.switching"
+            (click)="regenerate.emit()"
+          >
+            {{ sw.preparing ? 'Preparing…' : 'Regenerate' }}
+          </button>
+        </div>
+      }
+
+      @if (sw.error) {
+        <div class="switch-alert error">{{ sw.error }}</div>
+      }
+
+      @if (sw.preparing) {
+        <div class="switch-preparing">
+          <span class="typing-dots" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </span>
+          <span>Preparing handoff context…</span>
+        </div>
+      } @else if (sw.prepared; as prep) {
+        <div class="switch-status-bar">
+          <span class="switch-tier-pill">{{ prep.tierLabel }}</span>
+          <span
+            class="switch-token-pill"
+            [class.high]="isHighTokenWarning()"
+          >
+            ~{{ formatCompactTokens(draftTokens()) }} tokens
+          </span>
+        </div>
+
+        @if (prep.fallbackReason) {
+          <div class="switch-alert warn">
+            Fallback triggered: {{ prep.fallbackReason }}
+          </div>
+        }
+
+        @if (isHighTokenWarning()) {
+          <div class="switch-alert warn">
+            ⚠ High token context (~{{ formatCompactTokens(draftTokens()) }} tokens) will consume a large share of {{ targetEngineLabel() }}'s context window on the next turn.
+          </div>
+        }
+
+        @if (sw.contextMode !== 'none') {
+          <div class="switch-preview-wrap">
+            <label class="switch-label" for="switch-summary-editor">
+              Handoff context preview (editable before switching)
+            </label>
+            <textarea
+              id="switch-summary-editor"
+              class="switch-textarea"
+              rows="8"
+              [value]="sw.summaryDraft"
+              [disabled]="sw.switching"
+              (input)="onSummaryDraftInput($event)"
+            ></textarea>
+          </div>
+        }
+      }
+    </div>
+
+    <div class="modal-actions">
+      <button
+        type="button"
+        class="modal-btn"
+        [disabled]="sw.switching"
+        (click)="dismiss.emit()"
+      >
+        Cancel
+      </button>
+      <button
+        type="button"
+        class="modal-btn primary"
+        [disabled]="sw.preparing || sw.switching"
+        (click)="confirm.emit()"
+      >
+        {{ sw.switching ? 'Switching…' : 'Confirm & Switch' }}
+      </button>
+    </div>
+  </div>
+</div>

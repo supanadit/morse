@@ -2,7 +2,6 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
-  HostListener,
   type ElementRef,
   OnDestroy,
   OnInit,
@@ -81,6 +80,8 @@ import {
   type TurnMinimapItem,
 } from './components/turn-minimap/turn-minimap';
 import { TurnTrace } from './components/turn-trace/turn-trace';
+import { MessageAttachments } from './components/message-attachments/message-attachments';
+import { TranscriptDivider } from './components/transcript-divider/transcript-divider';
 import { NotificationToast } from './components/notification-toast/notification-toast';
 import type { MorseToast } from './services/notification.service';
 import { NotificationService } from './services/notification.service';
@@ -96,7 +97,9 @@ import { GitReposService } from './services/git-repos.service';
 import {
   MorseApiService,
   type GlobalSessionEvent,
+  type SessionStreamEvent,
 } from './services/morse-api.service';
+import { SessionStreamService } from './services/session-stream.service';
 import {
   FILE_TAB_PREFIX,
   WorkspaceTabsService,
@@ -115,6 +118,11 @@ import {
   type ShortcutId,
 } from './services/shortcuts.catalog';
 import { VsCodeBridgeService } from './services/vscode-bridge.service';
+import {
+  WorkbenchLayoutService,
+  type GitDrawerTab,
+} from './services/workbench-layout.service';
+import { extractApiErrorMessage } from './utils/api-error';
 import {
   formatTurnPreview,
   parseUserMessage,
@@ -150,30 +158,28 @@ import {
 } from './utils/workspace-drag';
 import { NoteHoverDirective } from './components/pin-annotation/note-hover.directive';
 import { PinDetailModal } from './components/pin-detail-modal/pin-detail-modal';
+import {
+  CompactConfirmModal,
+  type CompactConfirmRequest,
+} from './components/compact-confirm-modal/compact-confirm-modal';
+import {
+  ImageLightboxModal,
+  type ImagePreviewItem,
+} from './components/image-lightbox-modal/image-lightbox-modal';
+import {
+  ShortcutsHelpModal,
+  type ShortcutHelpGroup,
+  type ShortcutHelpRow,
+} from './components/shortcuts-help-modal/shortcuts-help-modal';
+import {
+  SwitchEngineModal,
+  type SwitchEngineModalState,
+} from './components/switch-engine-modal/switch-engine-modal';
 
 const MESSAGE_PAGE_SIZE = 30;
 const STORAGE_OPEN_TABS_KEY = 'morse.v2.openTabs';
 const STORAGE_ACTIVE_TAB_KEY = 'morse.v2.activeTabId';
 const STORAGE_DRAFT_TABS_KEY = 'morse.v2.draftTabs';
-const STORAGE_SIDEBAR_WIDTH_KEY = 'morse.v2.sidebarWidth';
-const DEFAULT_SIDEBAR_WIDTH = 256;
-const MIN_SIDEBAR_WIDTH = 200;
-const MAX_SIDEBAR_WIDTH = 480;
-const STORAGE_RIGHT_PANEL_KEY = 'morse.v2.rightPanel';
-const STORAGE_GIT_PANEL_OPEN_KEY = 'morse.v2.gitPanelOpen';
-const STORAGE_GIT_PANEL_WIDTH_KEY = 'morse.v2.gitPanelWidth';
-const DEFAULT_RIGHT_PANEL_WIDTH = 300;
-const MIN_RIGHT_PANEL_WIDTH = 240;
-const MAX_RIGHT_PANEL_WIDTH = 520;
-type RightPanelMode = 'files' | 'git' | null;
-const STORAGE_GIT_LOG_OPEN_KEY = 'morse.v2.gitLogOpen';
-const STORAGE_GIT_LOG_HEIGHT_KEY = 'morse.v2.gitLogHeight';
-const STORAGE_GIT_DRAWER_TAB_KEY = 'morse.v2.gitDrawerTab';
-type GitDrawerTab = 'log' | 'worktrees';
-const DEFAULT_GIT_LOG_HEIGHT = 310;
-const MIN_GIT_LOG_HEIGHT = 170;
-const MAX_GIT_LOG_HEIGHT = 680;
-const COMPACT_VIEWPORT_MEDIA = '(max-width: 900px)';
 const DRAFT_TAB_PREFIX = 'draft:';
 const PENDING_SESSION_PREFIX = 'pending:';
 const OPTIMISTIC_USER_PREFIX = 'optimistic-user-';
@@ -198,7 +204,6 @@ export type OpenTab = SessionTabItem;
   imports: [
     SessionSidebar,
     FileExplorer,
-    FileIcon,
     FilePreview,
     GitLog,
     GitPanel,
@@ -208,19 +213,29 @@ export type OpenTab = SessionTabItem;
     CodeEditorModal,
     PinAnnotation,
     PinDetailModal,
-    NoteHoverDirective,
+    CompactConfirmModal,
+    ImageLightboxModal,
+    ShortcutsHelpModal,
+    SwitchEngineModal,
+    MessageAttachments,
     CommandPalette,
     FindInFilesModal,
     TuiModal,
     InteractionCard,
     TurnMinimap,
     TurnTrace,
+    TranscriptDivider,
     ProjectPicker,
     NotificationToast,
   ],
   templateUrl: './app.html',
   styleUrl: './app.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(window:keydown)': 'onGlobalKeydown($event)',
+    '(window:pointermove)': 'onSidebarResizeMove($event)',
+    '(window:pointerup)': 'onSidebarResizeEnd()',
+  },
 })
 export class App implements OnInit, OnDestroy {
   private readonly api = inject(MorseApiService);
@@ -233,20 +248,14 @@ export class App implements OnInit, OnDestroy {
   protected readonly codePins = inject(CodePinsService);
   private readonly diagramCanvas = inject(DiagramCanvasService);
   protected readonly gitPanel = inject(GitPanelService);
+  protected readonly layout = inject(WorkbenchLayoutService);
+  private readonly sessionStream = inject(SessionStreamService);
   protected readonly gitRepos = inject(GitReposService);
   private readonly composerState = inject(ComposerStateService);
   private readonly engineCatalogDefaults = new Map<
     string,
     SessionComposerControls
   >();
-  private unsubscribeStream?: () => void;
-  private unsubscribeGlobalEvents?: () => void;
-  private activeStreamSessionId: string | null = null;
-  private sessionStreamClosed = false;
-  private sessionReconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private lastGlobalEventAt = 0;
-  private globalStreamClosed = false;
-  private globalReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private selectSessionSeq = 0;
   private readonly vscodeDisposables: Array<() => void> = [];
   private readonly pendingPromptStarts = new Set<string>();
@@ -419,43 +428,18 @@ export class App implements OnInit, OnDestroy {
   protected readonly liveSelection = signal<EditorSelectionPayload | null>(null);
   private dismissedSelectionKey: string | null = null;
 
-  private compactMediaQuery: MediaQueryList | null = null;
-  private readonly onCompactMediaChange = (event: MediaQueryListEvent) => {
-    const compact = event.matches;
-    this.isCompactViewport.set(compact);
-    if (compact) {
-      this.sidebarOpen.set(false);
-      this.rightPanel.set(null);
-    }
-  };
+  protected readonly isCompactViewport = this.layout.isCompactViewport;
+  protected readonly useSidebarDrawer = this.layout.useSidebarDrawer;
+  protected readonly useRightPanelDrawer = this.layout.useRightPanelDrawer;
+  protected readonly rightPanelDrawerDragging =
+    this.layout.rightPanelDrawerDragging;
 
-  protected readonly isCompactViewport = signal(
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia(COMPACT_VIEWPORT_MEDIA).matches
-      : false,
-  );
-  protected readonly useSidebarDrawer = computed(
-    () => this.isVsCode || this.isCompactViewport(),
-  );
-  protected readonly useRightPanelDrawer = computed(() =>
-    this.isCompactViewport(),
-  );
-  protected readonly rightPanelDrawerDragging = signal(false);
-
-  protected readonly sidebarOpen = signal(
-    !this.vscode.isVsCode && !this.isCompactViewport(),
-  );
-  protected readonly sidebarWidth = signal(readStoredSidebarWidth());
-  protected readonly rightPanel = signal<RightPanelMode>(
-    this.vscode.isVsCode || this.isCompactViewport()
-      ? null
-      : readStoredRightPanel(),
-  );
-  protected readonly gitPanelOpen = computed(() => this.rightPanel() === 'git');
-  protected readonly filesPanelOpen = computed(
-    () => this.rightPanel() === 'files',
-  );
-  protected readonly rightPanelWidth = signal(readStoredRightPanelWidth());
+  protected readonly sidebarOpen = this.layout.sidebarOpen;
+  protected readonly sidebarWidth = this.layout.sidebarWidth;
+  protected readonly rightPanel = this.layout.rightPanel;
+  protected readonly gitPanelOpen = this.layout.gitPanelOpen;
+  protected readonly filesPanelOpen = this.layout.filesPanelOpen;
+  protected readonly rightPanelWidth = this.layout.rightPanelWidth;
   protected readonly activeWorkspaceCwd = computed(
     () => this.activeSession()?.cwd || this.selectedCwd() || undefined,
   );
@@ -517,21 +501,13 @@ export class App implements OnInit, OnDestroy {
   protected readonly activeSessionPins = computed(() =>
     this.codePins.pinsForSession(this.contextSessionId()),
   );
-  protected readonly resizingSidebar = signal(false);
-  private sidebarResizeStartX = 0;
-  private sidebarResizeStartWidth = DEFAULT_SIDEBAR_WIDTH;
-  protected readonly resizingRightPanel = signal(false);
-  private rightPanelResizeStartX = 0;
-  private rightPanelResizeStartWidth = DEFAULT_RIGHT_PANEL_WIDTH;
-  protected readonly gitLogOpen = signal(this.loadGitLogOpen());
-  protected readonly gitDrawerTab = signal<GitDrawerTab>(
-    this.loadGitDrawerTab(),
-  );
-  protected readonly gitLogHeight = signal(this.loadGitLogHeight());
-  protected readonly gitLogMaximized = signal(false);
-  protected readonly resizingGitLog = signal(false);
-  private gitLogResizeStartY = 0;
-  private gitLogResizeStartHeight = DEFAULT_GIT_LOG_HEIGHT;
+  protected readonly resizingSidebar = this.layout.resizingSidebar;
+  protected readonly resizingRightPanel = this.layout.resizingRightPanel;
+  protected readonly gitLogOpen = this.layout.gitLogOpen;
+  protected readonly gitDrawerTab = this.layout.gitDrawerTab;
+  protected readonly gitLogHeight = this.layout.gitLogHeight;
+  protected readonly gitLogMaximized = this.layout.gitLogMaximized;
+  protected readonly resizingGitLog = this.layout.resizingGitLog;
   protected readonly engines = signal<EngineInfo[]>([]);
   protected readonly loadingEngines = signal(true);
   protected readonly loadingModels = signal(false);
@@ -740,34 +716,12 @@ export class App implements OnInit, OnDestroy {
   protected readonly initStatus = signal('Starting Morse...');
   protected readonly deletingSessionIds = signal<ReadonlySet<string>>(new Set());
   protected readonly deletingProjectCwds = signal<ReadonlySet<string>>(new Set());
-  protected readonly previewingImage = signal<{ src: string; name: string } | null>(
+  protected readonly previewingImage = signal<ImagePreviewItem | null>(null);
+  protected readonly previewingPin = signal<ParsedPinChip | null>(null);
+  protected readonly compactConfirm = signal<CompactConfirmRequest | null>(null);
+  protected readonly switchEngineModal = signal<SwitchEngineModalState | null>(
     null,
   );
-  protected readonly previewingPin = signal<ParsedPinChip | null>(null);
-  protected readonly compactConfirm = signal<{
-    instructions?: string;
-    engineName: string;
-    method: 'acp' | 'native' | 'relay';
-    methodLabel: string;
-  } | null>(null);
-  protected readonly switchEngineModal = signal<{
-    sessionId: string;
-    fromEngineId: string;
-    targetEngineId: string;
-    contextMode: SwitchEngineContextMode;
-    instructions: string;
-    preparing: boolean;
-    switching: boolean;
-    prepared: PrepareSwitchEngineResponse | null;
-    summaryDraft: string;
-    error: string | null;
-  } | null>(null);
-  protected readonly switchEngineDraftTokens = computed(() => {
-    const modal = this.switchEngineModal();
-    if (!modal) return 0;
-    const trimmed = modal.summaryDraft.trim();
-    return trimmed ? Math.max(1, Math.ceil(trimmed.length / 4)) : 0;
-  });
   protected readonly availableSwitchEngines = computed(() =>
     this.engines().filter((e) => e.available),
   );
@@ -832,8 +786,6 @@ export class App implements OnInit, OnDestroy {
         }));
     },
   );
-  protected readonly expandedCompactionId = signal<string | null>(null);
-  protected readonly expandedFileChipId = signal<string | null>(null);
   protected readonly resolvingInteractionId = signal<string | null>(null);
   protected readonly activePendingInteractions = computed(
     () => this.activeSession()?.pendingInteractions ?? [],
@@ -935,7 +887,6 @@ export class App implements OnInit, OnDestroy {
     () => this.isFreshSession() && !this.selectedEngineId(),
   );
 
-  @HostListener('window:keydown', ['$event'])
   protected onGlobalKeydown(event: KeyboardEvent): void {
     if (event.key !== 'Escape') {
       return;
@@ -1311,26 +1262,9 @@ export class App implements OnInit, OnDestroy {
   });
 
   /** The keys help, grouped and labelled from the same catalog the keys use. */
-  protected readonly shortcutGroups = computed<
-    Array<{
-      name: ShortcutGroup;
-      rows: Array<{
-        id: ShortcutId;
-        label: string;
-        detail: string;
-        keys: string;
-        available: boolean | undefined;
-      }>;
-    }>
-  >(() => {
+  protected readonly shortcutGroups = computed<ShortcutHelpGroup[]>(() => {
     const availability = this.shortcuts.available();
-    const groups = new Map<ShortcutGroup, Array<{
-      id: ShortcutId;
-      label: string;
-      detail: string;
-      keys: string;
-      available: boolean | undefined;
-    }>>();
+    const groups = new Map<ShortcutGroup, ShortcutHelpRow[]>();
     for (const spec of SHORTCUTS) {
       const rows = groups.get(spec.group) ?? [];
       rows.push({
@@ -1347,8 +1281,6 @@ export class App implements OnInit, OnDestroy {
     return [...groups].map(([name, rows]) => ({ name, rows }));
   });
 
-  private lastStreamEventAt = 0;
-  private streamWatchdogTimer: ReturnType<typeof setInterval> | null = null;
   private activeRealSessionId(): string | null {
     const id = this.activeSession()?.id ?? this.activeTabId();
     if (
@@ -1362,113 +1294,22 @@ export class App implements OnInit, OnDestroy {
     return id;
   }
 
-  private readonly onVisibilityChange = () => {
-    if (document.visibilityState !== 'visible') return;
-    if (
-      !this.isVsCode &&
-      (this.globalStreamClosed || Date.now() - this.lastGlobalEventAt > 20_000)
-    ) {
-      this.connectGlobalSessionEvents();
-      void this.loadSessions();
-    }
-    const activeId = this.activeRealSessionId();
-    if (!activeId) {
-      return;
-    }
-    const streamStale =
-      this.sessionStreamClosed ||
-      this.activeStreamSessionId !== activeId ||
-      Date.now() - this.lastStreamEventAt > 20_000;
-    if (!this.isVsCode && streamStale) {
-      void this.subscribeToSession(activeId);
-    }
-    if (this.streaming() || streamStale || Date.now() - this.lastStreamEventAt > 5_000) {
-      void this.refreshActiveSessionQuietly(activeId);
-    }
-  };
-
-  private connectGlobalSessionEvents(): void {
-    if (this.globalReconnectTimer !== null) {
-      clearTimeout(this.globalReconnectTimer);
-      this.globalReconnectTimer = null;
-    }
-    this.unsubscribeGlobalEvents?.();
-    this.lastGlobalEventAt = Date.now();
-    this.globalStreamClosed = false;
-    this.unsubscribeGlobalEvents = this.api.subscribeGlobalSessionEvents(
-      (event) => this.handleGlobalSessionEvent(event),
-      () => {
-        this.lastGlobalEventAt = Date.now();
-        this.globalStreamClosed = false;
+  async ngOnInit(): Promise<void> {
+    this.sessionStream.start({
+      getActiveSessionId: () => this.activeRealSessionId(),
+      isStreaming: () => this.streaming(),
+      onGlobalEvent: (event) => this.handleGlobalSessionEvent(event),
+      onGlobalReconnect: () => {
         void this.loadSessions();
         const activeId = this.activeRealSessionId();
         if (activeId) {
           void this.onSelectSession(activeId, true);
         }
       },
-      () => {
-        this.lastGlobalEventAt = Date.now();
-        this.globalStreamClosed = false;
-      },
-      (closed) => {
-        if (!closed) return;
-        this.globalStreamClosed = true;
-        if (this.globalReconnectTimer !== null) return;
-        this.globalReconnectTimer = setTimeout(() => {
-          this.globalReconnectTimer = null;
-          this.connectGlobalSessionEvents();
-          void this.loadSessions();
-        }, 2_000);
-      },
-    );
-  }
-
-  async ngOnInit(): Promise<void> {
-    if (
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function'
-    ) {
-      this.compactMediaQuery = window.matchMedia(COMPACT_VIEWPORT_MEDIA);
-      this.isCompactViewport.set(this.compactMediaQuery.matches);
-      if (this.compactMediaQuery.matches) {
-        this.sidebarOpen.set(false);
-        this.rightPanel.set(null);
-      }
-      this.compactMediaQuery.addEventListener(
-        'change',
-        this.onCompactMediaChange,
-      );
-    }
-    document.addEventListener('visibilitychange', this.onVisibilityChange);
-    this.streamWatchdogTimer = setInterval(() => {
-      if (
-        !this.isVsCode &&
-        (this.globalStreamClosed ||
-          Date.now() - this.lastGlobalEventAt > 40_000)
-      ) {
-        this.connectGlobalSessionEvents();
-        void this.loadSessions();
-      }
-      const activeId = this.activeRealSessionId();
-      if (!activeId) {
-        return;
-      }
-      const streamDead =
-        !this.isVsCode &&
-        (this.sessionStreamClosed ||
-          this.activeStreamSessionId !== activeId ||
-          Date.now() - this.lastStreamEventAt > 35_000);
-      if (streamDead) {
-        void this.subscribeToSession(activeId);
-        void this.refreshActiveSessionQuietly(activeId);
-      } else if (
-        this.streaming() &&
-        Date.now() - this.lastStreamEventAt > 20_000
-      ) {
-        void this.refreshActiveSessionQuietly(activeId);
-      }
-    }, 10_000);
-    this.connectGlobalSessionEvents();
+      onReloadSessions: () => void this.loadSessions(),
+      onSessionEvent: (id, event) => this.handleSessionStreamEvent(id, event),
+      onRefreshActiveSession: (id) => void this.refreshActiveSessionQuietly(id),
+    });
     if (this.vscode.isVsCode) {
       const ctx = this.vscode.context;
       this.hostSurface.set(ctx.surface);
@@ -1554,22 +1395,7 @@ export class App implements OnInit, OnDestroy {
       dispose();
     }
     this.vscodeDisposables.length = 0;
-    this.compactMediaQuery?.removeEventListener(
-      'change',
-      this.onCompactMediaChange,
-    );
-    this.compactMediaQuery = null;
-    document.removeEventListener('visibilitychange', this.onVisibilityChange);
-    if (this.streamWatchdogTimer !== null) {
-      clearInterval(this.streamWatchdogTimer);
-      this.streamWatchdogTimer = null;
-    }
-    if (this.globalReconnectTimer !== null) {
-      clearTimeout(this.globalReconnectTimer);
-      this.globalReconnectTimer = null;
-    }
-    this.unsubscribeGlobalEvents?.();
-    this.disconnectSessionStream();
+    this.sessionStream.stop();
     if (this.scrollRafId !== null) {
       cancelAnimationFrame(this.scrollRafId);
       this.scrollRafId = null;
@@ -1578,27 +1404,12 @@ export class App implements OnInit, OnDestroy {
 
   protected toggleSidebar(): void {
     if (this.isEmbeddedTab()) return;
-    this.sidebarOpen.update((open) => {
-      const next = !open;
-      if (next && this.useRightPanelDrawer()) {
-        this.rightPanel.set(null);
-      }
-      return next;
-    });
+    this.layout.toggleSidebar();
   }
 
   protected toggleFilesPanel(): void {
     if (!this.showWebChrome() || !this.hasWorkspaceContext()) return;
-    const next: RightPanelMode =
-      this.rightPanel() === 'files' ? null : 'files';
-    if (next && this.useSidebarDrawer()) {
-      this.sidebarOpen.set(false);
-    }
-    if (this.useRightPanelDrawer()) {
-      this.rightPanel.set(next);
-    } else {
-      this.setRightPanel(next);
-    }
+    const next = this.layout.toggleRightPanel('files');
     const cwd = this.activeWorkspaceCwd();
     if (next === 'files' && cwd) {
       void this.workspaceTabs.refreshFilesIndex(cwd);
@@ -1607,24 +1418,11 @@ export class App implements OnInit, OnDestroy {
 
   protected toggleGitPanel(): void {
     if (!this.showWebChrome() || !this.hasWorkspaceContext()) return;
-    const next: RightPanelMode = this.rightPanel() === 'git' ? null : 'git';
-    if (next && this.useSidebarDrawer()) {
-      this.sidebarOpen.set(false);
-    }
-    if (this.useRightPanelDrawer()) {
-      this.rightPanel.set(next);
-    } else {
-      this.setRightPanel(next);
-    }
+    this.layout.toggleRightPanel('git');
   }
 
   protected closeRightPanel(): void {
-    this.rightPanelDrawerDragging.set(false);
-    if (this.useRightPanelDrawer()) {
-      this.rightPanel.set(null);
-    } else {
-      this.setRightPanel(null);
-    }
+    this.layout.closeRightPanel();
   }
 
   protected onRightPanelDragStart(event: DragEvent): void {
@@ -1639,26 +1437,8 @@ export class App implements OnInit, OnDestroy {
     this.closeRightPanel();
   }
 
-  private setRightPanel(panel: RightPanelMode): void {
-    this.rightPanel.set(panel);
-    try {
-      globalThis.localStorage?.setItem(
-        STORAGE_RIGHT_PANEL_KEY,
-        panel ?? 'none',
-      );
-      globalThis.localStorage?.setItem(
-        STORAGE_GIT_PANEL_OPEN_KEY,
-        panel === 'git' ? '1' : '0',
-      );
-    } catch {
-      // Ignore storage errors
-    }
-  }
-
   protected closeSidebarDrawer(): void {
-    if (this.useSidebarDrawer()) {
-      this.sidebarOpen.set(false);
-    }
+    this.layout.closeSidebarDrawer();
   }
 
   protected openActiveSessionInTab(): void {
@@ -1675,211 +1455,60 @@ export class App implements OnInit, OnDestroy {
 
   protected onSidebarResizeStart(event: PointerEvent): void {
     event.preventDefault();
-    this.resizingSidebar.set(true);
-    this.sidebarResizeStartX = event.clientX;
-    this.sidebarResizeStartWidth = this.sidebarWidth();
+    this.layout.startSidebarResize(event.clientX);
   }
 
   protected resetSidebarWidth(): void {
-    this.setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+    this.layout.resetSidebarWidth();
   }
 
   protected onRightPanelResizeStart(event: PointerEvent): void {
     event.preventDefault();
-    this.resizingRightPanel.set(true);
-    this.rightPanelResizeStartX = event.clientX;
-    this.rightPanelResizeStartWidth = this.rightPanelWidth();
+    this.layout.startRightPanelResize(event.clientX);
   }
 
   protected resetRightPanelWidth(): void {
-    this.setRightPanelWidth(DEFAULT_RIGHT_PANEL_WIDTH);
+    this.layout.resetRightPanelWidth();
   }
 
   protected toggleGitLog(): void {
     if (!this.showWebChrome() || !this.hasWorkspaceContext()) return;
-    const next = !this.gitLogOpen();
-    this.gitLogOpen.set(next);
-    if (!next) {
-      this.gitLogMaximized.set(false);
-    }
-    try {
-      globalThis.localStorage?.setItem(STORAGE_GIT_LOG_OPEN_KEY, String(next));
-    } catch {
-      // Ignore storage errors
-    }
+    this.layout.toggleGitLog();
   }
 
   protected setGitDrawerTab(tab: GitDrawerTab): void {
-    this.gitDrawerTab.set(tab);
-    try {
-      globalThis.localStorage?.setItem(STORAGE_GIT_DRAWER_TAB_KEY, tab);
-    } catch {
-      // Ignore storage errors
-    }
+    this.layout.setGitDrawerTab(tab);
   }
 
   protected openGitDrawerTab(tab: GitDrawerTab): void {
     if (!this.showWebChrome() || !this.hasWorkspaceContext()) return;
-    this.setGitDrawerTab(tab);
-    if (!this.gitLogOpen()) {
-      this.gitLogOpen.set(true);
-      try {
-        globalThis.localStorage?.setItem(STORAGE_GIT_LOG_OPEN_KEY, 'true');
-      } catch {
-        // Ignore storage errors
-      }
-    }
+    this.layout.openGitDrawerTab(tab);
   }
 
   protected closeGitLog(): void {
-    this.gitLogOpen.set(false);
-    this.gitLogMaximized.set(false);
-    try {
-      globalThis.localStorage?.setItem(STORAGE_GIT_LOG_OPEN_KEY, 'false');
-    } catch {
-      // Ignore storage errors
-    }
+    this.layout.closeGitLog();
   }
 
   protected toggleGitLogMaximized(): void {
-    this.gitLogMaximized.update((v) => !v);
+    this.layout.toggleGitLogMaximized();
   }
 
   protected onGitLogResizeStart(event: PointerEvent): void {
     if (this.gitLogMaximized()) return;
     event.preventDefault();
-    this.resizingGitLog.set(true);
-    this.gitLogResizeStartY = event.clientY;
-    this.gitLogResizeStartHeight = this.gitLogHeight();
+    this.layout.startGitLogResize(event.clientY);
   }
 
   protected resetGitLogHeight(): void {
-    this.setGitLogHeight(DEFAULT_GIT_LOG_HEIGHT);
+    this.layout.resetGitLogHeight();
   }
 
-  @HostListener('window:pointermove', ['$event'])
   protected onSidebarResizeMove(event: PointerEvent): void {
-    if (this.resizingSidebar()) {
-      const next = Math.min(
-        MAX_SIDEBAR_WIDTH,
-        Math.max(
-          MIN_SIDEBAR_WIDTH,
-          Math.round(
-            this.sidebarResizeStartWidth +
-              (event.clientX - this.sidebarResizeStartX),
-          ),
-        ),
-      );
-      this.setSidebarWidth(next);
-    }
-    if (this.resizingRightPanel()) {
-      const next = Math.min(
-        MAX_RIGHT_PANEL_WIDTH,
-        Math.max(
-          MIN_RIGHT_PANEL_WIDTH,
-          Math.round(
-            this.rightPanelResizeStartWidth -
-              (event.clientX - this.rightPanelResizeStartX),
-          ),
-        ),
-      );
-      this.setRightPanelWidth(next);
-    }
-    if (this.resizingGitLog()) {
-      const maxH = Math.min(
-        MAX_GIT_LOG_HEIGHT,
-        Math.max(260, Math.round(window.innerHeight * 0.72)),
-      );
-      const next = Math.min(
-        maxH,
-        Math.max(
-          MIN_GIT_LOG_HEIGHT,
-          Math.round(
-            this.gitLogResizeStartHeight +
-              (this.gitLogResizeStartY - event.clientY),
-          ),
-        ),
-      );
-      this.setGitLogHeight(next);
-    }
+    this.layout.handlePointerMove(event.clientX, event.clientY);
   }
 
-  @HostListener('window:pointerup')
   protected onSidebarResizeEnd(): void {
-    if (this.resizingSidebar()) {
-      this.resizingSidebar.set(false);
-    }
-    if (this.resizingRightPanel()) {
-      this.resizingRightPanel.set(false);
-    }
-    if (this.resizingGitLog()) {
-      this.resizingGitLog.set(false);
-    }
-  }
-
-  private setSidebarWidth(width: number): void {
-    this.sidebarWidth.set(width);
-    try {
-      globalThis.localStorage?.setItem(STORAGE_SIDEBAR_WIDTH_KEY, String(width));
-    } catch {
-      // Ignore storage errors
-    }
-  }
-
-  private setRightPanelWidth(width: number): void {
-    this.rightPanelWidth.set(width);
-    try {
-      globalThis.localStorage?.setItem(
-        STORAGE_GIT_PANEL_WIDTH_KEY,
-        String(width),
-      );
-    } catch {
-      // Ignore storage errors
-    }
-  }
-
-  private setGitLogHeight(height: number): void {
-    this.gitLogHeight.set(height);
-    try {
-      globalThis.localStorage?.setItem(
-        STORAGE_GIT_LOG_HEIGHT_KEY,
-        String(height),
-      );
-    } catch {
-      // Ignore storage errors
-    }
-  }
-
-  private loadGitLogOpen(): boolean {
-    try {
-      return globalThis.localStorage?.getItem(STORAGE_GIT_LOG_OPEN_KEY) === 'true';
-    } catch {
-      return false;
-    }
-  }
-
-  private loadGitDrawerTab(): GitDrawerTab {
-    try {
-      return globalThis.localStorage?.getItem(STORAGE_GIT_DRAWER_TAB_KEY) ===
-        'worktrees'
-        ? 'worktrees'
-        : 'log';
-    } catch {
-      return 'log';
-    }
-  }
-
-  private loadGitLogHeight(): number {
-    try {
-      const raw = globalThis.localStorage?.getItem(STORAGE_GIT_LOG_HEIGHT_KEY);
-      const parsed = raw ? Number.parseInt(raw, 10) : NaN;
-      if (Number.isFinite(parsed)) {
-        return Math.min(MAX_GIT_LOG_HEIGHT, Math.max(MIN_GIT_LOG_HEIGHT, parsed));
-      }
-    } catch {
-      // Ignore storage errors
-    }
-    return DEFAULT_GIT_LOG_HEIGHT;
+    this.layout.handlePointerUp();
   }
 
   protected focusSearch(): void {
@@ -2183,15 +1812,13 @@ export class App implements OnInit, OnDestroy {
     void this.runPrepareSwitchEngine();
   }
 
-  protected onSwitchInstructionsInput(event: Event): void {
-    const value = (event.target as HTMLInputElement).value;
+  protected onSwitchInstructionsChange(value: string): void {
     this.switchEngineModal.update((m) =>
       m ? { ...m, instructions: value } : null,
     );
   }
 
-  protected onSwitchSummaryDraftInput(event: Event): void {
-    const value = (event.target as HTMLTextAreaElement).value;
+  protected onSwitchSummaryDraftChange(value: string): void {
     this.switchEngineModal.update((m) =>
       m ? { ...m, summaryDraft: value } : null,
     );
@@ -2342,7 +1969,8 @@ export class App implements OnInit, OnDestroy {
         this.restoreTranscriptScroll(id);
         if (
           !this.isVsCode &&
-          (this.sessionStreamClosed || this.activeStreamSessionId !== id)
+          (this.sessionStream.isSessionStreamDisconnected ||
+            this.sessionStream.currentStreamSessionId !== id)
         ) {
           void this.subscribeToSession(id);
         }
@@ -2988,15 +2616,6 @@ export class App implements OnInit, OnDestroy {
     this.previewingPin.set(null);
   }
 
-  protected formatPinChipName(pin: ParsedPinChip): string {
-    const base = fileBaseName(pin.path);
-    return pin.kind === 'dir' ? `${base}/` : base;
-  }
-
-  protected pinChipIconKind(pin: ParsedPinChip): FileIconKind {
-    return fileIconKind(pin.path, pin.kind === 'dir');
-  }
-
   protected openPreviewedPinFile(pin: ParsedPinChip): void {
     const cwd = this.activeWorkspaceCwd();
     if (!cwd) return;
@@ -3443,25 +3062,11 @@ export class App implements OnInit, OnDestroy {
     this.openProjectPicker();
   }
 
-  protected toggleCompaction(id: string): void {
-    this.expandedCompactionId.update((cur) => (cur === id ? null : id));
-  }
-
   protected parseUserMessageView(message: SessionMessage): ParsedUserMessage {
     return parseUserMessage(message);
   }
 
-  protected toggleFileChip(chip: ParsedFileChip): void {
-    if (!chip.textContent) return;
-    this.expandedFileChipId.update((cur) => (cur === chip.id ? null : chip.id));
-  }
-
-  protected formatCompactTokens(tokens: number): string {
-    if (tokens >= 1000) {
-      return `${(tokens / 1000).toFixed(1).replace(/\.0$/, '')}k`;
-    }
-    return String(Math.round(tokens));
-  }
+  protected readonly formatCompactTokens = formatCompactTokenCount;
 
   protected renderMessageHtml(text: string): SafeHtml {
     if (!text) return '';
@@ -3764,23 +3369,6 @@ export class App implements OnInit, OnDestroy {
     const hit = this.thinkingLevels().find((t) => t.id === level);
     if (hit) return hit.label;
     return level.charAt(0).toUpperCase() + level.slice(1);
-  }
-
-  protected formatHandoffTierShort(tier: SessionHandoffTier): string {
-    switch (tier) {
-      case 'existing-compaction':
-        return 'Reused compaction';
-      case 'handoff-prompt':
-        return 'Compacted';
-      case 'compaction-plus-digest':
-        return 'Compaction + digest';
-      case 'transcript-digest':
-        return 'Offline digest';
-      case 'full-transcript':
-        return 'Full transcript';
-      case 'none':
-        return 'Fresh start';
-    }
   }
 
   protected formatMessageMetaTooltip(message: SessionMessage): string {
@@ -4313,7 +3901,6 @@ export class App implements OnInit, OnDestroy {
   }
 
   private handleGlobalSessionEvent(event: GlobalSessionEvent): void {
-    this.lastGlobalEventAt = Date.now();
     if (!this.vscode.isVsCode) {
       this.notifications.handleEvent(event);
     }
@@ -4356,8 +3943,8 @@ export class App implements OnInit, OnDestroy {
           this.streaming.set(true);
           if (
             !this.isVsCode &&
-            (this.sessionStreamClosed ||
-              this.activeStreamSessionId !== incoming.id)
+            (this.sessionStream.isSessionStreamDisconnected ||
+              this.sessionStream.currentStreamSessionId !== incoming.id)
           ) {
             void this.subscribeToSession(incoming.id);
           }
@@ -4459,154 +4046,105 @@ export class App implements OnInit, OnDestroy {
   }
 
   private disconnectSessionStream(): void {
-    if (this.sessionReconnectTimer !== null) {
-      clearTimeout(this.sessionReconnectTimer);
-      this.sessionReconnectTimer = null;
-    }
-    this.unsubscribeStream?.();
-    this.unsubscribeStream = undefined;
-    this.activeStreamSessionId = null;
-    this.sessionStreamClosed = false;
+    this.sessionStream.disconnectSession();
   }
 
   private subscribeToSession(id: string): Promise<void> {
-    this.disconnectSessionStream();
-    this.activeStreamSessionId = id;
-    this.sessionStreamClosed = false;
-    return new Promise<void>((resolve) => {
-      let settled = false;
-      const done = () => {
-        if (!settled) {
-          settled = true;
-          resolve();
+    return this.sessionStream.connectSession(id);
+  }
+
+  private handleSessionStreamEvent(
+    id: string,
+    event: SessionStreamEvent,
+  ): void {
+    if (event.type === 'session/message') {
+      this.upsertMessage(event.message);
+      if (
+        event.message.role === 'assistant' &&
+        event.message.steps?.some((s) => s.status === 'running') &&
+        !this.streaming()
+      ) {
+        this.streaming.set(true);
+        this.setSessionStreaming(id, true);
+        this.startSessionRunClock(
+          id,
+          this.activeSession()?.messages ?? [],
+        );
+      }
+      if (!this.userScrolledAway) {
+        this.scrollTranscriptToBottom();
+      }
+    } else if (event.type === 'session/sync') {
+      void this.refreshActiveSessionQuietly(id);
+    } else if (event.type === 'session/activity') {
+      if (event.activity.status === 'idle') {
+        this.activity.set(null);
+      } else {
+        this.activity.set(event.activity);
+        if (!this.streaming()) {
+          this.streaming.set(true);
+          this.setSessionStreaming(id, true);
+          this.startSessionRunClock(
+            id,
+            this.activeSession()?.messages ?? [],
+          );
         }
-      };
-
-      this.lastStreamEventAt = Date.now();
-      this.unsubscribeStream = this.api.subscribeSessionEvents(
-        id,
-        (event) => {
-          if (this.activeStreamSessionId !== id) {
-            return;
-          }
-          this.lastStreamEventAt = Date.now();
-          this.sessionStreamClosed = false;
-          if (event.type === 'session/message') {
-            this.upsertMessage(event.message);
-            if (
-              event.message.role === 'assistant' &&
-              event.message.steps?.some((s) => s.status === 'running') &&
-              !this.streaming()
-            ) {
-              this.streaming.set(true);
-              this.setSessionStreaming(id, true);
-              this.startSessionRunClock(
-                id,
-                this.activeSession()?.messages ?? [],
-              );
-            }
-            if (!this.userScrolledAway) {
-              this.scrollTranscriptToBottom();
-            }
-          } else if (event.type === 'session/sync') {
-            void this.refreshActiveSessionQuietly(id);
-          } else if (event.type === 'session/activity') {
-            if (event.activity.status === 'idle') {
-              this.activity.set(null);
-            } else {
-              this.activity.set(event.activity);
-              if (!this.streaming()) {
-                this.streaming.set(true);
-                this.setSessionStreaming(id, true);
-                this.startSessionRunClock(
-                  id,
-                  this.activeSession()?.messages ?? [],
-                );
-              }
-            }
-            if (!this.userScrolledAway) {
-              this.scrollTranscriptToBottom();
-            }
-          } else if (event.type === 'session/usage') {
-            this.activeSession.update((current) =>
-              current && current.id === id
-                ? { ...current, usage: event.usage }
-                : current,
-            );
-          } else if (event.type === 'session/queue') {
-            this.applyQueueState(event.state);
-          } else if (event.type === 'commands') {
-            this.activeSession.update((current) =>
-              current && current.id === id
-                ? { ...current, commands: event.commands }
-                : current,
-            );
-          } else if (event.type === 'interaction/requested') {
-            this.activeSession.update((current) => {
-              if (!current || current.id !== id) return current;
-              const existing = current.pendingInteractions ?? [];
-              if (existing.some((item) => item.id === event.interaction.id)) {
-                return current;
-              }
-              return {
-                ...current,
-                pendingInteractions: [...existing, event.interaction],
-              };
-            });
-          } else if (event.type === 'interaction/resolved') {
-            this.activeSession.update((current) => {
-              if (!current || current.id !== id) return current;
-              const existing = current.pendingInteractions;
-              if (!existing?.length) return current;
-              const next = existing.filter(
-                (item) => item.id !== event.interactionId,
-              );
-              return { ...current, pendingInteractions: next };
-            });
-            if (this.resolvingInteractionId() === event.interactionId) {
-              this.resolvingInteractionId.set(null);
-            }
-          } else if (event.type === 'turn/done') {
-            this.streaming.set(false);
-            this.activity.set(null);
-            this.setSessionStreaming(id, false);
-            this.stopSessionRunClock(id);
-            void this.loadSessions();
-          } else if (event.type === 'turn/error') {
-            this.streaming.set(false);
-            this.activity.set(null);
-            this.setSessionStreaming(id, false);
-            this.stopSessionRunClock(id);
-            this.errorMessage.set(event.message);
-          }
-        },
-        done,
-        () => {
-          if (this.activeStreamSessionId !== id) return;
-          this.lastStreamEventAt = Date.now();
-          this.sessionStreamClosed = false;
-          void this.refreshActiveSessionQuietly(id);
-        },
-        () => {
-          if (this.activeStreamSessionId !== id) return;
-          this.lastStreamEventAt = Date.now();
-          this.sessionStreamClosed = false;
-        },
-        (closed) => {
-          if (!closed || this.activeStreamSessionId !== id) return;
-          this.sessionStreamClosed = true;
-          if (this.sessionReconnectTimer !== null) return;
-          this.sessionReconnectTimer = setTimeout(() => {
-            this.sessionReconnectTimer = null;
-            if (this.activeSession()?.id !== id) return;
-            void this.subscribeToSession(id);
-            void this.refreshActiveSessionQuietly(id);
-          }, 1_500);
-        },
+      }
+      if (!this.userScrolledAway) {
+        this.scrollTranscriptToBottom();
+      }
+    } else if (event.type === 'session/usage') {
+      this.activeSession.update((current) =>
+        current && current.id === id
+          ? { ...current, usage: event.usage }
+          : current,
       );
-
-      setTimeout(done, 150);
-    });
+    } else if (event.type === 'session/queue') {
+      this.applyQueueState(event.state);
+    } else if (event.type === 'commands') {
+      this.activeSession.update((current) =>
+        current && current.id === id
+          ? { ...current, commands: event.commands }
+          : current,
+      );
+    } else if (event.type === 'interaction/requested') {
+      this.activeSession.update((current) => {
+        if (!current || current.id !== id) return current;
+        const existing = current.pendingInteractions ?? [];
+        if (existing.some((item) => item.id === event.interaction.id)) {
+          return current;
+        }
+        return {
+          ...current,
+          pendingInteractions: [...existing, event.interaction],
+        };
+      });
+    } else if (event.type === 'interaction/resolved') {
+      this.activeSession.update((current) => {
+        if (!current || current.id !== id) return current;
+        const existing = current.pendingInteractions;
+        if (!existing?.length) return current;
+        const next = existing.filter(
+          (item) => item.id !== event.interactionId,
+        );
+        return { ...current, pendingInteractions: next };
+      });
+      if (this.resolvingInteractionId() === event.interactionId) {
+        this.resolvingInteractionId.set(null);
+      }
+    } else if (event.type === 'turn/done') {
+      this.streaming.set(false);
+      this.activity.set(null);
+      this.setSessionStreaming(id, false);
+      this.stopSessionRunClock(id);
+      void this.loadSessions();
+    } else if (event.type === 'turn/error') {
+      this.streaming.set(false);
+      this.activity.set(null);
+      this.setSessionStreaming(id, false);
+      this.stopSessionRunClock(id);
+      this.errorMessage.set(event.message);
+    }
   }
 
   private async refreshActiveSessionQuietly(id: string): Promise<void> {
@@ -4645,7 +4183,8 @@ export class App implements OnInit, OnDestroy {
       }
       if (
         !this.isVsCode &&
-        (this.sessionStreamClosed || this.activeStreamSessionId !== id)
+        (this.sessionStream.isSessionStreamDisconnected ||
+          this.sessionStream.currentStreamSessionId !== id)
       ) {
         void this.subscribeToSession(id);
       }
@@ -4878,70 +4417,8 @@ function countAssistantOutputChars(
   return total;
 }
 
-function extractApiErrorMessage(error: unknown, fallback: string): string {
-  if (error && typeof error === 'object') {
-    const errObj = error as { error?: unknown; message?: unknown };
-    if (errObj.error && typeof errObj.error === 'object') {
-      const innerMsg = (errObj.error as { message?: unknown }).message;
-      if (typeof innerMsg === 'string' && innerMsg.trim()) {
-        return innerMsg.trim();
-      }
-      if (Array.isArray(innerMsg) && typeof innerMsg[0] === 'string') {
-        return innerMsg.join(', ');
-      }
-    }
-    if (typeof errObj.error === 'string' && errObj.error.trim()) {
-      return errObj.error.trim();
-    }
-    if (typeof errObj.message === 'string' && errObj.message.trim()) {
-      return errObj.message.trim();
-    }
-  }
-  return fallback;
-}
-
 function formatOptimisticPromptText(payload: ComposerSubmitEvent): string {
   return payload.text.trim();
-}
-
-function readStoredSidebarWidth(): number {
-  try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_SIDEBAR_WIDTH_KEY);
-    if (!raw) return DEFAULT_SIDEBAR_WIDTH;
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) return DEFAULT_SIDEBAR_WIDTH;
-    return Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, Math.round(parsed)));
-  } catch {
-    return DEFAULT_SIDEBAR_WIDTH;
-  }
-}
-
-function readStoredRightPanel(): RightPanelMode {
-  try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_RIGHT_PANEL_KEY);
-    if (raw === 'files' || raw === 'git') return raw;
-    if (raw === 'none' || raw === '') return null;
-    return globalThis.localStorage?.getItem(STORAGE_GIT_PANEL_OPEN_KEY) === '1'
-      ? 'git'
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-function readStoredRightPanelWidth(): number {
-  try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_GIT_PANEL_WIDTH_KEY);
-    if (!raw) return DEFAULT_RIGHT_PANEL_WIDTH;
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) return DEFAULT_RIGHT_PANEL_WIDTH;
-    return Math.min(
-      MAX_RIGHT_PANEL_WIDTH,
-      Math.max(MIN_RIGHT_PANEL_WIDTH, Math.round(parsed)),
-    );
-  } catch {
-    return DEFAULT_RIGHT_PANEL_WIDTH;
-  }
 }
 
 function selectionKeyOf(selection: EditorSelectionPayload): string {

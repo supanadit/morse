@@ -312,101 +312,14 @@
                 }
 
                 @for (message of session.messages; track message.id; let isLast = $last) {
-                  @if (message.role === 'compaction') {
-                    <div class="compaction">
-                      <button
-                        type="button"
-                        class="compaction-sep"
-                        [title]="
-                          message.text
-                            ? expandedCompactionId() === message.id
-                              ? 'Hide compaction summary'
-                              : 'Show compaction summary'
-                            : 'Context compacted at this point'
-                        "
-                        (click)="toggleCompaction(message.id)"
-                      >
-                        <span class="sep-line" aria-hidden="true"></span>
-                        <span class="sep-label">⚡ Compacted</span>
-                        @if (message.tokensBefore) {
-                          <span class="sep-tokens"
-                            >~{{ formatCompactTokens(message.tokensBefore) }} tokens folded</span
-                          >
-                        }
-                        <span class="sep-line" aria-hidden="true"></span>
-                        @if (formatMessageTime(message.createdAt); as clock) {
-                          <span class="sep-stamp">{{ clock }}</span>
-                        }
-                      </button>
-                      @if (expandedCompactionId() === message.id && message.text) {
-                        <div
-                          class="compaction-summary md-content"
-                          [innerHTML]="renderMessageHtml(message.text)"
-                        ></div>
-                      }
-                    </div>
-                  } @else if (message.role === 'handoff') {
-                    <div class="compaction handoff-divider">
-                      <button
-                        type="button"
-                        class="compaction-sep handoff-sep"
-                        [title]="
-                          message.text
-                            ? expandedCompactionId() === message.id
-                              ? 'Hide handoff summary'
-                              : 'Show handoff summary'
-                            : 'Engine switched at this point'
-                        "
-                        (click)="toggleCompaction(message.id)"
-                      >
-                        <span class="sep-line" aria-hidden="true"></span>
-                        <span class="sep-label">
-                          @if (
-                            message.handoff &&
-                            message.handoff.fromEngineId === message.handoff.toEngineId
-                          ) {
-                            ⚡ Compacted (Fresh relay ·
-                            {{ formatEngineName(message.handoff.toEngineId) }})
-                          } @else {
-                            ⇄ Switched
-                            {{ formatEngineName(message.handoff?.fromEngineId) }}
-                            →
-                            {{ formatEngineName(message.handoff?.toEngineId ?? message.engineId) }}
-                          }
-                        </span>
-                        @if (message.handoff; as h) {
-                          <span class="sep-tokens">
-                            {{ formatHandoffTierShort(h.tier) }}
-                            @if (h.estimatedTokens > 0) {
-                              · ~{{ formatCompactTokens(h.estimatedTokens) }} tok
-                            }
-                          </span>
-                        }
-                        <span class="sep-line" aria-hidden="true"></span>
-                        @if (formatMessageTime(message.createdAt); as clock) {
-                          <span class="sep-stamp">{{ clock }}</span>
-                        }
-                      </button>
-                      @if (expandedCompactionId() === message.id) {
-                        <div class="compaction-summary">
-                          @if (message.handoff?.fallbackReason; as reason) {
-                            <div class="handoff-fallback-note">
-                              Fallback reason: {{ reason }}
-                            </div>
-                          }
-                          @if (message.text) {
-                            <div
-                              class="md-content"
-                              [innerHTML]="renderMessageHtml(message.text)"
-                            ></div>
-                          } @else {
-                            <p class="handoff-empty-note">
-                              Started fresh without carrying previous context.
-                            </p>
-                          }
-                        </div>
-                      }
-                    </div>
+                  @if (message.role === 'compaction' || message.role === 'handoff') {
+                    <app-transcript-divider
+                      [message]="message"
+                      [timestamp]="formatMessageTime(message.createdAt)"
+                      [fromEngineLabel]="formatEngineName(message.handoff?.fromEngineId)"
+                      [toEngineLabel]="formatEngineName(message.handoff?.toEngineId ?? message.engineId)"
+                      [renderedHtml]="message.text ? renderMessageHtml(message.text) : ''"
+                    />
                   } @else {
                   <article
                     class="message"
@@ -450,69 +363,13 @@
                       @if (message.role === 'user') {
                         @let parsedUser = parseUserMessageView(message);
                         @if (parsedUser.images.length > 0 || parsedUser.files.length > 0 || parsedUser.pins.length > 0) {
-                          <div class="message-attachments">
-                            @for (pin of parsedUser.pins; track pin.id) {
-                              <button
-                                type="button"
-                                class="msg-pin-chip"
-                                [appNoteHover]="pin.note"
-                                [title]="
-                                  (pin.kind === 'dir' ? pin.path + '/' : pin.path) +
-                                  (pin.range ? ' (' + pin.range + ')' : '') +
-                                  ' — Click to view details'
-                                "
-                                (click)="openPinPreview(pin)"
-                              >
-                                @if (pin.kind === 'file' || pin.kind === 'dir') {
-                                  <app-file-icon [kind]="pinChipIconKind(pin)" />
-                                } @else {
-                                  <span class="msg-pin-dot" aria-hidden="true"></span>
-                                }
-                                <span class="msg-pin-name">{{ formatPinChipName(pin) }}</span>
-                                @if (pin.range) {
-                                  <span class="msg-pin-span">{{ pin.range }}</span>
-                                }
-                                @if (pin.note) {
-                                  <span class="msg-pin-note-icon" aria-hidden="true">✎</span>
-                                }
-                              </button>
-                            }
-                            @for (att of parsedUser.images; track att.id) {
-                              <button
-                                type="button"
-                                class="msg-img-btn"
-                                [title]="'Preview ' + att.name"
-                                (click)="openImagePreview({ src: att.dataUrl!, name: att.name })"
-                              >
-                                <img
-                                  [src]="att.dataUrl"
-                                  [alt]="att.name"
-                                  class="msg-img-thumb"
-                                />
-                              </button>
-                            }
-                            @for (file of parsedUser.files; track file.id) {
-                              <div class="msg-file-chip-wrap">
-                                <button
-                                  type="button"
-                                  class="msg-file-chip"
-                                  [class.expandable]="!!file.textContent"
-                                  [class.expanded]="expandedFileChipId() === file.id"
-                                  [title]="file.textContent ? 'Click to toggle preview of ' + file.name : file.name"
-                                  (click)="toggleFileChip(file)"
-                                >
-                                  <span class="msg-file-icon" aria-hidden="true">📎</span>
-                                  <span class="msg-file-name">{{ file.name }}</span>
-                                </button>
-                                @if (expandedFileChipId() === file.id && file.textContent) {
-                                  <div
-                                    class="msg-file-preview md-content"
-                                    [innerHTML]="renderMessageHtml(file.textContent)"
-                                  ></div>
-                                }
-                              </div>
-                            }
-                          </div>
+                          <app-message-attachments
+                            [pins]="parsedUser.pins"
+                            [images]="parsedUser.images"
+                            [files]="parsedUser.files"
+                            (openPin)="openPinPreview($event)"
+                            (openImage)="openImagePreview($event)"
+                          />
                         }
                         @if (editingMessageId() === message.id) {
                           <div class="user-edit">
@@ -1059,315 +916,39 @@
   }
 
   @if (previewingImage(); as img) {
-    <div
-      class="image-lightbox"
-      role="dialog"
-      aria-modal="true"
-      [attr.aria-label]="'Preview ' + img.name"
-      (click)="closeImagePreview()"
-    >
-      <div class="lightbox-card" (click)="$event.stopPropagation()">
-        <div class="lightbox-header">
-          <span class="lightbox-title">{{ img.name }}</span>
-          <button
-            type="button"
-            class="lightbox-close"
-            aria-label="Close preview"
-            (click)="closeImagePreview()"
-          >
-            ×
-          </button>
-        </div>
-        <img [src]="img.src" [alt]="img.name" class="lightbox-img" />
-      </div>
-    </div>
+    <app-image-lightbox-modal
+      [image]="img"
+      (dismiss)="closeImagePreview()"
+    />
   }
 
   @if (compactConfirm(); as req) {
-    <div
-      class="image-lightbox"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Compact context"
-      (click)="cancelCompactConfirm()"
-    >
-      <div class="lightbox-card modal-card" (click)="$event.stopPropagation()">
-        <div class="lightbox-header">
-          <span class="lightbox-title">Compact conversation context?</span>
-          <button
-            type="button"
-            class="lightbox-close"
-            aria-label="Close"
-            (click)="cancelCompactConfirm()"
-          >
-            ×
-          </button>
-        </div>
-        <div class="modal-body">
-          @if (req.method === 'relay') {
-            <p>
-              <strong>{{ req.engineName }}</strong> does not expose in-place
-              compaction, so Morse will summarize this conversation and continue
-              in a fresh context window on <strong>{{ req.engineName }}</strong>
-              within the same transcript.
-            </p>
-          } @else {
-            <p>
-              This will ask <strong>{{ req.engineName }}</strong> to summarize
-              earlier messages in this session to free up context window space.
-            </p>
-          }
-          <p class="modal-note">Method: {{ req.methodLabel }}</p>
-          @if (req.instructions) {
-            <p class="modal-note">Instructions: “{{ req.instructions }}”</p>
-          }
-        </div>
-        <div class="modal-actions">
-          <button
-            type="button"
-            class="modal-btn"
-            (click)="cancelCompactConfirm()"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            class="modal-btn primary"
-            (click)="confirmCompact()"
-          >
-            Compact
-          </button>
-        </div>
-      </div>
-    </div>
+    <app-compact-confirm-modal
+      [request]="req"
+      (confirm)="confirmCompact()"
+      (dismiss)="cancelCompactConfirm()"
+    />
   }
 
   @if (switchEngineModal(); as sw) {
-    <div
-      class="image-lightbox"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Switch engine"
-      (click)="closeSwitchEngineModal()"
-    >
-      <div
-        class="lightbox-card modal-card switch-modal-card"
-        (click)="$event.stopPropagation()"
-      >
-        <div class="lightbox-header">
-          <span class="lightbox-title">
-            Switch engine · {{ formatEngineName(sw.fromEngineId) }} →
-            {{ formatEngineName(sw.targetEngineId) }}
-          </span>
-          <button
-            type="button"
-            class="lightbox-close"
-            aria-label="Close"
-            [disabled]="sw.switching"
-            (click)="closeSwitchEngineModal()"
-          >
-            ×
-          </button>
-        </div>
-
-        <div class="modal-body switch-modal-body">
-          <div class="switch-section">
-            <span class="switch-label">Context handoff mode</span>
-            <div class="switch-mode-grid">
-              <button
-                type="button"
-                class="switch-mode-btn"
-                [class.active]="sw.contextMode === 'auto'"
-                [disabled]="sw.switching"
-                (click)="onSwitchContextModeSelect('auto')"
-              >
-                <span class="switch-mode-title">Auto · Compact + Fallback</span>
-                <span class="switch-mode-desc">
-                  Low token · tries engine compact, auto-falls back if limited
-                </span>
-              </button>
-              <button
-                type="button"
-                class="switch-mode-btn"
-                [class.active]="sw.contextMode === 'digest'"
-                [disabled]="sw.switching"
-                (click)="onSwitchContextModeSelect('digest')"
-              >
-                <span class="switch-mode-title">Offline Compact Digest</span>
-                <span class="switch-mode-desc">
-                  Instant · 0 outgoing engine calls · bounded ~1.5k tok
-                </span>
-              </button>
-              <button
-                type="button"
-                class="switch-mode-btn"
-                [class.active]="sw.contextMode === 'full-transcript'"
-                [disabled]="sw.switching"
-                (click)="onSwitchContextModeSelect('full-transcript')"
-              >
-                <span class="switch-mode-title">
-                  Full Transcript
-                  @if (sw.prepared && sw.prepared.fullTranscriptTokens > 0) {
-                    <span class="switch-cost-tag">
-                      ~{{ formatCompactTokens(sw.prepared.fullTranscriptTokens) }} tok
-                    </span>
-                  }
-                </span>
-                <span class="switch-mode-desc">
-                  ⚠ High token cost · sends all prior turns verbatim
-                </span>
-              </button>
-              <button
-                type="button"
-                class="switch-mode-btn"
-                [class.active]="sw.contextMode === 'none'"
-                [disabled]="sw.switching"
-                (click)="onSwitchContextModeSelect('none')"
-              >
-                <span class="switch-mode-title">No Context (Fresh)</span>
-                <span class="switch-mode-desc">
-                  0 tokens · keeps unified transcript only
-                </span>
-              </button>
-            </div>
-          </div>
-
-          @if (sw.contextMode === 'auto' || sw.contextMode === 'digest') {
-            <div class="switch-row switch-instructions-row">
-              <input
-                type="text"
-                class="switch-input"
-                placeholder="Optional handoff focus (e.g., focus on auth bug & pending tests)"
-                [value]="sw.instructions"
-                [disabled]="sw.preparing || sw.switching"
-                (input)="onSwitchInstructionsInput($event)"
-                (keydown.enter)="runPrepareSwitchEngine()"
-              />
-              <button
-                type="button"
-                class="modal-btn"
-                [disabled]="sw.preparing || sw.switching"
-                (click)="runPrepareSwitchEngine()"
-              >
-                {{ sw.preparing ? 'Preparing…' : 'Regenerate' }}
-              </button>
-            </div>
-          }
-
-          @if (sw.error) {
-            <div class="switch-alert error">{{ sw.error }}</div>
-          }
-
-          @if (sw.preparing) {
-            <div class="switch-preparing">
-              <span class="typing-dots" aria-hidden="true">
-                <span></span><span></span><span></span>
-              </span>
-              <span>Preparing handoff context…</span>
-            </div>
-          } @else if (sw.prepared; as prep) {
-            <div class="switch-status-bar">
-              <span class="switch-tier-pill">{{ prep.tierLabel }}</span>
-              <span
-                class="switch-token-pill"
-                [class.high]="switchEngineDraftTokens() >= 4000 || (sw.contextMode === 'full-transcript' && switchEngineDraftTokens() >= 2000)"
-              >
-                ~{{ formatCompactTokens(switchEngineDraftTokens()) }} tokens
-              </span>
-            </div>
-
-            @if (prep.fallbackReason) {
-              <div class="switch-alert warn">
-                Fallback triggered: {{ prep.fallbackReason }}
-              </div>
-            }
-
-            @if (switchEngineDraftTokens() >= 4000 || (sw.contextMode === 'full-transcript' && switchEngineDraftTokens() >= 2000)) {
-              <div class="switch-alert warn">
-                ⚠ High token context (~{{ formatCompactTokens(switchEngineDraftTokens()) }} tokens) will consume a large share of {{ formatEngineName(sw.targetEngineId) }}'s context window on the next turn.
-              </div>
-            }
-
-            @if (sw.contextMode !== 'none') {
-              <div class="switch-preview-wrap">
-                <label class="switch-label" for="switch-summary-editor">
-                  Handoff context preview (editable before switching)
-                </label>
-                <textarea
-                  id="switch-summary-editor"
-                  class="switch-textarea"
-                  rows="8"
-                  [value]="sw.summaryDraft"
-                  [disabled]="sw.switching"
-                  (input)="onSwitchSummaryDraftInput($event)"
-                ></textarea>
-              </div>
-            }
-          }
-        </div>
-
-        <div class="modal-actions">
-          <button
-            type="button"
-            class="modal-btn"
-            [disabled]="sw.switching"
-            (click)="closeSwitchEngineModal()"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            class="modal-btn primary"
-            [disabled]="sw.preparing || sw.switching"
-            (click)="confirmSwitchEngine()"
-          >
-            {{ sw.switching ? 'Switching…' : 'Confirm & Switch' }}
-          </button>
-        </div>
-      </div>
-    </div>
+    <app-switch-engine-modal
+      [state]="sw"
+      [fromEngineLabel]="formatEngineName(sw.fromEngineId)"
+      [targetEngineLabel]="formatEngineName(sw.targetEngineId)"
+      (contextModeChange)="onSwitchContextModeSelect($event)"
+      (instructionsChange)="onSwitchInstructionsChange($event)"
+      (summaryDraftChange)="onSwitchSummaryDraftChange($event)"
+      (regenerate)="runPrepareSwitchEngine()"
+      (confirm)="confirmSwitchEngine()"
+      (dismiss)="closeSwitchEngineModal()"
+    />
   }
 
   @if (keysModalOpen()) {
-    <div
-      class="image-lightbox"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Keyboard shortcuts"
-      (click)="closeKeysModal()"
-    >
-      <div class="lightbox-card modal-card" (click)="$event.stopPropagation()">
-        <div class="lightbox-header">
-          <span class="lightbox-title">Keyboard shortcuts</span>
-          <button
-            type="button"
-            class="lightbox-close"
-            aria-label="Close"
-            (click)="closeKeysModal()"
-          >
-            ×
-          </button>
-        </div>
-        <div class="modal-body keys-grid">
-          @for (group of shortcutGroups(); track group.name) {
-            <div class="keys-group">
-              <span class="keys-group-title">{{ group.name }}</span>
-              @for (row of group.rows; track row.id) {
-                <div
-                  class="key-row"
-                  [class.key-unavailable]="row.available === false"
-                  [title]="row.detail"
-                >
-                  <span class="key-label">{{ row.label }}</span>
-                  <kbd>{{ row.keys }}</kbd>
-                </div>
-              }
-            </div>
-          }
-          <div class="keys-foot">Esc closes ·</div>
-        </div>
-      </div>
-    </div>
+    <app-shortcuts-help-modal
+      [groups]="shortcutGroups()"
+      (dismiss)="closeKeysModal()"
+    />
   }
 
   @if (activeTuiModal(); as tui) {

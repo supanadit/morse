@@ -2,7 +2,6 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
-  HostListener,
   computed,
   inject,
   input,
@@ -20,6 +19,10 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
   templateUrl: './context-usage.html',
   styleUrl: './context-usage.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:pointerdown)': 'onDocumentPointerDown($event)',
+    '(document:keydown.escape)': 'onEscape()',
+  },
 })
 export class ContextUsage {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -181,7 +184,6 @@ export class ContextUsage {
     }
   }
 
-  @HostListener('document:pointerdown', ['$event'])
   protected onDocumentPointerDown(event: PointerEvent): void {
     if (!this.open()) return;
     const target = event.target;
@@ -191,7 +193,6 @@ export class ContextUsage {
     this.close();
   }
 
-  @HostListener('document:keydown.escape')
   protected onEscape(): void {
     if (this.open()) {
       this.open.set(false);

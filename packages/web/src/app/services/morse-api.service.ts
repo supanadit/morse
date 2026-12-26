@@ -40,6 +40,8 @@ import type {
   WorkspaceFilesListing,
 } from '@morse/protocol';
 import { firstValueFrom } from 'rxjs';
+import { HostDialogService } from './host-dialog.service';
+import { HostTransportService, safeParseSse } from './host-transport.service';
 import { VsCodeBridgeService } from './vscode-bridge.service';
 
 export type SessionStreamEvent =
@@ -68,45 +70,37 @@ export type GlobalSessionEvent =
 export class MorseApiService {
   private readonly http = inject(HttpClient);
   private readonly vscode = inject(VsCodeBridgeService);
+  private readonly transport = inject(HostTransportService);
+  private readonly dialog = inject(HostDialogService);
 
   listEngines(): Promise<EngineInfo[]> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<EngineInfo[]>('engines/list');
-    }
-    return firstValueFrom(this.http.get<EngineInfo[]>('/api/engines'));
+    return this.transport.get<EngineInfo[]>('/api/engines', 'engines/list');
   }
 
   getEngineModels(id: string): Promise<EngineModelsResponse> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<EngineModelsResponse>('engines/models', { id });
-    }
-    return firstValueFrom(
-      this.http.get<EngineModelsResponse>(`/api/engines/${id}/models`),
+    return this.transport.get<EngineModelsResponse>(
+      `/api/engines/${id}/models`,
+      'engines/models',
+      { id },
     );
   }
 
   getEngineQuota(id: string, refresh = false): Promise<EngineQuota | null> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<EngineQuota | null>('engines/quota', {
-        id,
-        ...(refresh ? { refresh: true } : {}),
-      });
-    }
     let params = new HttpParams();
-    if (refresh) {
-      params = params.set('refresh', 'true');
-    }
-    return firstValueFrom(
-      this.http.get<EngineQuota | null>(`/api/engines/${id}/quota`, { params }),
+    if (refresh) params = params.set('refresh', 'true');
+    return this.transport.get<EngineQuota | null>(
+      `/api/engines/${id}/quota`,
+      'engines/quota',
+      { id, ...(refresh ? { refresh: true } : {}) },
+      params,
     );
   }
 
   getEngineTuiActions(id: string): Promise<EngineTuiAction[]> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<EngineTuiAction[]>('engines/tui-actions', { id });
-    }
-    return firstValueFrom(
-      this.http.get<EngineTuiAction[]>(`/api/engines/${id}/tui-actions`),
+    return this.transport.get<EngineTuiAction[]>(
+      `/api/engines/${id}/tui-actions`,
+      'engines/tui-actions',
+      { id },
     );
   }
 
@@ -114,18 +108,13 @@ export class MorseApiService {
     cwd: string,
     fresh = false,
   ): Promise<WorkspaceFilesListing> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<WorkspaceFilesListing>('workspace/files', {
-        cwd,
-        ...(fresh ? { fresh: true } : {}),
-      });
-    }
     let params = new HttpParams().set('cwd', cwd);
-    if (fresh) {
-      params = params.set('fresh', '1');
-    }
-    return firstValueFrom(
-      this.http.get<WorkspaceFilesListing>('/api/workspace/files', { params }),
+    if (fresh) params = params.set('fresh', '1');
+    return this.transport.get<WorkspaceFilesListing>(
+      '/api/workspace/files',
+      'workspace/files',
+      { cwd, ...(fresh ? { fresh: true } : {}) },
+      params,
     );
   }
 
@@ -170,18 +159,14 @@ export class MorseApiService {
   ): () => void {
     const source = new EventSource(`/api/terminals/${id}/events`);
     source.addEventListener('data', (ev) => {
-      const payload = JSON.parse(
-        (ev as MessageEvent<string>).data,
-      ) as TerminalStreamEvent;
-      if (payload.type === 'data') {
+      const payload = safeParseSse<TerminalStreamEvent>(ev);
+      if (payload?.type === 'data') {
         onEvent(payload);
       }
     });
     source.addEventListener('exit', (ev) => {
-      const payload = JSON.parse(
-        (ev as MessageEvent<string>).data,
-      ) as TerminalStreamEvent;
-      if (payload.type === 'exit') {
+      const payload = safeParseSse<TerminalStreamEvent>(ev);
+      if (payload?.type === 'exit') {
         onEvent(payload);
       }
       source.close();
@@ -195,17 +180,14 @@ export class MorseApiService {
   }
 
   browseDirectories(path?: string): Promise<DirectoryListing> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<DirectoryListing>('workspace/directories', {
-        path: path?.trim() || undefined,
-      });
-    }
+    const trimmed = path?.trim() || undefined;
     let params = new HttpParams();
-    if (path?.trim()) {
-      params = params.set('path', path.trim());
-    }
-    return firstValueFrom(
-      this.http.get<DirectoryListing>('/api/workspace/directories', { params }),
+    if (trimmed) params = params.set('path', trimmed);
+    return this.transport.get<DirectoryListing>(
+      '/api/workspace/directories',
+      'workspace/directories',
+      { path: trimmed },
+      params,
     );
   }
 
@@ -215,9 +197,6 @@ export class MorseApiService {
     engine?: string;
     includeSubagents?: boolean;
   }): Promise<SessionSummary[]> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<SessionSummary[]>('sessions/list', filter ?? {});
-    }
     let params = new HttpParams();
     if (filter?.q) params = params.set('q', filter.q);
     if (filter?.cwd) params = params.set('cwd', filter.cwd);
@@ -225,17 +204,19 @@ export class MorseApiService {
     if (filter?.includeSubagents) {
       params = params.set('includeSubagents', 'true');
     }
-    return firstValueFrom(
-      this.http.get<SessionSummary[]>('/api/sessions', { params }),
+    return this.transport.get<SessionSummary[]>(
+      '/api/sessions',
+      'sessions/list',
+      filter ?? {},
+      params,
     );
   }
 
   reconcileSessions(): Promise<ReconcileSessionsResponse> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<ReconcileSessionsResponse>('sessions/reconcile');
-    }
-    return firstValueFrom(
-      this.http.post<ReconcileSessionsResponse>('/api/sessions/reconcile', {}),
+    return this.transport.post<ReconcileSessionsResponse>(
+      '/api/sessions/reconcile',
+      {},
+      'sessions/reconcile',
     );
   }
 
@@ -243,14 +224,11 @@ export class MorseApiService {
     id: string,
     payload: RenameSessionRequest,
   ): Promise<SessionSummary> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<SessionSummary>('sessions/rename', {
-        id,
-        payload,
-      });
-    }
-    return firstValueFrom(
-      this.http.patch<SessionSummary>(`/api/sessions/${id}`, payload),
+    return this.transport.patch<SessionSummary>(
+      `/api/sessions/${id}`,
+      payload,
+      'sessions/rename',
+      { id, payload },
     );
   }
 
@@ -258,9 +236,6 @@ export class MorseApiService {
     id: string,
     options?: { limit?: number; before?: number; beforeId?: string },
   ): Promise<SessionDetail> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<SessionDetail>('sessions/get', { id, options });
-    }
     let params = new HttpParams();
     if (options?.limit !== undefined) {
       params = params.set('limit', String(options.limit));
@@ -271,8 +246,11 @@ export class MorseApiService {
     if (options?.beforeId) {
       params = params.set('beforeId', options.beforeId);
     }
-    return firstValueFrom(
-      this.http.get<SessionDetail>(`/api/sessions/${id}`, { params }),
+    return this.transport.get<SessionDetail>(
+      `/api/sessions/${id}`,
+      'sessions/get',
+      { id, options },
+      params,
     );
   }
 
@@ -280,12 +258,6 @@ export class MorseApiService {
     id: string,
     options?: { limit?: number; before?: number; beforeId?: string },
   ): Promise<SessionMessagesPage> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<SessionMessagesPage>('sessions/messages', {
-        id,
-        options,
-      });
-    }
     let params = new HttpParams();
     if (options?.limit !== undefined) {
       params = params.set('limit', String(options.limit));
@@ -296,31 +268,29 @@ export class MorseApiService {
     if (options?.beforeId) {
       params = params.set('beforeId', options.beforeId);
     }
-    return firstValueFrom(
-      this.http.get<SessionMessagesPage>(`/api/sessions/${id}/messages`, {
-        params,
-      }),
+    return this.transport.get<SessionMessagesPage>(
+      `/api/sessions/${id}/messages`,
+      'sessions/messages',
+      { id, options },
+      params,
     );
   }
 
   createSession(payload: CreateSessionRequest): Promise<SessionDetail> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<SessionDetail>('sessions/create', payload);
-    }
-    return firstValueFrom(
-      this.http.post<SessionDetail>('/api/sessions', payload),
+    return this.transport.post<SessionDetail>(
+      '/api/sessions',
+      payload,
+      'sessions/create',
+      payload,
     );
   }
 
   sendPrompt(id: string, payload: SendPromptRequest): Promise<SessionMessage> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<SessionMessage>('sessions/prompt', {
-        id,
-        payload,
-      });
-    }
-    return firstValueFrom(
-      this.http.post<SessionMessage>(`/api/sessions/${id}/prompt`, payload),
+    return this.transport.post<SessionMessage>(
+      `/api/sessions/${id}/prompt`,
+      payload,
+      'sessions/prompt',
+      { id, payload },
     );
   }
 
@@ -328,14 +298,11 @@ export class MorseApiService {
     id: string,
     payload: ForkMessageRequest,
   ): Promise<ForkMessageResponse> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<ForkMessageResponse>('sessions/fork', {
-        id,
-        payload,
-      });
-    }
-    return firstValueFrom(
-      this.http.post<ForkMessageResponse>(`/api/sessions/${id}/fork`, payload),
+    return this.transport.post<ForkMessageResponse>(
+      `/api/sessions/${id}/fork`,
+      payload,
+      'sessions/fork',
+      { id, payload },
     );
   }
 
@@ -343,14 +310,11 @@ export class MorseApiService {
     id: string,
     payload: EditMessageRequest,
   ): Promise<EditMessageResponse> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<EditMessageResponse>('sessions/edit', {
-        id,
-        payload,
-      });
-    }
-    return firstValueFrom(
-      this.http.post<EditMessageResponse>(`/api/sessions/${id}/edit`, payload),
+    return this.transport.post<EditMessageResponse>(
+      `/api/sessions/${id}/edit`,
+      payload,
+      'sessions/edit',
+      { id, payload },
     );
   }
 
@@ -358,16 +322,11 @@ export class MorseApiService {
     id: string,
     instructions?: string,
   ): Promise<{ started: boolean }> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<{ started: boolean }>('sessions/compact', {
-        id,
-        instructions,
-      });
-    }
-    return firstValueFrom(
-      this.http.post<{ started: boolean }>(`/api/sessions/${id}/compact`, {
-        ...(instructions ? { instructions } : {}),
-      }),
+    return this.transport.post<{ started: boolean }>(
+      `/api/sessions/${id}/compact`,
+      { ...(instructions ? { instructions } : {}) },
+      'sessions/compact',
+      { id, instructions },
     );
   }
 
@@ -375,17 +334,11 @@ export class MorseApiService {
     id: string,
     payload: PrepareSwitchEngineRequest,
   ): Promise<PrepareSwitchEngineResponse> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<PrepareSwitchEngineResponse>(
-        'sessions/switch-engine/prepare',
-        { id, payload },
-      );
-    }
-    return firstValueFrom(
-      this.http.post<PrepareSwitchEngineResponse>(
-        `/api/sessions/${id}/switch-engine/prepare`,
-        payload,
-      ),
+    return this.transport.post<PrepareSwitchEngineResponse>(
+      `/api/sessions/${id}/switch-engine/prepare`,
+      payload,
+      'sessions/switch-engine/prepare',
+      { id, payload },
     );
   }
 
@@ -393,17 +346,11 @@ export class MorseApiService {
     id: string,
     payload: SwitchEngineRequest,
   ): Promise<SwitchEngineResponse> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<SwitchEngineResponse>('sessions/switch-engine', {
-        id,
-        payload,
-      });
-    }
-    return firstValueFrom(
-      this.http.post<SwitchEngineResponse>(
-        `/api/sessions/${id}/switch-engine`,
-        payload,
-      ),
+    return this.transport.post<SwitchEngineResponse>(
+      `/api/sessions/${id}/switch-engine`,
+      payload,
+      'sessions/switch-engine',
+      { id, payload },
     );
   }
 
@@ -411,26 +358,19 @@ export class MorseApiService {
     id: string,
     payload: EnqueuePromptRequest,
   ): Promise<SessionQueueState> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<SessionQueueState>('sessions/queue/enqueue', {
-        id,
-        payload,
-      });
-    }
-    return firstValueFrom(
-      this.http.post<SessionQueueState>(`/api/sessions/${id}/queue`, payload),
+    return this.transport.post<SessionQueueState>(
+      `/api/sessions/${id}/queue`,
+      payload,
+      'sessions/queue/enqueue',
+      { id, payload },
     );
   }
 
   removeQueuedPrompt(id: string, itemId: string): Promise<SessionQueueState> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<SessionQueueState>('sessions/queue/remove', {
-        id,
-        itemId,
-      });
-    }
-    return firstValueFrom(
-      this.http.delete<SessionQueueState>(`/api/sessions/${id}/queue/${itemId}`),
+    return this.transport.delete<SessionQueueState>(
+      `/api/sessions/${id}/queue/${itemId}`,
+      'sessions/queue/remove',
+      { id, itemId },
     );
   }
 
@@ -438,58 +378,38 @@ export class MorseApiService {
     id: string,
     payload: ReorderQueueRequest,
   ): Promise<SessionQueueState> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<SessionQueueState>('sessions/queue/reorder', {
-        id,
-        payload,
-      });
-    }
-    return firstValueFrom(
-      this.http.post<SessionQueueState>(
-        `/api/sessions/${id}/queue/reorder`,
-        payload,
-      ),
+    return this.transport.post<SessionQueueState>(
+      `/api/sessions/${id}/queue/reorder`,
+      payload,
+      'sessions/queue/reorder',
+      { id, payload },
     );
   }
 
   sendQueuedNow(id: string, itemId: string): Promise<SessionQueueState> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<SessionQueueState>('sessions/queue/sendNow', {
-        id,
-        itemId,
-      });
-    }
-    return firstValueFrom(
-      this.http.post<SessionQueueState>(
-        `/api/sessions/${id}/queue/${itemId}/send`,
-        {},
-      ),
+    return this.transport.post<SessionQueueState>(
+      `/api/sessions/${id}/queue/${itemId}/send`,
+      {},
+      'sessions/queue/sendNow',
+      { id, itemId },
     );
   }
 
   continueQueue(id: string): Promise<SessionQueueState> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<SessionQueueState>('sessions/queue/continue', {
-        id,
-      });
-    }
-    return firstValueFrom(
-      this.http.post<SessionQueueState>(`/api/sessions/${id}/queue/continue`, {}),
+    return this.transport.post<SessionQueueState>(
+      `/api/sessions/${id}/queue/continue`,
+      {},
+      'sessions/queue/continue',
+      { id },
     );
   }
 
   continueInterruptedAnswer(id: string): Promise<SessionQueueState> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<SessionQueueState>(
-        'sessions/queue/continueAnswer',
-        { id },
-      );
-    }
-    return firstValueFrom(
-      this.http.post<SessionQueueState>(
-        `/api/sessions/${id}/queue/continue-answer`,
-        {},
-      ),
+    return this.transport.post<SessionQueueState>(
+      `/api/sessions/${id}/queue/continue-answer`,
+      {},
+      'sessions/queue/continueAnswer',
+      { id },
     );
   }
 
@@ -497,11 +417,11 @@ export class MorseApiService {
     id: string,
     payload: SetSessionModelRequest,
   ): Promise<SessionDetail> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<SessionDetail>('sessions/model', { id, payload });
-    }
-    return firstValueFrom(
-      this.http.post<SessionDetail>(`/api/sessions/${id}/model`, payload),
+    return this.transport.post<SessionDetail>(
+      `/api/sessions/${id}/model`,
+      payload,
+      'sessions/model',
+      { id, payload },
     );
   }
 
@@ -509,11 +429,11 @@ export class MorseApiService {
     id: string,
     payload: SetSessionModeRequest,
   ): Promise<SessionDetail> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<SessionDetail>('sessions/mode', { id, payload });
-    }
-    return firstValueFrom(
-      this.http.post<SessionDetail>(`/api/sessions/${id}/mode`, payload),
+    return this.transport.post<SessionDetail>(
+      `/api/sessions/${id}/mode`,
+      payload,
+      'sessions/mode',
+      { id, payload },
     );
   }
 
@@ -521,23 +441,20 @@ export class MorseApiService {
     id: string,
     payload: SetSessionThinkingRequest,
   ): Promise<SessionDetail> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<SessionDetail>('sessions/thinking', {
-        id,
-        payload,
-      });
-    }
-    return firstValueFrom(
-      this.http.post<SessionDetail>(`/api/sessions/${id}/thinking`, payload),
+    return this.transport.post<SessionDetail>(
+      `/api/sessions/${id}/thinking`,
+      payload,
+      'sessions/thinking',
+      { id, payload },
     );
   }
 
   abortSession(id: string): Promise<void> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<void>('sessions/abort', { id });
-    }
-    return firstValueFrom(
-      this.http.post<void>(`/api/sessions/${id}/abort`, {}),
+    return this.transport.post<void>(
+      `/api/sessions/${id}/abort`,
+      {},
+      'sessions/abort',
+      { id },
     );
   }
 
@@ -546,34 +463,25 @@ export class MorseApiService {
     interactionId: string,
     payload: ResolveInteractionRequest,
   ): Promise<{ ok: true }> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<{ ok: true }>('sessions/interactions/resolve', {
-        id,
-        interactionId,
-        payload,
-      });
-    }
-    return firstValueFrom(
-      this.http.post<{ ok: true }>(
-        `/api/sessions/${id}/interactions/${encodeURIComponent(interactionId)}`,
-        payload,
-      ),
+    return this.transport.post<{ ok: true }>(
+      `/api/sessions/${id}/interactions/${encodeURIComponent(interactionId)}`,
+      payload,
+      'sessions/interactions/resolve',
+      { id, interactionId, payload },
     );
   }
 
   /** Confirm a destructive action using the host's native dialog when available. */
   confirmAction(request: HostConfirmRequest): Promise<boolean> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<boolean>('host/confirm', request);
-    }
-    return Promise.resolve(globalThis.confirm?.(request.message) ?? true);
+    return this.dialog.confirmAction(request);
   }
 
   deleteSession(id: string): Promise<void> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<void>('sessions/delete', { id });
-    }
-    return firstValueFrom(this.http.delete<void>(`/api/sessions/${id}`));
+    return this.transport.delete<void>(
+      `/api/sessions/${id}`,
+      'sessions/delete',
+      { id },
+    );
   }
 
   deleteProject(
@@ -690,24 +598,18 @@ export class MorseApiService {
     }
 
     source.addEventListener('session/upsert', (ev) => {
-      const session = JSON.parse(
-        (ev as MessageEvent<string>).data,
-      ) as SessionSummary;
-      onEvent({ type: 'session/upsert', session });
+      const session = safeParseSse<SessionSummary>(ev);
+      if (session) onEvent({ type: 'session/upsert', session });
     });
 
     source.addEventListener('session/deleted', (ev) => {
-      const data = JSON.parse((ev as MessageEvent<string>).data) as {
-        id: string;
-      };
-      onEvent({ type: 'session/deleted', id: data.id });
+      const data = safeParseSse<{ id: string }>(ev);
+      if (data?.id) onEvent({ type: 'session/deleted', id: data.id });
     });
 
     source.addEventListener('session/queue', (ev) => {
-      const state = JSON.parse(
-        (ev as MessageEvent<string>).data,
-      ) as SessionQueueState;
-      onEvent({ type: 'session/queue', state });
+      const state = safeParseSse<SessionQueueState>(ev);
+      if (state) onEvent({ type: 'session/queue', state });
     });
 
     source.addEventListener('sessions/reconciled', () => {
@@ -715,18 +617,13 @@ export class MorseApiService {
     });
 
     source.addEventListener('interaction/requested', (ev) => {
-      const interaction = JSON.parse(
-        (ev as MessageEvent<string>).data,
-      ) as PendingInteraction;
-      onEvent({ type: 'interaction/requested', interaction });
+      const interaction = safeParseSse<PendingInteraction>(ev);
+      if (interaction) onEvent({ type: 'interaction/requested', interaction });
     });
 
     source.addEventListener('interaction/resolved', (ev) => {
-      const data = JSON.parse((ev as MessageEvent<string>).data) as {
-        sessionId?: string;
-        interactionId?: string;
-      };
-      if (data.interactionId) {
+      const data = safeParseSse<{ sessionId?: string; interactionId?: string }>(ev);
+      if (data?.interactionId) {
         onEvent({
           type: 'interaction/resolved',
           sessionId: data.sessionId ?? '',
@@ -736,20 +633,15 @@ export class MorseApiService {
     });
 
     source.addEventListener('turn/done', (ev) => {
-      const data = JSON.parse((ev as MessageEvent<string>).data) as {
-        sessionId?: string;
-      };
-      if (data.sessionId) {
+      const data = safeParseSse<{ sessionId?: string }>(ev);
+      if (data?.sessionId) {
         onEvent({ type: 'turn/done', sessionId: data.sessionId });
       }
     });
 
     source.addEventListener('turn/error', (ev) => {
-      const data = JSON.parse((ev as MessageEvent<string>).data) as {
-        sessionId?: string;
-        message?: string;
-      };
-      if (data.sessionId) {
+      const data = safeParseSse<{ sessionId?: string; message?: string }>(ev);
+      if (data?.sessionId) {
         onEvent({
           type: 'turn/error',
           sessionId: data.sessionId,
@@ -867,8 +759,8 @@ export class MorseApiService {
     }
 
     source.addEventListener('session/message', (ev) => {
-      const message = JSON.parse((ev as MessageEvent<string>).data) as SessionMessage;
-      onEvent({ type: 'session/message', message });
+      const message = safeParseSse<SessionMessage>(ev);
+      if (message) onEvent({ type: 'session/message', message });
     });
 
     source.addEventListener('session/sync', () => {
@@ -876,41 +768,33 @@ export class MorseApiService {
     });
 
     source.addEventListener('session/activity', (ev) => {
-      const activity = JSON.parse((ev as MessageEvent<string>).data) as SessionActivity;
-      onEvent({ type: 'session/activity', activity });
+      const activity = safeParseSse<SessionActivity>(ev);
+      if (activity) onEvent({ type: 'session/activity', activity });
     });
 
     source.addEventListener('session/usage', (ev) => {
-      const usage = JSON.parse((ev as MessageEvent<string>).data) as SessionUsage;
-      onEvent({ type: 'session/usage', usage });
+      const usage = safeParseSse<SessionUsage>(ev);
+      if (usage) onEvent({ type: 'session/usage', usage });
     });
 
     source.addEventListener('session/queue', (ev) => {
-      const state = JSON.parse(
-        (ev as MessageEvent<string>).data,
-      ) as SessionQueueState;
-      onEvent({ type: 'session/queue', state });
+      const state = safeParseSse<SessionQueueState>(ev);
+      if (state) onEvent({ type: 'session/queue', state });
     });
 
     source.addEventListener('commands', (ev) => {
-      const data = JSON.parse((ev as MessageEvent<string>).data) as {
-        commands?: SlashCommandOption[];
-      };
-      onEvent({ type: 'commands', commands: data.commands ?? [] });
+      const data = safeParseSse<{ commands?: SlashCommandOption[] }>(ev);
+      if (data) onEvent({ type: 'commands', commands: data.commands ?? [] });
     });
 
     source.addEventListener('interaction/requested', (ev) => {
-      const interaction = JSON.parse(
-        (ev as MessageEvent<string>).data,
-      ) as PendingInteraction;
-      onEvent({ type: 'interaction/requested', interaction });
+      const interaction = safeParseSse<PendingInteraction>(ev);
+      if (interaction) onEvent({ type: 'interaction/requested', interaction });
     });
 
     source.addEventListener('interaction/resolved', (ev) => {
-      const data = JSON.parse((ev as MessageEvent<string>).data) as {
-        interactionId?: string;
-      };
-      if (data.interactionId) {
+      const data = safeParseSse<{ interactionId?: string }>(ev);
+      if (data?.interactionId) {
         onEvent({
           type: 'interaction/resolved',
           interactionId: data.interactionId,
@@ -923,12 +807,10 @@ export class MorseApiService {
     });
 
     source.addEventListener('turn/error', (ev) => {
-      const data = JSON.parse((ev as MessageEvent<string>).data) as {
-        message?: string;
-      };
+      const data = safeParseSse<{ message?: string }>(ev);
       onEvent({
         type: 'turn/error',
-        message: data.message ?? 'Prompt failed',
+        message: data?.message ?? 'Prompt failed',
       });
     });
 

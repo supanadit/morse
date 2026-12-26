@@ -2,7 +2,6 @@ import {
   ChangeDetectionStrategy,
   Component,
   type ElementRef,
-  HostListener,
   type OnInit,
   computed,
   inject,
@@ -39,6 +38,9 @@ export interface ProjectPickerOption {
   templateUrl: './project-picker.html',
   styleUrl: './project-picker.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(window:keydown)': 'onWindowKeydown($event)',
+  },
 })
 export class ProjectPicker implements OnInit {
   private readonly api = inject(MorseApiService);
@@ -120,7 +122,6 @@ export class ProjectPicker implements OnInit {
     setTimeout(() => this.focusField(), 0);
   }
 
-  @HostListener('window:keydown', ['$event'])
   protected onWindowKeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
       event.preventDefault();

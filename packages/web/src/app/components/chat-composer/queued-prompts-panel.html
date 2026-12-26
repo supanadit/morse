@@ -1,0 +1,116 @@
+<div class="queue-panel" role="region" aria-label="Queued follow-up messages">
+  @if (queuePaused(); as paused) {
+    <div class="queue-paused" role="status">
+      <span class="queue-paused-text">
+        @if (paused === 'failed') {
+          The queue is paused because the run failed.
+        } @else {
+          The queue is paused because you stopped the run.
+        }
+      </span>
+      <button
+        type="button"
+        class="queue-continue"
+        (click)="continueAnswer.emit()"
+      >
+        Continue answer
+      </button>
+      <button
+        type="button"
+        class="queue-continue secondary"
+        (click)="continueQueue.emit()"
+      >
+        Send queued
+      </button>
+    </div>
+  }
+  <button
+    type="button"
+    class="queue-head"
+    [attr.aria-expanded]="queueOpen()"
+    (click)="toggleQueue()"
+  >
+    <span class="queue-glyph" aria-hidden="true">⏲</span>
+    <span class="queue-title">Queued messages</span>
+    <span class="queue-count">{{ queue().length }}</span>
+    <span class="queue-caret" aria-hidden="true">›</span>
+  </button>
+  @if (queueOpen()) {
+    <div class="queue-list">
+      @for (item of queue(); track item.id) {
+        <div
+          class="queue-row"
+          [class.compaction]="item.compaction !== undefined"
+          [class.dragging]="draggingQueueId() === item.id"
+          [class.drag-over]="dragOverQueueId() === item.id"
+          draggable="true"
+          (dragstart)="onQueueDragStart($event, item)"
+          (dragover)="onQueueDragOver($event, item)"
+          (drop)="onQueueDrop($event, item)"
+          (dragend)="onQueueDragEnd()"
+        >
+          <span class="queue-grip" title="Drag to reorder" aria-hidden="true">⠿</span>
+          @if (item.compaction; as compaction) {
+            <span
+              class="queue-text"
+              title="Runs where you place it: drag it before or after the queued messages."
+            >
+              Compact context
+              @if (compaction.instructions) {
+                <span class="queue-note">· “{{ compaction.instructions }}”</span>
+              }
+            </span>
+            <div class="queue-actions">
+              <button
+                type="button"
+                class="queue-remove"
+                title="Cancel this scheduled compaction"
+                aria-label="Cancel this scheduled compaction"
+                (click)="remove.emit(item.id)"
+              >
+                ×
+              </button>
+            </div>
+          } @else {
+            <span class="queue-text" [title]="item.text">
+              {{ item.text || (item.attachments?.length ? item.attachments![0]!.name : '') }}
+              @if (item.attachments?.length) {
+                <span class="queue-note">· {{ item.attachments!.length }} file{{ item.attachments!.length === 1 ? '' : 's' }}</span>
+              }
+              @if (queuedModelLabel(item); as model) {
+                <span class="queue-note" title="The model this message runs on">· {{ model }}</span>
+              }
+            </span>
+            <div class="queue-actions">
+              <button
+                type="button"
+                class="queue-action"
+                title="Edit in the composer"
+                (click)="edit.emit(item)"
+              >
+                ✎ <span>edit</span>
+              </button>
+              <button
+                type="button"
+                class="queue-action"
+                title="Send now"
+                (click)="sendNow.emit(item.id)"
+              >
+                ➤ <span>send</span>
+              </button>
+              <button
+                type="button"
+                class="queue-remove"
+                title="Remove from the queue"
+                aria-label="Remove from the queue"
+                (click)="remove.emit(item.id)"
+              >
+                ×
+              </button>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  }
+</div>

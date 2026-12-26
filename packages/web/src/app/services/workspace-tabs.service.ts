@@ -2,6 +2,7 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import type { DiffViewMode, GitStatus } from '@morse/protocol';
 import { fileBaseName, fileDirName, languageLabelForPath } from '../utils/file-tree';
 import { statusByPath, type ChangeKind } from '../utils/git-status';
+import { readStorage, writeStorageBool } from '../utils/storage';
 import { WorkspaceApiService } from './workspace-api.service';
 
 export const FILE_TAB_PREFIX = 'file:';
@@ -106,14 +107,7 @@ export class WorkspaceTabsService {
 
   setWordWrap(enabled: boolean): void {
     this.wordWrapState.set(enabled);
-    try {
-      globalThis.localStorage?.setItem(
-        STORAGE_WORD_WRAP_KEY,
-        enabled ? '1' : '0',
-      );
-    } catch {
-      // Ignore storage access errors.
-    }
+    writeStorageBool(STORAGE_WORD_WRAP_KEY, enabled);
   }
 
   toggleWordWrap(): void {
@@ -493,13 +487,9 @@ export class WorkspaceTabsService {
 }
 
 function readStoredWordWrap(): boolean {
-  try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_WORD_WRAP_KEY);
-    if (raw === '1') return true;
-    if (raw === '0') return false;
-  } catch {
-    // Ignore storage access errors.
-  }
+  const raw = readStorage(STORAGE_WORD_WRAP_KEY);
+  if (raw === '1') return true;
+  if (raw === '0') return false;
   const isCompact =
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&

@@ -2,7 +2,6 @@ import {
   ChangeDetectionStrategy,
   Component,
   type ElementRef,
-  HostListener,
   afterNextRender,
   computed,
   effect,
@@ -35,6 +34,9 @@ const PAGE_STEP = 10;
   templateUrl: './command-palette.html',
   styleUrl: './command-palette.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:keydown)': 'onDocumentKeydown($event)',
+  },
 })
 export class CommandPalette {
   readonly items = input.required<readonly PaletteItem[]>();
@@ -74,24 +76,18 @@ export class CommandPalette {
   });
 
   constructor() {
-    effect(
-      () => {
-        const seed = this.initialQuery();
-        this.query.set(seed);
-        this.activeIndex.set(0);
-      },
-      { allowSignalWrites: true },
-    );
+    effect(() => {
+      const seed = this.initialQuery();
+      this.query.set(seed);
+      this.activeIndex.set(0);
+    });
 
-    effect(
-      () => {
-        const max = Math.max(0, this.rows().length - 1);
-        if (this.activeIndex() > max) {
-          this.activeIndex.set(max);
-        }
-      },
-      { allowSignalWrites: true },
-    );
+    effect(() => {
+      const max = Math.max(0, this.rows().length - 1);
+      if (this.activeIndex() > max) {
+        this.activeIndex.set(max);
+      }
+    });
 
     effect(() => {
       this.activeIndex();
@@ -151,7 +147,6 @@ export class CommandPalette {
     return `palette-opt-${id.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
   }
 
-  @HostListener('document:keydown', ['$event'])
   protected onDocumentKeydown(event: KeyboardEvent): void {
     if (event.defaultPrevented) {
       return;

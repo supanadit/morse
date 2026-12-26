@@ -179,13 +179,19 @@ function extractAttachedPins(
   return { text: out, pins };
 }
 
+const parsedUserMessageCache = new WeakMap<SessionMessage, ParsedUserMessage>();
+
 /**
  * Splits a user message into clean prompt text, image attachments, file chips,
  * and pinned code chips — working identically for optimistic in-flight messages
  * (`message.attachments`) and reloaded engine history (`<attached_file>` and
- * `<attached_pin>` tags).
+ * `<attached_pin>` tags). Memoized per immutable `SessionMessage` object.
  */
 export function parseUserMessage(message: SessionMessage): ParsedUserMessage {
+  const cached = parsedUserMessageCache.get(message);
+  if (cached) {
+    return cached;
+  }
   const images: PromptAttachment[] = [];
   const files: ParsedFileChip[] = [];
   const seenNames = new Set<string>();
@@ -232,7 +238,9 @@ export function parseUserMessage(message: SessionMessage): ParsedUserMessage {
   );
   const cleaned = withoutPins.replace(/^\s+|\s+$/g, '');
 
-  return { text: cleaned, images, files, pins };
+  const parsed: ParsedUserMessage = { text: cleaned, images, files, pins };
+  parsedUserMessageCache.set(message, parsed);
+  return parsed;
 }
 
 const TURN_ATTACHED_TAG_RE =

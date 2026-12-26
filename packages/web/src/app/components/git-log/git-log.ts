@@ -2,7 +2,6 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
-  HostListener,
   computed,
   effect,
   inject,
@@ -78,6 +77,11 @@ const COMPACT_CONTAINER_WIDTH = 720;
   templateUrl: './git-log.html',
   styleUrl: './git-log.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:keydown.escape)': 'onEscape()',
+    '(window:pointermove)': 'onPointerMove($event)',
+    '(window:pointerup)': 'onPointerUp()',
+  },
 })
 export class GitLog {
   readonly cwd = input<string | undefined>(undefined);
@@ -300,7 +304,6 @@ export class GitLog {
     this.detailsDrawerOpen.set(false);
   }
 
-  @HostListener('document:keydown.escape')
   protected onEscape(): void {
     if (
       this.isCompact() &&
@@ -438,7 +441,6 @@ export class GitLog {
     else this.detailsWidth.set(DEFAULT_DETAILS_WIDTH);
   }
 
-  @HostListener('window:pointermove', ['$event'])
   protected onPointerMove(event: PointerEvent): void {
     if (!this.draggingPane) return;
     const dx = event.clientX - this.dragStartX;
@@ -457,7 +459,6 @@ export class GitLog {
     }
   }
 
-  @HostListener('window:pointerup')
   protected onPointerUp(): void {
     this.draggingPane = null;
   }

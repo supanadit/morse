@@ -144,6 +144,7 @@ export class CodeViewer {
   private lastPointer?: { clientY: number; view: EditorView };
   private lastAppliedFocusNonce = -1;
   private restoringScroll = false;
+  private gutterDragCleanup?: () => void;
 
   protected readonly bandActions = signal<readonly BandAction[]>([]);
   protected readonly hoveredPinId = signal<string | undefined>(undefined);
@@ -222,6 +223,7 @@ export class CodeViewer {
       if (this.flashTimer !== undefined) {
         clearTimeout(this.flashTimer);
       }
+      this.gutterDragCleanup?.();
       this.destroyViews();
     });
   }
@@ -580,9 +582,19 @@ export class CodeViewer {
     };
     apply(event.clientY);
 
+    this.gutterDragCleanup?.();
+
     const onMove = (pointer: PointerEvent) => apply(pointer.clientY);
-    const onUp = (pointer: PointerEvent) => {
+    const cleanup = () => {
       document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerup', onUp);
+      document.removeEventListener('pointercancel', onCancel);
+      if (this.gutterDragCleanup === cleanup) {
+        this.gutterDragCleanup = undefined;
+      }
+    };
+    const onUp = (pointer: PointerEvent) => {
+      cleanup();
       apply(pointer.clientY);
       const req = pinFromText(view.state.doc, from, to, { lineOnly: true });
       if (req) {
@@ -591,8 +603,13 @@ export class CodeViewer {
         this.clearSelection();
       }
     };
+    const onCancel = () => {
+      cleanup();
+    };
+    this.gutterDragCleanup = cleanup;
     document.addEventListener('pointermove', onMove);
-    document.addEventListener('pointerup', onUp, { once: true });
+    document.addEventListener('pointerup', onUp);
+    document.addEventListener('pointercancel', onCancel);
     return true;
   }
 

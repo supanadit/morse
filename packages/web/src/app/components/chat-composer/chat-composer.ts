@@ -2,7 +2,6 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
-  HostListener,
   computed,
   effect,
   inject,
@@ -28,6 +27,11 @@ import type {
 import { ComposerStateService } from '../../services/composer-state.service';
 import { MorseApiService } from '../../services/morse-api.service';
 import {
+  formatFileSize,
+  readPromptAttachments,
+  selectionToAttachment,
+} from '../../utils/file-attachments';
+import {
   fileBaseName,
   fileIconKind,
   type FileIconKind,
@@ -52,6 +56,8 @@ import { ContextUsage } from '../context-usage/context-usage';
 import { FileIcon } from '../file-icon/file-icon';
 import { MarkdownEditor } from '../markdown-editor/markdown-editor';
 import { MentionPicker } from '../mention-picker/mention-picker';
+import { ComposerControlsSheet } from './composer-controls-sheet';
+import { QueuedPromptsPanel } from './queued-prompts-panel';
 import { NoteHoverDirective } from '../pin-annotation/note-hover.directive';
 import {
   UiDropdown,
@@ -83,9 +89,6 @@ const MAX_AUTO_HEIGHT = 220;
 const COMPACT_MIN_EDITOR_HEIGHT = 36;
 const COMPACT_MAX_AUTO_HEIGHT = 120;
 const COMPACT_CONTAINER_WIDTH = 560;
-const MAX_TEXT_FILE_BYTES = 256 * 1024;
-const MAX_IMAGE_FILE_BYTES = 10 * 1024 * 1024;
-const MAX_MEDIA_FILE_BYTES = 25 * 1024 * 1024;
 
 interface PaletteCommand extends SlashCommandOption {
   builtin?: boolean;
@@ -132,6 +135,8 @@ const BUILTIN_SLASH_COMMANDS: readonly PaletteCommand[] = [
     NoteHoverDirective,
     MarkdownEditor,
     MentionPicker,
+    ComposerControlsSheet,
+    QueuedPromptsPanel,
   ],
   templateUrl: './chat-composer.html',
   styleUrl: './chat-composer.css',
@@ -140,6 +145,9 @@ const BUILTIN_SLASH_COMMANDS: readonly PaletteCommand[] = [
     '[class.folded]': 'folded()',
     '[class.maximized]': 'maximized()',
     '[class.sheet-open]': 'controlsSheetOpen()',
+    '(window:pointermove)': 'onResizeMove($event)',
+    '(window:dragend)': 'onWindowDragEnd()',
+    '(window:pointerup)': 'onResizeEnd()',
   },
 })
 export class ChatComposer {
@@ -249,16 +257,9 @@ export class ChatComposer {
   private readonly activeScopeKey = computed(() =>
     this.composerState.scopeKey(this.scopeId()),
   );
-  protected readonly queueOpen = signal(true);
-  protected readonly draggingQueueId = signal<string | null>(null);
-  protected readonly dragOverQueueId = signal<string | null>(null);
   protected readonly folded = signal(false);
   protected readonly maximized = signal(false);
   protected readonly controlsSheetOpen = signal(false);
-  protected readonly sheetModelFilter = signal('');
-  protected readonly sheetHeight = signal<number | null>(null);
-  protected readonly sheetTranslateY = signal(0);
-  protected readonly sheetDragging = signal(false);
   protected readonly composing = signal(false);
   protected readonly draggingOver = signal(false);
   protected readonly dragMode = signal<'none' | 'files' | 'pin' | 'mention'>(
@@ -289,12 +290,6 @@ export class ChatComposer {
 
   private resizeStartY = 0;
   private resizeStartHeight = MIN_EDITOR_HEIGHT;
-  private sheetDragPointerId: number | null = null;
-  private sheetDragStartY = 0;
-  private sheetDragStartHeight = 0;
-  private sheetDragLastY = 0;
-  private sheetDragLastTime = 0;
-  private sheetDragVelocityY = 0;
 
   protected readonly editorHeightPx = computed<number | null>(() => {
     if (this.maximized()) return null;
@@ -530,15 +525,6 @@ export class ChatComposer {
     this.thinkingLevels().map((t) => ({ id: t.id, label: t.label })),
   );
 
-  /** Engines for the mobile sheet: available first, unavailable last. */
-  protected readonly sheetEngineOptions = computed<DropdownOption[]>(() => {
-    const list = this.engineOptions();
-    return [
-      ...list.filter((e) => !e.disabled),
-      ...list.filter((e) => e.disabled),
-    ];
-  });
-
   protected readonly selectedEngineLabel = computed(() => {
     const id = this.selectedEngineId();
     if (!id) return this.engineLabel() ?? null;
@@ -565,42 +551,6 @@ export class ChatComposer {
     return (
       this.thinkingOptions().find((t) => t.id === current)?.label ?? current
     );
-  });
-
-  protected readonly filteredSheetModels = computed<DropdownOption[]>(() => {
-    const q = this.sheetModelFilter().trim().toLowerCase();
-    const list = this.modelOptions();
-    if (!q) return list;
-    return list.filter(
-      (o) =>
-        o.label.toLowerCase().includes(q) ||
-        o.id.toLowerCase().includes(q) ||
-        (o.group?.toLowerCase().includes(q) ?? false),
-    );
-  });
-
-  protected readonly groupedSheetModels = computed(() => {
-    const items = this.filteredSheetModels();
-    const hasGroups = items.some((o) => Boolean(o.group));
-    if (!hasGroups) {
-      return items.length > 0 ? [{ label: null as string | null, items }] : [];
-    }
-    const order: string[] = [];
-    const buckets = new Map<string, DropdownOption[]>();
-    for (const item of items) {
-      const key = item.group ?? '';
-      let bucket = buckets.get(key);
-      if (!bucket) {
-        bucket = [];
-        buckets.set(key, bucket);
-        order.push(key);
-      }
-      bucket.push(item);
-    }
-    return order.map((key) => ({
-      label: (key || null) as string | null,
-      items: buckets.get(key)!,
-    }));
   });
 
   protected readonly slashDismissed = signal(false);
@@ -1076,129 +1026,11 @@ export class ChatComposer {
   }
 
   protected openControlsSheet(): void {
-    this.sheetModelFilter.set('');
-    this.resetSheetDrag();
     this.controlsSheetOpen.set(true);
   }
 
   protected closeControlsSheet(): void {
-    this.resetSheetDrag();
     this.controlsSheetOpen.set(false);
-  }
-
-  private resetSheetDrag(): void {
-    this.sheetHeight.set(null);
-    this.sheetTranslateY.set(0);
-    this.sheetDragging.set(false);
-    this.sheetDragPointerId = null;
-    this.sheetDragVelocityY = 0;
-  }
-
-  protected onSheetDragStart(event: PointerEvent): void {
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    const target = event.target as HTMLElement | null;
-    if (target?.closest('button')) return;
-
-    const currentTarget = event.currentTarget as HTMLElement | null;
-    const sheetEl = currentTarget?.closest('.controls-sheet') as HTMLElement | null;
-    const vh = typeof window !== 'undefined' ? window.innerHeight || 800 : 800;
-    const measured = sheetEl?.getBoundingClientRect().height ?? 0;
-    const startHeight =
-      measured > 0 ? measured : (this.sheetHeight() ?? Math.min(Math.round(vh * 0.72), 600));
-
-    event.preventDefault();
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    this.sheetDragging.set(true);
-    this.sheetDragPointerId = event.pointerId;
-    this.sheetDragStartY = event.clientY;
-    this.sheetDragStartHeight = startHeight;
-    this.sheetDragLastY = event.clientY;
-    this.sheetDragLastTime = now;
-    this.sheetDragVelocityY = 0;
-
-    if (currentTarget && typeof currentTarget.setPointerCapture === 'function') {
-      try {
-        currentTarget.setPointerCapture(event.pointerId);
-      } catch {
-        // Ignore browsers/tests that reject synthetic pointer IDs
-      }
-    }
-  }
-
-  protected onSheetDragMove(event: PointerEvent): void {
-    if (!this.sheetDragging()) return;
-    if (this.sheetDragPointerId !== null && event.pointerId !== this.sheetDragPointerId) return;
-
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const dt = now - this.sheetDragLastTime;
-    if (dt > 0) {
-      this.sheetDragVelocityY = (event.clientY - this.sheetDragLastY) / dt;
-    }
-    this.sheetDragLastY = event.clientY;
-    this.sheetDragLastTime = now;
-
-    const deltaY = event.clientY - this.sheetDragStartY;
-    const vh = typeof window !== 'undefined' ? window.innerHeight || 800 : 800;
-    const minHeight = Math.round(Math.min(300, vh * 0.42));
-    const maxHeight = Math.round(vh * 0.94);
-    const rawHeight = this.sheetDragStartHeight - deltaY;
-
-    if (rawHeight >= minHeight) {
-      this.sheetHeight.set(Math.min(maxHeight, Math.round(rawHeight)));
-      this.sheetTranslateY.set(0);
-    } else {
-      this.sheetHeight.set(minHeight);
-      this.sheetTranslateY.set(Math.round(minHeight - rawHeight));
-    }
-  }
-
-  protected onSheetDragEnd(event: PointerEvent): void {
-    if (!this.sheetDragging()) return;
-    if (this.sheetDragPointerId !== null && event.pointerId !== this.sheetDragPointerId) return;
-
-    const deltaY = event.clientY - this.sheetDragStartY;
-    const vh = typeof window !== 'undefined' ? window.innerHeight || 800 : 800;
-    const minHeight = Math.round(Math.min(300, vh * 0.42));
-    const fastFlickDown = this.sheetDragVelocityY > 0.6 && deltaY > 40;
-    const draggedPastClose =
-      this.sheetTranslateY() > Math.min(100, minHeight * 0.35) ||
-      deltaY > Math.min(200, this.sheetDragStartHeight * 0.4);
-
-    this.sheetDragging.set(false);
-    this.sheetDragPointerId = null;
-
-    if (fastFlickDown || draggedPastClose) {
-      this.closeControlsSheet();
-    } else {
-      this.sheetTranslateY.set(0);
-    }
-  }
-
-  @HostListener('window:pointercancel', ['$event'])
-  protected onSheetDragCancel(event: PointerEvent): void {
-    if (!this.sheetDragging()) return;
-    if (this.sheetDragPointerId !== null && event.pointerId !== this.sheetDragPointerId) return;
-    this.sheetDragging.set(false);
-    this.sheetDragPointerId = null;
-    this.sheetTranslateY.set(0);
-  }
-
-  protected onSheetModelFilterInput(event: Event): void {
-    const target = event.target as HTMLInputElement | null;
-    this.sheetModelFilter.set(target?.value ?? '');
-  }
-
-  protected selectSheetModel(option: DropdownOption): void {
-    if (option.disabled) return;
-    this.modelChange.emit(option.id);
-    this.closeControlsSheet();
-  }
-
-  @HostListener('document:keydown.escape', ['$event'])
-  protected onSheetEscape(event: Event): void {
-    if (!this.controlsSheetOpen()) return;
-    event.stopPropagation();
-    this.closeControlsSheet();
   }
 
   protected toggleMaximized(): void {
@@ -1344,9 +1176,7 @@ export class ChatComposer {
     queueMicrotask(() => this.editorRef()?.recomputeAutoHeight());
   }
 
-  @HostListener('window:pointermove', ['$event'])
   protected onResizeMove(event: PointerEvent): void {
-    this.onSheetDragMove(event);
     if (!this.resizing()) return;
     const deltaY = this.resizeStartY - event.clientY;
     const maxHeight = Math.max(240, Math.round(window.innerHeight * 0.65));
@@ -1360,7 +1190,6 @@ export class ChatComposer {
     this.manualHeight.set(next);
   }
 
-  @HostListener('window:dragend')
   protected onWindowDragEnd(): void {
     if (this.draggingOver() || this.dragMode() !== 'none') {
       this.draggingOver.set(false);
@@ -1368,9 +1197,7 @@ export class ChatComposer {
     }
   }
 
-  @HostListener('window:pointerup', ['$event'])
-  protected onResizeEnd(event: PointerEvent): void {
-    this.onSheetDragEnd(event);
+  protected onResizeEnd(): void {
     if (this.resizing()) {
       this.resizing.set(false);
     }
@@ -1477,15 +1304,6 @@ export class ChatComposer {
     });
   }
 
-  protected toggleQueue(): void {
-    this.queueOpen.update((v) => !v);
-  }
-
-  protected queuedModelLabel(item: QueuedPromptItem): string | undefined {
-    if (!item.model) return undefined;
-    return this.models().find((m) => m.id === item.model)?.label ?? item.model;
-  }
-
   seedDraft(
     text: string,
     attachments?: PromptAttachment[],
@@ -1527,38 +1345,6 @@ export class ChatComposer {
     this.editorRef()?.focus();
   }
 
-  protected onQueueDragStart(event: DragEvent, item: QueuedPromptItem): void {
-    this.draggingQueueId.set(item.id);
-    if (event.dataTransfer) {
-      event.dataTransfer.effectAllowed = 'move';
-      event.dataTransfer.setData('text/plain', item.id);
-    }
-  }
-
-  protected onQueueDragOver(event: DragEvent, target: QueuedPromptItem): void {
-    const sourceId = this.draggingQueueId();
-    if (!sourceId || sourceId === target.id) return;
-    event.preventDefault();
-    if (event.dataTransfer) {
-      event.dataTransfer.dropEffect = 'move';
-    }
-    this.dragOverQueueId.set(target.id);
-  }
-
-  protected onQueueDrop(event: DragEvent, target: QueuedPromptItem): void {
-    event.preventDefault();
-    const sourceId = this.draggingQueueId();
-    this.draggingQueueId.set(null);
-    this.dragOverQueueId.set(null);
-    if (!sourceId || sourceId === target.id) return;
-    this.queueReorder.emit({ itemId: sourceId, targetId: target.id });
-  }
-
-  protected onQueueDragEnd(): void {
-    this.draggingQueueId.set(null);
-    this.dragOverQueueId.set(null);
-  }
-
   protected isImage(att: PromptAttachment): boolean {
     return att.mimeType.startsWith('image/') && Boolean(att.dataUrl);
   }
@@ -1574,68 +1360,10 @@ export class ChatComposer {
     return '📎';
   }
 
-  protected formatSize(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
+  protected readonly formatSize = formatFileSize;
 
   private async addFiles(files: File[]): Promise<void> {
-    const results = await Promise.all(
-      files.map(
-        async (file): Promise<{ att?: PromptAttachment; notice?: string }> => {
-          const mimeType = resolveAttachmentMimeType(file);
-          const att: PromptAttachment = {
-            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-            name: file.name || 'attachment',
-            mimeType,
-            size: file.size,
-          };
-          try {
-            if (mimeType.startsWith('image/')) {
-              if (file.size <= MAX_IMAGE_FILE_BYTES) {
-                const rawDataUrl = await readDataUrlWithFallback(file, mimeType);
-                att.dataUrl = normalizeDataUrlMimeType(rawDataUrl, mimeType);
-              } else {
-                return {
-                  notice: `${att.name} (${this.formatSize(file.size)}) exceeds the ${this.formatSize(MAX_IMAGE_FILE_BYTES)} image limit and was not attached.`,
-                };
-              }
-            } else if (
-              mimeType.startsWith('audio/') ||
-              mimeType.startsWith('video/')
-            ) {
-              if (file.size <= MAX_MEDIA_FILE_BYTES) {
-                const rawDataUrl = await readDataUrlWithFallback(file, mimeType);
-                att.dataUrl = normalizeDataUrlMimeType(rawDataUrl, mimeType);
-              } else {
-                return {
-                  notice: `${att.name} (${this.formatSize(file.size)}) exceeds the ${this.formatSize(MAX_MEDIA_FILE_BYTES)} media limit and was not attached.`,
-                };
-              }
-            } else if (
-              isLikelyTextFile(file) &&
-              file.size <= MAX_TEXT_FILE_BYTES
-            ) {
-              att.textContent = await readAsText(file);
-            }
-          } catch (error) {
-            return {
-              notice: formatReadFailureNotice(att.name, error),
-            };
-          }
-          return { att };
-        },
-      ),
-    );
-
-    const added = results
-      .map((r) => r.att)
-      .filter((att): att is PromptAttachment => Boolean(att));
-    const notices = results
-      .map((r) => r.notice)
-      .filter((n): n is string => Boolean(n));
-
+    const { added, notices } = await readPromptAttachments(files);
     if (notices.length > 0) {
       this.composerNotice.set(notices.join(' '));
     }
@@ -1654,52 +1382,6 @@ export class ChatComposer {
   }
 }
 
-const IMAGE_EXTENSION_MIME_TYPES: Record<string, string> = {
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  jpe: 'image/jpeg',
-  jfif: 'image/jpeg',
-  png: 'image/png',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  bmp: 'image/bmp',
-  svg: 'image/svg+xml',
-  avif: 'image/avif',
-  heic: 'image/heic',
-  heif: 'image/heif',
-  tif: 'image/tiff',
-  tiff: 'image/tiff',
-  ico: 'image/x-icon',
-};
-
-function resolveAttachmentMimeType(file: File): string {
-  const raw = file.type.trim().toLowerCase();
-  if (raw === 'image/jpg' || raw === 'image/pjpeg') {
-    return 'image/jpeg';
-  }
-  if (raw && raw !== 'application/octet-stream') {
-    return raw;
-  }
-  const match = /\.([a-z0-9]+)$/i.exec(file.name);
-  const ext = match?.[1]?.toLowerCase();
-  if (ext && ext in IMAGE_EXTENSION_MIME_TYPES) {
-    return IMAGE_EXTENSION_MIME_TYPES[ext]!;
-  }
-  return raw || 'application/octet-stream';
-}
-
-function normalizeDataUrlMimeType(dataUrl: string, mimeType: string): string {
-  const commaIdx = dataUrl.indexOf(',');
-  if (commaIdx === -1) return dataUrl;
-  const header = dataUrl.slice(0, commaIdx);
-  if (!header.startsWith('data:') || !header.endsWith(';base64')) {
-    return dataUrl;
-  }
-  const currentMime = header.slice(5, -7);
-  if (currentMime === mimeType) return dataUrl;
-  return `data:${mimeType};base64${dataUrl.slice(commaIdx)}`;
-}
-
 function mediaKindOf(
   att: PromptAttachment,
 ): 'image' | 'audio' | 'video' | undefined {
@@ -1707,68 +1389,6 @@ function mediaKindOf(
   if (att.mimeType.startsWith('audio/')) return 'audio';
   if (att.mimeType.startsWith('video/')) return 'video';
   return undefined;
-}
-
-function isLikelyTextFile(file: File): boolean {
-  if (file.type.startsWith('text/')) return true;
-  if (
-    file.type === 'application/json' ||
-    file.type === 'application/xml' ||
-    file.type === 'application/javascript'
-  ) {
-    return true;
-  }
-  return /\.(ts|tsx|js|jsx|mjs|cjs|json|md|txt|yaml|yml|toml|ini|env|sh|bash|py|go|rs|java|kt|dart|css|scss|html|xml|sql|csv|log|dockerfile)$/i.test(
-    file.name,
-  );
-}
-
-function readAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-
-async function readDataUrlWithFallback(
-  file: File,
-  mimeType: string,
-): Promise<string> {
-  try {
-    return await readAsDataUrl(file);
-  } catch {
-    const buffer = await file.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    const chunkSize = 0x8000;
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-    }
-    return `data:${mimeType};base64,${btoa(binary)}`;
-  }
-}
-
-function formatReadFailureNotice(name: string, error: unknown): string {
-  const errName = error instanceof Error ? error.name : '';
-  const message = error instanceof Error ? error.message : String(error);
-  if (
-    errName === 'NotReadableError' ||
-    /NotReadableError|could not be read|ERR_UPLOAD_FILE_CHANGED/i.test(message)
-  ) {
-    return `Could not read ${name}. On Android, this often happens with cloud-synced/recent screenshots. Try picking it from "Device storage" or "Downloads" instead.`;
-  }
-  return `Failed to read ${name}: ${message}`;
-}
-
-function readAsText(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsText(file);
-  });
 }
 
 function formatContextLimit(tokens: number | undefined): string | undefined {
@@ -1780,17 +1400,4 @@ function formatContextLimit(tokens: number | undefined): string | undefined {
     return `${Math.round(tokens / 1_000)}k`;
   }
   return String(tokens);
-}
-
-function selectionToAttachment(
-  selection: EditorSelectionPayload,
-): PromptAttachment {
-  const span = pinRangeLabel(selection);
-  const name = `${selection.relativePath}:${span}`;
-  return {
-    id: `sel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-    name,
-    mimeType: 'text/plain',
-    size: 0,
-  };
 }

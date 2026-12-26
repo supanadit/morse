@@ -1,7 +1,6 @@
 import {
   ChangeDetectionStrategy,
   Component,
-  HostListener,
   computed,
   input,
   output,
@@ -49,6 +48,9 @@ interface ContextMenuState {
   templateUrl: './session-tabs.html',
   styleUrl: './session-tabs.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:keydown.escape)': 'onEscape()',
+  },
 })
 export class SessionTabs {
   readonly tabs = input<SessionTabItem[]>([]);
@@ -256,7 +258,6 @@ export class SessionTabs {
     this.resetDrag();
   }
 
-  @HostListener('document:keydown.escape')
   protected onEscape(): void {
     if (this.contextMenu()) {
       this.contextMenu.set(null);

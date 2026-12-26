@@ -2,7 +2,6 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
-  HostListener,
   computed,
   inject,
   input,
@@ -32,6 +31,10 @@ export interface DropdownGroup {
   templateUrl: './ui-dropdown.html',
   styleUrl: './ui-dropdown.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:mousedown)': 'onDocumentMousedown($event)',
+    '(document:keydown.escape)': 'onEscape()',
+  },
 })
 export class UiDropdown {
   private readonly host = inject(ElementRef<HTMLElement>);
@@ -104,7 +107,6 @@ export class UiDropdown {
     }));
   });
 
-  @HostListener('document:mousedown', ['$event'])
   protected onDocumentMousedown(event: MouseEvent): void {
     if (
       this.open() &&
@@ -114,7 +116,6 @@ export class UiDropdown {
     }
   }
 
-  @HostListener('document:keydown.escape')
   protected onEscape(): void {
     if (this.open()) {
       this.close();

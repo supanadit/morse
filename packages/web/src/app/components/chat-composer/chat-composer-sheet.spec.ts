@@ -1,7 +1,9 @@
 import { TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { EngineInfo } from '@morse/protocol';
 import { ChatComposer } from './chat-composer';
+import { ComposerControlsSheet } from './composer-controls-sheet';
 
 const TEST_CAPABILITIES = {
   streaming: true,
@@ -88,7 +90,7 @@ describe('ChatComposer mobile controls sheet loading state', () => {
   });
 
   it('shows "No models available" or "No models found" only when not loading', async () => {
-    const { fixture, comp } = await setup();
+    const { fixture } = await setup();
 
     fixture.componentRef.setInput('loadingModels', false);
     fixture.detectChanges();
@@ -97,7 +99,10 @@ describe('ChatComposer mobile controls sheet loading state', () => {
     expect(el.querySelector('.sheet-loading')).toBeNull();
     expect(el.querySelector('.sheet-empty')?.textContent?.trim()).toBe('No models available');
 
-    comp.sheetModelFilter.set('missing');
+    const sheet = fixture.debugElement.query(
+      By.directive(ComposerControlsSheet),
+    ).componentInstance as { modelFilter: { set(v: string): void } };
+    sheet.modelFilter.set('missing');
     fixture.detectChanges();
     expect(el.querySelector('.sheet-empty')?.textContent?.trim()).toBe('No models found');
   });
