@@ -1,5 +1,4 @@
 import type { EngineCapabilities } from '@morse/core';
-import type { EngineTuiAction } from '@morse/protocol';
 import { OmpNative } from '../native/omp.js';
 import { RpcEngine, type RpcEngineOptions } from './engine.js';
 
@@ -45,33 +44,5 @@ export class EngineOmpRpc extends RpcEngine {
         this.executableEnv ?? process.env,
       ) ?? sessionId
     );
-  }
-
-  override getTuiActions(): EngineTuiAction[] {
-    const command = this.executableCommand;
-    return [
-      {
-        id: 'usage',
-        label: 'Oh My Pi usage',
-        description: 'Show provider usage limits in terminal modal',
-        slashCommand: 'usage',
-        command,
-        args: ['usage'],
-      },
-      {
-        id: 'interactive',
-        label: 'Oh My Pi TUI',
-        description: 'Open interactive Oh My Pi CLI in a modal',
-        command,
-      },
-      {
-        id: 'login',
-        label: 'Sign in to Oh My Pi',
-        description: 'Log in to a model provider in terminal',
-        slashCommand: 'login',
-        command,
-        args: ['login'],
-      },
-    ];
   }
 }

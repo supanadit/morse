@@ -1,16 +1,18 @@
-import {
-  EngineSession,
-  type Engine,
-  type EngineEvent,
-  type EngineModelOption,
-  type EnginePromptOptions,
+import { pathToFileURL } from 'node:url';
+import type {
+  Engine,
+  EngineEvent,
+  EngineModelOption,
+  EnginePromptOptions,
 } from '@morse/core';
 import type { SlashCommandOption } from '@morse/protocol';
+import { BaseEngineSession } from '../session.js';
 import type { AcpClient } from './client.js';
 import type { AcpPromptContent } from './types.js';
 
 export interface AcpSessionConfig {
   supportsClose: boolean;
+  supportsEmbeddedContext?: boolean;
   models?: EngineModelOption[];
   currentModelId?: string;
   modes?: EngineModelOption[];
@@ -27,7 +29,7 @@ export interface AcpSessionConfig {
 /**
  * An {@link EngineSession} backed by an {@link AcpClient}.
  */
-export class AcpSession extends EngineSession {
+export class AcpSession extends BaseEngineSession {
   constructor(
     id: string,
     cwd: string,
@@ -35,25 +37,7 @@ export class AcpSession extends EngineSession {
     private readonly client: AcpClient,
     private readonly config: AcpSessionConfig,
   ) {
-    super(id, cwd, engine);
-    if (config.models?.length) {
-      this.models.push(...config.models);
-    }
-    if (config.modes?.length) {
-      this.modes.push(...config.modes);
-    }
-    if (config.thinkingLevels?.length) {
-      this.thinkingLevels.push(...config.thinkingLevels);
-    }
-    if (config.commands?.length) {
-      this.commands.push(...config.commands);
-    }
-    if (config.replayEvents?.length) {
-      this.replayEvents.push(...config.replayEvents);
-    }
-    this.currentModelId = config.currentModelId;
-    this.currentModeId = config.currentModeId;
-    this.currentThinkingLevel = config.currentThinkingLevel;
+    super(id, cwd, engine, config);
   }
 
   async prompt(text: string, options?: EnginePromptOptions): Promise<void> {
@@ -77,6 +61,30 @@ export class AcpSession extends EngineSession {
           type: 'audio',
           mimeType: item.mimeType,
           data: item.data,
+        });
+      }
+    }
+    if (this.config.supportsEmbeddedContext && options?.mentions?.length) {
+      for (const mention of options.mentions) {
+        const rangeLabel =
+          mention.startLine !== undefined
+            ? mention.endLine !== undefined &&
+              mention.endLine !== mention.startLine
+              ? `lines ${mention.startLine}-${mention.endLine}`
+              : `line ${mention.startLine}`
+            : undefined;
+        const description =
+          mention.kind === 'dir'
+            ? 'Workspace directory'
+            : rangeLabel
+              ? `Workspace file (${rangeLabel})`
+              : undefined;
+        prompt.push({
+          type: 'resource_link',
+          uri: pathToFileURL(mention.absolutePath).href,
+          name: mention.path,
+          ...(description ? { description } : {}),
+          ...(mention.mimeType ? { mimeType: mention.mimeType } : {}),
         });
       }
     }
@@ -133,28 +141,14 @@ export class AcpSession extends EngineSession {
     this.currentThinkingLevel = level;
   }
 
-  async close(): Promise<void> {
-    try {
-      if (this.config.supportsClose && this.client.isRunning) {
-        await this.client.closeSession({ sessionId: this.id });
-      }
-    } finally {
-      this.clearListeners();
-      this.config.onClose?.();
+  protected override async disposeResources(): Promise<void> {
+    if (this.config.supportsClose && this.client.isRunning) {
+      await this.client.closeSession({ sessionId: this.id });
     }
   }
 
   /** @internal */
   setCommands(commands: readonly SlashCommandOption[]): void {
     this.commands.splice(0, this.commands.length, ...commands);
-  }
-
-  /** @internal */
-  dispatchUpdate(update: unknown): void {
-    this.emit({
-      type: 'session/update',
-      sessionId: this.id,
-      payload: update,
-    });
   }
 }

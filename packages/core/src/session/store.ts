@@ -40,6 +40,49 @@ interface IndexLine {
   record: MorseSessionRecord;
 }
 
+function cloneSessionRecord(record: MorseSessionRecord): MorseSessionRecord {
+  return {
+    ...record,
+    engineRef: { ...record.engineRef },
+    ...(record.segments
+      ? {
+          segments: record.segments.map((segment) => ({
+            ...segment,
+            ...(segment.handoff ? { handoff: { ...segment.handoff } } : {}),
+          })),
+        }
+      : {}),
+  };
+}
+
+function writeFileAtomic(
+  target: string,
+  content: string,
+  tempPath: string,
+): void {
+  try {
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(tempPath, content, 'utf8');
+    renameSync(tempPath, target);
+  } catch (error) {
+    try {
+      rmSync(tempPath, { force: true });
+    } catch {
+      // Preserve the original write/rename error.
+    }
+    throw error;
+  }
+}
+
+export interface FileSessionStoreOptions {
+  /**
+   * Optional diagnostic callback invoked when a non-fatal best-effort operation
+   * fails (e.g. skipping a corrupt record/index line, index append failure, or
+   * startup compaction failure).
+   */
+  onError?: (context: string, error: unknown) => void;
+}
+
 /**
  * File-backed {@link SessionStore} compatible with Morse v1 (`master`) `~/.morse/sessions`:
  * - `records/<2-char-shard>/<id>.json` (atomic temp-file + rename)
@@ -51,12 +94,15 @@ export class FileSessionStore implements SessionStore {
   private deletedIds: Set<string>;
   private continuationParents: Map<string, string>;
   private indexLines = 0;
+  private tempSequence = 0;
   private readonly recordsDir: string;
   private readonly indexFile: string;
   private readonly tombstonesFile: string;
   private readonly continuationsFile: string;
+  private readonly onError?: (context: string, error: unknown) => void;
 
-  constructor(rootDir: string) {
+  constructor(rootDir: string, options: FileSessionStoreOptions = {}) {
+    this.onError = options.onError;
     this.recordsDir = join(rootDir, RECORDS_DIR);
     this.indexFile = join(rootDir, INDEX_FILE);
     this.tombstonesFile = join(rootDir, TOMBSTONES_FILE);
@@ -70,11 +116,12 @@ export class FileSessionStore implements SessionStore {
   }
 
   async list(): Promise<MorseSessionRecord[]> {
-    return [...this.records.values()];
+    return [...this.records.values()].map(cloneSessionRecord);
   }
 
   async read(id: string): Promise<MorseSessionRecord | undefined> {
-    return this.records.get(id);
+    const record = this.records.get(id);
+    return record ? cloneSessionRecord(record) : undefined;
   }
 
   async write(record: MorseSessionRecord, token?: string): Promise<void> {
@@ -83,35 +130,37 @@ export class FileSessionStore implements SessionStore {
       throw new Error('A session record needs an id to be stored.');
     }
 
-    this.writeRecordFile(record);
+    const stored = cloneSessionRecord(record);
+    this.writeRecordFile(stored);
     const nextToken = token ?? this.tokenByMorseId.get(id);
+    const tombstones = this.loadTombstones();
+    if (tombstones.delete(id)) {
+      this.writeTombstones(tombstones);
+      this.deletedIds = tombstones;
+    }
+
     if (nextToken !== undefined) {
       this.tokenByMorseId.set(id, nextToken);
     }
+    this.records.set(id, stored);
     this.appendIndex({
       ...(nextToken === undefined ? {} : { token: nextToken }),
-      record,
+      record: stored,
     });
-    this.records.set(id, record);
-    const tombstones = this.loadTombstones();
-    if (tombstones.delete(id)) {
-      this.deletedIds = tombstones;
-      this.writeTombstones();
-    }
   }
 
   async remove(id: string): Promise<void> {
     if (!this.records.has(id)) {
       return;
     }
-    this.records.delete(id);
-    this.tokenByMorseId.delete(id);
-    try {
-      rmSync(this.recordPath(id), { force: true });
-    } catch {
-      // Ignore unlink errors; in-memory state already dropped the row.
-    }
-    this.rewriteIndex(this.records, this.tokenByMorseId);
+    rmSync(this.recordPath(id), { force: true });
+    const nextRecords = new Map(this.records);
+    nextRecords.delete(id);
+    const nextTokens = new Map(this.tokenByMorseId);
+    nextTokens.delete(id);
+    this.rewriteIndex(nextRecords, nextTokens);
+    this.records = nextRecords;
+    this.tokenByMorseId = nextTokens;
   }
 
   async tokens(): Promise<ReadonlyMap<string, string>> {
@@ -129,8 +178,8 @@ export class FileSessionStore implements SessionStore {
     const tombstones = this.loadTombstones();
     if (tombstones.has(id)) return;
     tombstones.add(id);
+    this.writeTombstones(tombstones);
     this.deletedIds = tombstones;
-    this.writeTombstones();
   }
 
   async continuations(): Promise<ReadonlyMap<string, string>> {
@@ -148,8 +197,8 @@ export class FileSessionStore implements SessionStore {
     const map = this.loadContinuations();
     if (map.get(derivedId) === parentSessionId) return;
     map.set(derivedId, parentSessionId);
+    this.writeContinuations(map);
     this.continuationParents = map;
-    this.writeContinuations();
   }
 
   async reload(): Promise<void> {
@@ -183,23 +232,21 @@ export class FileSessionStore implements SessionStore {
     return new Map<string, string>();
   }
 
-  private writeContinuations(): void {
-    const temp = `${this.continuationsFile}.${process.pid}.tmp`;
-    try {
-      mkdirSync(dirname(this.continuationsFile), { recursive: true });
-      const obj: Record<string, string> = {};
-      for (const [key, value] of this.continuationParents.entries()) {
-        obj[key] = value;
-      }
-      writeFileSync(temp, JSON.stringify(obj));
-      renameSync(temp, this.continuationsFile);
-    } catch {
-      try {
-        rmSync(temp, { force: true });
-      } catch {
-        // Ignore cleanup errors.
-      }
+  private nextTempPath(target: string): string {
+    this.tempSequence += 1;
+    return `${target}.${process.pid}.${this.tempSequence}.tmp`;
+  }
+
+  private writeContinuations(continuations: ReadonlyMap<string, string>): void {
+    const obj: Record<string, string> = {};
+    for (const [key, value] of continuations.entries()) {
+      obj[key] = value;
     }
+    writeFileAtomic(
+      this.continuationsFile,
+      JSON.stringify(obj),
+      this.nextTempPath(this.continuationsFile),
+    );
   }
 
   private loadTombstones(): Set<string> {
@@ -218,19 +265,12 @@ export class FileSessionStore implements SessionStore {
     return new Set<string>();
   }
 
-  private writeTombstones(): void {
-    const temp = `${this.tombstonesFile}.${process.pid}.tmp`;
-    try {
-      mkdirSync(dirname(this.tombstonesFile), { recursive: true });
-      writeFileSync(temp, JSON.stringify([...this.deletedIds]));
-      renameSync(temp, this.tombstonesFile);
-    } catch {
-      try {
-        rmSync(temp, { force: true });
-      } catch {
-        // Ignore cleanup errors.
-      }
-    }
+  private writeTombstones(tombstones: ReadonlySet<string>): void {
+    writeFileAtomic(
+      this.tombstonesFile,
+      JSON.stringify([...tombstones]),
+      this.nextTempPath(this.tombstonesFile),
+    );
   }
 
   private recordPath(id: string): string {
@@ -282,8 +322,12 @@ export class FileSessionStore implements SessionStore {
     }
 
     if (indexLines > COMPACT_LINES && indexLines > records.size * 2) {
-      this.rewriteIndex(records, tokens);
-      indexLines = records.size;
+      try {
+        this.rewriteIndex(records, tokens);
+        indexLines = records.size;
+      } catch (error) {
+        this.onError?.('compactIndex', error);
+      }
     }
 
     return { records, tokens, indexLines };
@@ -310,8 +354,8 @@ export class FileSessionStore implements SessionStore {
             lines.push(candidate);
           }
         }
-      } catch {
-        // Ignore torn trailing line from an interrupted append.
+      } catch (error) {
+        this.onError?.('readIndexLine', error);
       }
     }
     return lines;
@@ -336,37 +380,24 @@ export class FileSessionStore implements SessionStore {
           return record;
         }
       }
-    } catch {
-      // Skip corrupt individual record without failing the store.
+    } catch (error) {
+      this.onError?.(`readRecordFile:${shard}/${file}`, error);
     }
     return undefined;
   }
 
   private writeRecordFile(record: MorseSessionRecord): void {
     const target = this.recordPath(record.id);
-    const temp = `${target}.${process.pid}.tmp`;
-    try {
-      mkdirSync(join(this.recordsDir, record.id.slice(0, 2)), {
-        recursive: true,
-      });
-      writeFileSync(temp, JSON.stringify(record));
-      renameSync(temp, target);
-    } catch {
-      try {
-        rmSync(temp, { force: true });
-      } catch {
-        // Ignore cleanup errors.
-      }
-    }
+    writeFileAtomic(target, JSON.stringify(record), this.nextTempPath(target));
   }
 
   private appendIndex(line: IndexLine): void {
-    this.indexLines += 1;
     try {
-      mkdirSync(this.recordsDir, { recursive: true });
+      mkdirSync(dirname(this.indexFile), { recursive: true });
       appendFileSync(this.indexFile, `${JSON.stringify(line)}\n`, 'utf8');
-    } catch {
-      // Non-fatal; record file is authoritative.
+      this.indexLines += 1;
+    } catch (error) {
+      this.onError?.('appendIndex', error);
     }
   }
 
@@ -374,28 +405,21 @@ export class FileSessionStore implements SessionStore {
     records: ReadonlyMap<string, MorseSessionRecord>,
     tokens: ReadonlyMap<string, string>,
   ): void {
-    const temp = `${this.indexFile}.${process.pid}.tmp`;
-    try {
-      const lines = [...records.values()]
-        .map((record) => {
-          const token = tokens.get(record.id);
-          return JSON.stringify({
-            ...(token === undefined ? {} : { token }),
-            record,
-          });
-        })
-        .join('\n');
-      mkdirSync(this.recordsDir, { recursive: true });
-      writeFileSync(temp, lines.length === 0 ? '' : `${lines}\n`);
-      renameSync(temp, this.indexFile);
-      this.indexLines = records.size;
-    } catch {
-      try {
-        rmSync(temp, { force: true });
-      } catch {
-        // Ignore cleanup errors.
-      }
-    }
+    const lines = [...records.values()]
+      .map((record) => {
+        const token = tokens.get(record.id);
+        return JSON.stringify({
+          ...(token === undefined ? {} : { token }),
+          record,
+        });
+      })
+      .join('\n');
+    writeFileAtomic(
+      this.indexFile,
+      lines.length === 0 ? '' : `${lines}\n`,
+      this.nextTempPath(this.indexFile),
+    );
+    this.indexLines = records.size;
   }
 }
 
@@ -409,15 +433,16 @@ export class InMemorySessionStore implements SessionStore {
   private readonly continuationMap = new Map<string, string>();
 
   async list(): Promise<MorseSessionRecord[]> {
-    return [...this.records.values()];
+    return [...this.records.values()].map(cloneSessionRecord);
   }
 
   async read(id: string): Promise<MorseSessionRecord | undefined> {
-    return this.records.get(id);
+    const record = this.records.get(id);
+    return record ? cloneSessionRecord(record) : undefined;
   }
 
   async write(record: MorseSessionRecord, token?: string): Promise<void> {
-    this.records.set(record.id, { ...record, engineRef: { ...record.engineRef } });
+    this.records.set(record.id, cloneSessionRecord(record));
     this.deletedIds.delete(record.id);
     if (token !== undefined) {
       this.tokenMap.set(record.id, token);

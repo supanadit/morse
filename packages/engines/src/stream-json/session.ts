@@ -1,11 +1,16 @@
-import {
-  EngineSession,
-  type Engine,
-  type EngineEvent,
-  type EngineModelOption,
-  type EnginePromptOptions,
+import type {
+  Engine,
+  EngineEvent,
+  EngineModelOption,
+  EnginePromptOptions,
 } from '@morse/core';
 import type { SlashCommandOption } from '@morse/protocol';
+import {
+  asFiniteNumber as asNumber,
+  asObject as asRecord,
+  asString,
+} from '../native/shared/json.js';
+import { BaseEngineSession, collectPromptImages } from '../session.js';
 import { StreamJsonClient } from './client.js';
 import type {
   StreamJsonRecord,
@@ -44,7 +49,7 @@ export interface StreamJsonSessionConfig {
  * An {@link EngineSession} backed by a persistent bidirectional
  * `--input-format stream-json --output-format stream-json` process.
  */
-export class StreamJsonSession extends EngineSession {
+export class StreamJsonSession extends BaseEngineSession {
   private client?: StreamJsonClient;
   private unsubscribeRecord?: () => void;
   private unsubscribeExit?: () => void;
@@ -52,11 +57,6 @@ export class StreamJsonSession extends EngineSession {
   private forkNext: boolean;
   private activeSessionId: string;
   private sawDeltaInTurn = false;
-  private activePromptWaiter?: {
-    resolve: () => void;
-    reject: (error: Error) => void;
-  };
-  private closed = false;
 
   constructor(
     id: string,
@@ -65,46 +65,27 @@ export class StreamJsonSession extends EngineSession {
     private readonly callbacks: StreamJsonSessionCallbacks,
     config: StreamJsonSessionConfig = {},
   ) {
-    super(id, cwd, engine);
+    super(id, cwd, engine, {
+      ...config,
+      onEngineEvent: callbacks.onEngineEvent,
+      onClose: callbacks.onClose,
+    });
     this.activeSessionId = id;
     this.resumeExisting = Boolean(config.resume);
     this.forkNext = Boolean(config.fork);
-    if (config.models?.length) this.models.push(...config.models);
-    if (config.modes?.length) this.modes.push(...config.modes);
-    if (config.thinkingLevels?.length) {
-      this.thinkingLevels.push(...config.thinkingLevels);
-    }
-    if (config.commands?.length) this.commands.push(...config.commands);
-    this.currentModelId = config.currentModelId;
-    this.currentModeId = config.currentModeId;
-    this.currentThinkingLevel = config.currentThinkingLevel;
   }
 
   async prompt(text: string, options?: EnginePromptOptions): Promise<void> {
-    const client = this.ensureClient();
-    const content: StreamJsonUserContentBlock[] = [];
-    for (const img of options?.images ?? []) {
-      content.push({
-        type: 'image',
-        source: {
-          type: 'base64',
-          media_type: img.mimeType,
-          data: img.data,
-        },
-      });
-    }
-    for (const item of options?.media ?? []) {
-      if (item.kind === 'image') {
-        content.push({
-          type: 'image',
-          source: {
-            type: 'base64',
-            media_type: item.mimeType,
-            data: item.data,
-          },
-        });
-      }
-    }
+    const content: StreamJsonUserContentBlock[] = collectPromptImages(
+      options,
+    ).map((img) => ({
+      type: 'image',
+      source: {
+        type: 'base64',
+        media_type: img.mimeType,
+        data: img.data,
+      },
+    }));
     if (text || content.length === 0) {
       content.push({ type: 'text', text });
     }
@@ -120,19 +101,11 @@ export class StreamJsonSession extends EngineSession {
       },
     };
 
-    this.sawDeltaInTurn = false;
-    const done = new Promise<void>((resolve, reject) => {
-      this.activePromptWaiter = { resolve, reject };
-    });
-
-    try {
+    await this.runPromptTurn(async () => {
+      const client = this.ensureClient();
+      this.sawDeltaInTurn = false;
       await client.send(message);
-    } catch (error) {
-      this.activePromptWaiter = undefined;
-      throw error;
-    }
-
-    await done;
+    });
   }
 
   async abort(): Promise<void> {
@@ -155,13 +128,8 @@ export class StreamJsonSession extends EngineSession {
     await this.resetClientForConfigChange();
   }
 
-  async close(): Promise<void> {
-    if (this.closed) return;
-    this.closed = true;
-    this.settlePrompt();
+  protected override async disposeResources(): Promise<void> {
     await this.disposeClient();
-    this.clearListeners();
-    this.callbacks.onClose?.();
   }
 
   private ensureClient(): StreamJsonClient {
@@ -355,24 +323,6 @@ export class StreamJsonSession extends EngineSession {
         return;
     }
   }
-
-  private dispatchUpdate(update: Record<string, unknown>): void {
-    const event: EngineEvent = {
-      type: 'session/update',
-      sessionId: this.id,
-      payload: update,
-    };
-    this.emit(event);
-    this.callbacks.onEngineEvent?.(event);
-  }
-
-  private settlePrompt(error?: Error): void {
-    const waiter = this.activePromptWaiter;
-    if (!waiter) return;
-    this.activePromptWaiter = undefined;
-    if (error) waiter.reject(error);
-    else waiter.resolve();
-  }
 }
 
 function normalizeClaudeUsage(
@@ -413,22 +363,4 @@ function extractContentText(content: unknown): string | undefined {
     }
   }
   return parts.length > 0 ? parts.join('\n') : undefined;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0
-    ? value.trim()
-    : undefined;
-}
-
-function asNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value)
-    ? value
-    : undefined;
 }

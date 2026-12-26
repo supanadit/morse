@@ -1,19 +1,23 @@
 import { EngineRegistry } from '@morse/core';
-import { EngineAntigravity } from './acp/antigravity.js';
-import { EngineClaude } from './acp/claude.js';
-import { EngineCodex } from './acp/codex.js';
-import { EngineCommandCode } from './acp/command-code.js';
-import { EngineOmp } from './acp/omp.js';
-import { EngineOpenCode } from './acp/opencode.js';
-import { EnginePi } from './acp/pi.js';
+import {
+  DEFAULT_ENGINE_IDENTITY_NORMALIZERS,
+  DEFAULT_ENGINE_MANIFEST,
+  type EngineManifestEntry,
+} from './manifest.js';
 
 export { BaseEngine, type BaseEngineOptions } from './engine.js';
+export {
+  BaseEngineSession,
+  collectPromptImages,
+  type BaseEngineSessionInit,
+} from './session.js';
 
 export {
   EngineNative,
   enrichEngineModels,
   enrichEngineSessions,
   resolveHomeDir,
+  resolveNativeCliCommand,
   resolveXdgConfigHome,
   resolveXdgDataHome,
   type EngineConfigLocations,
@@ -70,7 +74,7 @@ export {
   type OpenCodeQuotaExec,
   type OpenCodeQuotaFetch,
 } from './native/opencode/index.js';
-export { PiNative } from './native/pi/index.js';
+export { PiNative, extractLegacyPiUuid } from './native/pi/index.js';
 
 export { AcpClient, type AcpClientOptions } from './acp/client.js';
 export { AcpEngine, type AcpEngineOptions } from './acp/engine.js';
@@ -135,6 +139,12 @@ export {
   type CliProbeOptions,
 } from './discovery/cli-probe.js';
 
+export {
+  DEFAULT_ENGINE_IDENTITY_NORMALIZERS,
+  DEFAULT_ENGINE_MANIFEST,
+  type EngineManifestEntry,
+};
+
 export interface DefaultEnginesOptions {
   env?: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv | undefined);
 }
@@ -145,15 +155,8 @@ export function createDefaultEngines(
   const resolveEnv = () =>
     typeof options?.env === 'function' ? options.env() : options?.env;
   const registry = new EngineRegistry();
-  registry.register('opencode', () => new EngineOpenCode({ env: resolveEnv() }));
-  registry.register('agy', () => new EngineAntigravity({ env: resolveEnv() }));
-  registry.register('pi', () => new EnginePi({ env: resolveEnv() }));
-  registry.register('omp', () => new EngineOmp({ env: resolveEnv() }));
-  registry.register(
-    'command-code',
-    () => new EngineCommandCode({ env: resolveEnv() }),
-  );
-  registry.register('codex', () => new EngineCodex({ env: resolveEnv() }));
-  registry.register('claude', () => new EngineClaude({ env: resolveEnv() }));
+  for (const entry of DEFAULT_ENGINE_MANIFEST) {
+    registry.register(entry.id, () => entry.create({ env: resolveEnv() }));
+  }
   return registry;
 }

@@ -15,6 +15,16 @@ import {
   readJsonlHead,
   readJsonlTail,
 } from '../jsonl-head.js';
+import {
+  asFiniteNumber as asNumber,
+  asObject as asRecord,
+  asString,
+} from '../shared/json.js';
+import {
+  formatToolInput as formatInput,
+  summarizeText as summarize,
+  summarizeToolInput,
+} from '../shared/transcript.js';
 
 const claudeSummaryCache = new JsonlSummaryCache<EngineSessionSummary | undefined>();
 
@@ -370,47 +380,6 @@ function extractToolResults(
   return results;
 }
 
-function formatInput(input: unknown): string | undefined {
-  if (typeof input === 'string' && input.trim()) return input.trim();
-  if (!input || typeof input !== 'object') return undefined;
-  try {
-    const json = JSON.stringify(input, null, 2);
-    return json && json !== '{}' ? json : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function summarizeInput(input: unknown): string | undefined {
-  const obj = asRecord(input);
-  if (!obj) return undefined;
-  const preferred =
-    asString(obj['command']) ??
-    asString(obj['file_path']) ??
-    asString(obj['path']) ??
-    asString(obj['pattern']) ??
-    asString(obj['query']);
-  return preferred ? summarize(preferred) : undefined;
-}
-
-function summarize(text: string): string {
-  return text.replace(/\s+/g, ' ').trim().slice(0, 140);
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0
-    ? value.trim()
-    : undefined;
-}
-
-function asNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value)
-    ? value
-    : undefined;
+  return summarizeToolInput(input, { fallbackToJson: false });
 }

@@ -37,6 +37,7 @@ import type {
   SwitchEngineResponse,
   TerminalSessionInfo,
   TerminalStreamEvent,
+  WorkspaceFilesListing,
 } from '@morse/protocol';
 import { firstValueFrom } from 'rxjs';
 import { VsCodeBridgeService } from './vscode-bridge.service';
@@ -106,6 +107,25 @@ export class MorseApiService {
     }
     return firstValueFrom(
       this.http.get<EngineTuiAction[]>(`/api/engines/${id}/tui-actions`),
+    );
+  }
+
+  listWorkspaceFiles(
+    cwd: string,
+    fresh = false,
+  ): Promise<WorkspaceFilesListing> {
+    if (this.vscode.isVsCode) {
+      return this.vscode.rpc<WorkspaceFilesListing>('workspace/files', {
+        cwd,
+        ...(fresh ? { fresh: true } : {}),
+      });
+    }
+    let params = new HttpParams().set('cwd', cwd);
+    if (fresh) {
+      params = params.set('fresh', '1');
+    }
+    return firstValueFrom(
+      this.http.get<WorkspaceFilesListing>('/api/workspace/files', { params }),
     );
   }
 

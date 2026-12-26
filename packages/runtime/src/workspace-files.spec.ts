@@ -62,11 +62,12 @@ describe('workspace-files', () => {
     expect(listing.entries[0]?.kind).toBe('dir');
   });
 
-  it('falls back to recursive walk for non-git directories', async () => {
+  it('falls back to recursive walk for non-git directories and includes directories', async () => {
     await mkdir(join(root, 'node_modules', 'pkg'), { recursive: true });
     await writeFile(join(root, 'node_modules', 'pkg', 'index.js'), '');
-    const result = await listWorkspaceFiles(root);
+    const result = await listWorkspaceFiles(root, { fresh: true });
     expect(result.files).toEqual(['.env', 'bin.dat', 'src/index.ts']);
+    expect(result.directories).toEqual(['src']);
     expect(result.truncated).toBe(false);
   });
 

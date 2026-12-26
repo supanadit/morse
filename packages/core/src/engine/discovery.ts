@@ -7,6 +7,8 @@ export interface EngineDescriptor {
   command: string;
   args?: string[];
   envs?: string[];
+  /** Home-relative directories searched during CLI discovery (e.g. `.local/bin`). */
+  knownDirectories?: string[];
 }
 
 export interface DiscoveredEngine {

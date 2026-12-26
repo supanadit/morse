@@ -1,10 +1,8 @@
 import {
-  EngineCLI,
+  Engine,
   type EngineEvent,
   type EngineInteractionHandler,
   type EngineSession,
-  type EngineSessionListOptions,
-  type EngineSessionOptions,
   type EngineSessionSummary,
 } from '@morse/core';
 import {
@@ -23,12 +21,12 @@ export interface BaseEngineOptions {
 /**
  * Abstract base class for concrete engine implementations in `@morse/engines`.
  *
- * Extends {@link EngineCLI} to retain CLI discovery metadata while requiring
- * transport base classes (`AcpEngine`, `RpcEngine`, `RestEngine`) to implement
- * the core lifecycle and session methods, and automatically orchestrating
- * tiered fallback/enrichment against an optional {@link EngineNative} adapter.
+ * Extends {@link Engine} and automatically orchestrates tiered fallback and
+ * enrichment against an optional {@link EngineNative} adapter for transport
+ * base classes (`AcpEngine`, `RpcEngine`, `RestEngine`, `StreamJsonEngine`).
  */
-export abstract class BaseEngine extends EngineCLI {
+export abstract class BaseEngine extends Engine {
+  override readonly knownDirectories: string[] = [];
   private readonly listeners = new Set<(event: EngineEvent) => void>();
   protected interactionHandler?: EngineInteractionHandler;
   protected readonly native?: EngineNative;
@@ -123,17 +121,17 @@ export abstract class BaseEngine extends EngineCLI {
     if (!this.native?.readSessionLineage) {
       return sessions;
     }
-    const lineage = await this.native.readSessionLineage();
+    const lineage = await this.native.readSessionLineage(
+      this.executableEnv ?? process.env,
+    );
     return enrichEngineSessions(sessions, lineage);
   }
 
   private bindNativeHooks(native: EngineNative): void {
+    const env = () => this.executableEnv ?? process.env;
     if (native.listSessions && !this.listNativeSessions) {
       this.listNativeSessions = async (options) => {
-        const sessions = await native.listSessions!(
-          options,
-          this.executableEnv ?? process.env,
-        );
+        const sessions = await native.listSessions!(options, env());
         if (sessions === undefined) {
           return undefined;
         }
@@ -142,7 +140,7 @@ export abstract class BaseEngine extends EngineCLI {
     }
     if (native.readHistory && !this.readHistory) {
       this.readHistory = (sessionId, options) =>
-        native.readHistory!(sessionId, options);
+        native.readHistory!(sessionId, options, env());
     }
     if (native.getQuota && !this.getQuota) {
       this.getQuota = () => native.getQuota!(this.nativeContext());
@@ -160,18 +158,8 @@ export abstract class BaseEngine extends EngineCLI {
           cwd,
         );
     }
+    if (native.getTuiActions && !this.getTuiActions) {
+      this.getTuiActions = () => native.getTuiActions!(this.nativeContext());
+    }
   }
-
-  abstract override start(): Promise<void>;
-  abstract override stop(): Promise<void>;
-  abstract override createSession(
-    options: EngineSessionOptions,
-  ): Promise<EngineSession>;
-  abstract override loadSession(
-    sessionId: string,
-    cwd: string,
-  ): Promise<EngineSession>;
-  abstract override listSessions(
-    options?: EngineSessionListOptions,
-  ): Promise<EngineSessionSummary[]>;
 }

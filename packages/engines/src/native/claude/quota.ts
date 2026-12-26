@@ -7,6 +7,8 @@ import type {
   EngineQuotaBucket,
   EngineQuotaGroup,
 } from '@morse/protocol';
+import { asFiniteNumber, asObject, asString } from '../shared/json.js';
+import { clamp01, formatKeyLabel, parseIsoTime } from '../shared/quota.js';
 import { resolveClaudeConfigDir } from './history.js';
 
 const execFileAsync = promisify(execFile);
@@ -242,39 +244,4 @@ function addWindowBucket(
     remainingFraction: clamp01(1 - utilization / 100),
     ...(resetTime ? { resetTime } : {}),
   });
-}
-
-function formatKeyLabel(key: string): string {
-  return key
-    .split(/[_-]/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-}
-
-function parseIsoTime(value: unknown): string | undefined {
-  const str = asString(value);
-  if (!str) return undefined;
-  const ms = Date.parse(str);
-  return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
-}
-
-function clamp01(n: number): number {
-  return Math.min(1, Math.max(0, n));
-}
-
-function asObject(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0
-    ? value.trim()
-    : undefined;
-}
-
-function asFiniteNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }

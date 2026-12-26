@@ -1,5 +1,5 @@
 import type { EngineSessionSummary } from '../engine/session.js';
-import { deriveSessionId, extractLegacyPiUuid } from './identity.js';
+import { deriveSessionId } from './identity.js';
 import {
   isInternalHandoffTitle,
   recordSegments,
@@ -13,6 +13,10 @@ export interface ReconcilePlan {
   upsertTokens: ReadonlyMap<string, string>;
   removals: string[];
 }
+
+export type SessionIdentityNormalizer = (
+  sessionIdOrFile: string,
+) => string | undefined;
 
 export interface ReconcilePlanOptions {
   /** Currently active/running Morse session ids that must never be pruned. */
@@ -30,6 +34,11 @@ export interface ReconcilePlanOptions {
    * sessions (`derivedSegmentId -> parentMorseId`); never surfaced standalone.
    */
   continuations?: ReadonlyMap<string, string>;
+  /**
+   * Optional per-engine legacy session id normalizers (`engineId -> fn`), e.g.
+   * matching legacy file-path session records to UUID ids without duplicating.
+   */
+  identityNormalizers?: Readonly<Record<string, SessionIdentityNormalizer>>;
   /** Clock override for deterministic tests. */
   nowMs?: number;
 }
@@ -39,13 +48,33 @@ export interface ReconcileResult extends ReconcilePlan {
   reported: number;
 }
 
+interface OwnedSegmentEntry {
+  record: MorseSessionRecord;
+  isActiveSegment: boolean;
+}
+
+interface StoredSessionIndex {
+  storedById: Map<string, MorseSessionRecord>;
+  legacyByNormalizedKey: Map<string, MorseSessionRecord>;
+  ownedSegmentById: Map<string, OwnedSegmentEntry>;
+  ownedSegmentByNormalizedKey: Map<string, OwnedSegmentEntry>;
+}
+
+type IncomingResolution =
+  | { kind: 'skip' }
+  | { kind: 'archived'; recordId: string }
+  | { kind: 'upsert'; existing?: MorseSessionRecord };
+
+const EMPTY_NORMALIZERS: Readonly<Record<string, SessionIdentityNormalizer>> =
+  {};
+
 /**
  * Pure reconcile planner: merges an engine's reported session list with existing
  * `~/.morse/sessions` records while preserving:
  * - User-pinned titles (`titlePinned`)
  * - Fork / subagent lineage (`parentId`, `subagent`)
- * - Legacy Pi `.jsonl` record identities (matched by UUID suffix so `pi-acp`
- *   never duplicates or overwrites v1 Pi records)
+ * - Multi-engine segment chains and continuation ownership
+ * - Per-engine legacy session identity normalization via `identityNormalizers`
  */
 export function planReconcile(
   engineId: string,
@@ -55,129 +84,30 @@ export function planReconcile(
   options: ReconcilePlanOptions = {},
 ): ReconcilePlan {
   const nowMs = options.nowMs ?? Date.now();
-  const storedById = new Map<string, MorseSessionRecord>();
-  const legacyPiByUuid = new Map<string, MorseSessionRecord>();
-  const ownedSegmentById = new Map<
-    string,
-    { record: MorseSessionRecord; isActiveSegment: boolean }
-  >();
-  const ownedPiSegmentByUuid = new Map<
-    string,
-    { record: MorseSessionRecord; isActiveSegment: boolean }
-  >();
-
-  for (const record of records) {
-    storedById.set(record.id, record);
-    if (record.engineRef.engine === 'pi') {
-      const uuid =
-        extractLegacyPiUuid(record.engineRef.sessionId) ??
-        (record.engineRef.file
-          ? extractLegacyPiUuid(record.engineRef.file)
-          : undefined);
-      if (uuid) {
-        legacyPiByUuid.set(uuid.toLowerCase(), record);
-      }
-    }
-    const segments = recordSegments(record);
-    for (let i = 0; i < segments.length; i += 1) {
-      const seg = segments[i]!;
-      const isActiveSegment = i === segments.length - 1;
-      const segDerivedId = deriveSessionId({
-        engine: seg.engine,
-        sessionId: seg.sessionId,
-      });
-      if (!ownedSegmentById.has(segDerivedId) || isActiveSegment) {
-        ownedSegmentById.set(segDerivedId, { record, isActiveSegment });
-      }
-      if (seg.engine === 'pi') {
-        const uuid =
-          extractLegacyPiUuid(seg.sessionId) ??
-          (seg.file ? extractLegacyPiUuid(seg.file) : undefined) ??
-          seg.sessionId;
-        if (uuid) {
-          const key = uuid.toLowerCase();
-          if (!ownedPiSegmentByUuid.has(key) || isActiveSegment) {
-            ownedPiSegmentByUuid.set(key, { record, isActiveSegment });
-          }
-        }
-      }
-    }
-  }
+  const normalizers = options.identityNormalizers ?? EMPTY_NORMALIZERS;
+  const index = buildStoredSessionIndex(records, normalizers);
 
   const present = new Set<string>();
   const upserts: MorseSessionRecord[] = [];
   const upsertTokens = new Map<string, string>();
 
   for (const info of reported) {
-    const directId = deriveSessionId({
-      engine: engineId,
-      sessionId: info.sessionId,
-    });
-    const normalizedPiKey =
-      engineId === 'pi'
-        ? (extractLegacyPiUuid(info.sessionId) ?? info.sessionId).toLowerCase()
-        : undefined;
-    const normalizedPiDerivedId =
-      normalizedPiKey && normalizedPiKey !== info.sessionId.toLowerCase()
-        ? deriveSessionId({ engine: 'pi', sessionId: normalizedPiKey })
-        : undefined;
-
-    const continuationParentId =
-      options.continuations?.get(directId) ??
-      (normalizedPiDerivedId
-        ? options.continuations?.get(normalizedPiDerivedId)
-        : undefined);
-
-    let owned =
-      ownedSegmentById.get(directId) ??
-      (normalizedPiKey ? ownedPiSegmentByUuid.get(normalizedPiKey) : undefined);
-
-    if (!owned && continuationParentId) {
-      const parentRecord = storedById.get(continuationParentId);
-      if (!parentRecord) {
-        // Known continuation segment whose parent record is not loaded in this
-        // process yet: never create a duplicate standalone session.
-        continue;
-      }
-      const parentActiveId = deriveSessionId({
-        engine: parentRecord.engineRef.engine,
-        sessionId: parentRecord.engineRef.sessionId,
-      });
-      owned = {
-        record: parentRecord,
-        isActiveSegment:
-          parentActiveId === directId ||
-          (normalizedPiDerivedId !== undefined &&
-            parentActiveId === normalizedPiDerivedId),
-      };
+    const resolution = resolveIncomingSession(
+      engineId,
+      info,
+      index,
+      normalizers,
+      options,
+    );
+    if (resolution.kind === 'skip') {
+      continue;
     }
-
-    if (owned && !owned.isActiveSegment) {
-      // Archived segment of a multi-engine chain: never duplicate as a separate
-      // session or overwrite the active segment's metadata.
-      present.add(owned.record.id);
+    if (resolution.kind === 'archived') {
+      present.add(resolution.recordId);
       continue;
     }
 
-    const existing =
-      owned?.record ??
-      storedById.get(directId) ??
-      (normalizedPiKey ? legacyPiByUuid.get(normalizedPiKey) : undefined);
-
-    // Belt-and-suspenders: if an engine reports a brand-new standalone session
-    // whose auto-title is a Morse handoff-context wrapper, never surface it as
-    // a standalone session in the sidebar.
-    if (!existing && isInternalHandoffTitle(info.title)) {
-      continue;
-    }
-
-    if (
-      options.tombstones?.has(directId) === true ||
-      (existing !== undefined && options.tombstones?.has(existing.id) === true)
-    ) {
-      continue;
-    }
-
+    const existing = resolution.existing;
     const next = toSessionRecord(engineId, info, existing, nowMs);
     present.add(next.id);
 
@@ -193,40 +123,15 @@ export function planReconcile(
     }
   }
 
-  const removalSet = new Set<string>();
-  for (const record of records) {
-    if (options.running?.has(record.id) === true) {
-      continue;
-    }
-    const isMultiSegmentRoot =
-      record.segments !== undefined && record.segments.length > 1;
-    if (isMultiSegmentRoot) {
-      continue;
-    }
-    const continuationParent = options.continuations?.get(record.id);
-    const ownedByOther = ownedSegmentById.get(record.id);
-    if (
-      (continuationParent && continuationParent !== record.id) ||
-      (ownedByOther && ownedByOther.record.id !== record.id) ||
-      isInternalHandoffTitle(record.title)
-    ) {
-      removalSet.add(record.id);
-    }
-  }
+  const removals = collectSessionRemovals(
+    engineId,
+    records,
+    present,
+    index,
+    options,
+  );
 
-  if (options.pruneMissing === true) {
-    for (const record of records) {
-      if (
-        record.engineRef.engine === engineId &&
-        !present.has(record.id) &&
-        options.running?.has(record.id) !== true
-      ) {
-        removalSet.add(record.id);
-      }
-    }
-  }
-
-  return { upserts, upsertTokens, removals: [...removalSet] };
+  return { upserts, upsertTokens, removals };
 }
 
 /**
@@ -240,6 +145,7 @@ export async function reconcileSessions(deps: {
   pruneMissing?: boolean;
   tombstones?: ReadonlySet<string>;
   continuations?: ReadonlyMap<string, string>;
+  identityNormalizers?: Readonly<Record<string, SessionIdentityNormalizer>>;
   onProgress?: (done: number, total: number) => void;
 }): Promise<ReconcileResult> {
   const reported = await deps.scan();
@@ -252,6 +158,7 @@ export async function reconcileSessions(deps: {
     pruneMissing: deps.pruneMissing,
     tombstones: deps.tombstones,
     continuations,
+    identityNormalizers: deps.identityNormalizers,
   });
 
   const total = plan.upserts.length + plan.removals.length;
@@ -275,6 +182,203 @@ export async function reconcileSessions(deps: {
     reported: reported.length,
     ...plan,
   };
+}
+
+function normalizeEngineKey(
+  normalizers: Readonly<Record<string, SessionIdentityNormalizer>>,
+  targetEngine: string,
+  sessionId: string,
+  file?: string,
+): string | undefined {
+  const normalizer = normalizers[targetEngine];
+  if (!normalizer) {
+    return undefined;
+  }
+  const raw = normalizer(sessionId) ?? (file ? normalizer(file) : undefined);
+  return raw ? raw.toLowerCase() : undefined;
+}
+
+function buildStoredSessionIndex(
+  records: readonly MorseSessionRecord[],
+  normalizers: Readonly<Record<string, SessionIdentityNormalizer>>,
+): StoredSessionIndex {
+  const storedById = new Map<string, MorseSessionRecord>();
+  const legacyByNormalizedKey = new Map<string, MorseSessionRecord>();
+  const ownedSegmentById = new Map<string, OwnedSegmentEntry>();
+  const ownedSegmentByNormalizedKey = new Map<string, OwnedSegmentEntry>();
+
+  for (const record of records) {
+    storedById.set(record.id, record);
+    const normalizedRecordKey = normalizeEngineKey(
+      normalizers,
+      record.engineRef.engine,
+      record.engineRef.sessionId,
+      record.engineRef.file,
+    );
+    if (normalizedRecordKey) {
+      legacyByNormalizedKey.set(
+        `${record.engineRef.engine}\u0000${normalizedRecordKey}`,
+        record,
+      );
+    }
+
+    const segments = recordSegments(record);
+    for (let i = 0; i < segments.length; i += 1) {
+      const seg = segments[i]!;
+      const isActiveSegment = i === segments.length - 1;
+      const segDerivedId = deriveSessionId({
+        engine: seg.engine,
+        sessionId: seg.sessionId,
+      });
+      if (!ownedSegmentById.has(segDerivedId) || isActiveSegment) {
+        ownedSegmentById.set(segDerivedId, { record, isActiveSegment });
+      }
+      if (normalizers[seg.engine]) {
+        const segKey =
+          normalizeEngineKey(normalizers, seg.engine, seg.sessionId, seg.file) ??
+          seg.sessionId.toLowerCase();
+        const key = `${seg.engine}\u0000${segKey}`;
+        if (!ownedSegmentByNormalizedKey.has(key) || isActiveSegment) {
+          ownedSegmentByNormalizedKey.set(key, { record, isActiveSegment });
+        }
+      }
+    }
+  }
+
+  return {
+    storedById,
+    legacyByNormalizedKey,
+    ownedSegmentById,
+    ownedSegmentByNormalizedKey,
+  };
+}
+
+function resolveIncomingSession(
+  engineId: string,
+  info: EngineSessionSummary,
+  index: StoredSessionIndex,
+  normalizers: Readonly<Record<string, SessionIdentityNormalizer>>,
+  options: ReconcilePlanOptions,
+): IncomingResolution {
+  const directId = deriveSessionId({
+    engine: engineId,
+    sessionId: info.sessionId,
+  });
+  const engineNormalizer = normalizers[engineId];
+  const normalizedRawKey = engineNormalizer
+    ? (engineNormalizer(info.sessionId) ?? info.sessionId).toLowerCase()
+    : undefined;
+  const normalizedCompositeKey = normalizedRawKey
+    ? `${engineId}\u0000${normalizedRawKey}`
+    : undefined;
+  const normalizedDerivedId =
+    normalizedRawKey && normalizedRawKey !== info.sessionId.toLowerCase()
+      ? deriveSessionId({ engine: engineId, sessionId: normalizedRawKey })
+      : undefined;
+
+  const continuationParentId =
+    options.continuations?.get(directId) ??
+    (normalizedDerivedId
+      ? options.continuations?.get(normalizedDerivedId)
+      : undefined);
+
+  let owned =
+    index.ownedSegmentById.get(directId) ??
+    (normalizedCompositeKey
+      ? index.ownedSegmentByNormalizedKey.get(normalizedCompositeKey)
+      : undefined);
+
+  if (!owned && continuationParentId) {
+    const parentRecord = index.storedById.get(continuationParentId);
+    if (!parentRecord) {
+      // Known continuation segment whose parent record is not loaded in this
+      // process yet: never create a duplicate standalone session.
+      return { kind: 'skip' };
+    }
+    const parentActiveId = deriveSessionId({
+      engine: parentRecord.engineRef.engine,
+      sessionId: parentRecord.engineRef.sessionId,
+    });
+    owned = {
+      record: parentRecord,
+      isActiveSegment:
+        parentActiveId === directId ||
+        (normalizedDerivedId !== undefined &&
+          parentActiveId === normalizedDerivedId),
+    };
+  }
+
+  if (owned && !owned.isActiveSegment) {
+    // Archived segment of a multi-engine chain: never duplicate as a separate
+    // session or overwrite the active segment's metadata.
+    return { kind: 'archived', recordId: owned.record.id };
+  }
+
+  const existing =
+    owned?.record ??
+    index.storedById.get(directId) ??
+    (normalizedCompositeKey
+      ? index.legacyByNormalizedKey.get(normalizedCompositeKey)
+      : undefined);
+
+  // Belt-and-suspenders: if an engine reports a brand-new standalone session
+  // whose auto-title is a Morse handoff-context wrapper, never surface it as
+  // a standalone session in the sidebar.
+  if (!existing && isInternalHandoffTitle(info.title)) {
+    return { kind: 'skip' };
+  }
+
+  if (
+    options.tombstones?.has(directId) === true ||
+    (existing !== undefined && options.tombstones?.has(existing.id) === true)
+  ) {
+    return { kind: 'skip' };
+  }
+
+  return { kind: 'upsert', existing };
+}
+
+function collectSessionRemovals(
+  engineId: string,
+  records: readonly MorseSessionRecord[],
+  present: ReadonlySet<string>,
+  index: StoredSessionIndex,
+  options: ReconcilePlanOptions,
+): string[] {
+  const removalSet = new Set<string>();
+  for (const record of records) {
+    if (options.running?.has(record.id) === true) {
+      continue;
+    }
+    const isMultiSegmentRoot =
+      record.segments !== undefined && record.segments.length > 1;
+    if (isMultiSegmentRoot) {
+      continue;
+    }
+    const continuationParent = options.continuations?.get(record.id);
+    const ownedByOther = index.ownedSegmentById.get(record.id);
+    if (
+      (continuationParent && continuationParent !== record.id) ||
+      (ownedByOther && ownedByOther.record.id !== record.id) ||
+      isInternalHandoffTitle(record.title)
+    ) {
+      removalSet.add(record.id);
+    }
+  }
+
+  if (options.pruneMissing === true) {
+    for (const record of records) {
+      if (
+        record.engineRef.engine === engineId &&
+        !present.has(record.id) &&
+        options.running?.has(record.id) !== true
+      ) {
+        removalSet.add(record.id);
+      }
+    }
+  }
+
+  return [...removalSet];
 }
 
 function computeReportToken(record: MorseSessionRecord): string {

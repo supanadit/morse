@@ -1,23 +1,25 @@
 import { join } from 'node:path';
-import {
-  extractLegacyPiUuid,
-  type EngineCompactOptions,
-  type EngineCompactResult,
-  type EngineModelOption,
-  type EngineReadHistoryOptions,
-  type EngineSessionHistory,
-  type EngineSessionListOptions,
-  type EngineSessionSummary,
+import type {
+  EngineCompactOptions,
+  EngineCompactResult,
+  EngineModelOption,
+  EngineReadHistoryOptions,
+  EngineSessionHistory,
+  EngineSessionListOptions,
+  EngineSessionSummary,
 } from '@morse/core';
+import type { EngineTuiAction } from '@morse/protocol';
 import {
   EngineNative,
   resolveHomeDir,
+  resolveNativeCliCommand,
   type EngineConfigLocations,
   type EngineModelMetadata,
   type EngineNativeContext,
 } from '../adapter.js';
 import { runPiRpcCompact } from '../compact-cli.js';
 import {
+  extractLegacyPiUuid,
   listPiConfigModels,
   listPiSessions,
   readPiSessionHistory,
@@ -86,16 +88,53 @@ export class PiNative extends EngineNative {
       throw new Error(`Pi session file not found for ${normalized}`);
     }
     return runPiRpcCompact({
-      command: 'pi',
+      command: resolveNativeCliCommand(context.command, ['pi-acp'], 'pi'),
       args: ['--mode', 'rpc', '--session', filePath],
       cwd,
       instructions: options?.instructions,
       env: context.env,
     });
   }
+
+  override getTuiActions(context: EngineNativeContext): EngineTuiAction[] {
+    const command = resolveNativeCliCommand(context.command, ['pi-acp'], 'pi');
+    return [
+      {
+        id: 'config',
+        label: 'Pi config',
+        description: 'Open Pi TUI to enable or disable package resources',
+        slashCommand: 'config',
+        command,
+        args: ['config'],
+      },
+      {
+        id: 'interactive',
+        label: 'Pi TUI',
+        description: 'Open interactive Pi CLI in a modal',
+        command,
+      },
+      {
+        id: 'auth',
+        label: 'Pi auth',
+        description: 'Manage Pi login credentials and provider readiness',
+        slashCommand: 'auth',
+        command,
+        args: ['auth'],
+      },
+      {
+        id: 'mcp',
+        label: 'Pi MCP',
+        description: 'Manage Pi MCP servers',
+        slashCommand: 'mcp',
+        command,
+        args: ['mcp'],
+      },
+    ];
+  }
 }
 
 export {
+  extractLegacyPiUuid,
   listPiConfigModels,
   listPiSessions,
   readPiSessionHistory,

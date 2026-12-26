@@ -41,8 +41,11 @@ export class WorkspaceApiService {
     );
   }
 
-  listFiles(cwd: string): Promise<WorkspaceFilesListing> {
-    const params = new HttpParams().set('cwd', cwd);
+  listFiles(cwd: string, fresh = false): Promise<WorkspaceFilesListing> {
+    let params = new HttpParams().set('cwd', cwd);
+    if (fresh) {
+      params = params.set('fresh', '1');
+    }
     return firstValueFrom(
       this.http.get<WorkspaceFilesListing>('/api/workspace/files', { params }),
     );

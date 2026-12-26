@@ -1,5 +1,4 @@
 import type { EngineCapabilities } from '@morse/core';
-import type { EngineTuiAction } from '@morse/protocol';
 import {
   AntigravityNative,
   parseAntigravityQuotaOutput,
@@ -32,34 +31,6 @@ export class EngineAntigravity extends AcpEngine {
 
   constructor(options: AcpEngineOptions = {}) {
     super(options, new AntigravityNative());
-  }
-
-  override getTuiActions(): EngineTuiAction[] {
-    const command = this.executableCommand;
-    return [
-      {
-        id: 'usage',
-        label: 'Antigravity usage',
-        description: 'Open agy usage in terminal modal',
-        slashCommand: 'usage',
-        command,
-        args: ['usage'],
-      },
-      {
-        id: 'interactive',
-        label: 'Antigravity TUI',
-        description: 'Open interactive Antigravity CLI in a modal',
-        command,
-      },
-      {
-        id: 'login',
-        label: 'Sign in to Antigravity',
-        description: 'Run interactive login flow in terminal',
-        slashCommand: 'login',
-        command,
-        args: ['login'],
-      },
-    ];
   }
 
   protected override buildEnv(

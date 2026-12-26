@@ -1,5 +1,4 @@
 import type { EngineCapabilities } from '@morse/core';
-import type { EngineTuiAction } from '@morse/protocol';
 import { ClaudeNative } from '../native/claude/index.js';
 import { AcpEngine, type AcpEngineOptions } from './engine.js';
 
@@ -29,24 +28,5 @@ export class EngineClaude extends AcpEngine {
 
   constructor(options: AcpEngineOptions = {}) {
     super(options, new ClaudeNative());
-  }
-
-  override getTuiActions(): EngineTuiAction[] {
-    return [
-      {
-        id: 'interactive',
-        label: 'Claude Code TUI',
-        description: 'Open interactive Claude Code CLI in a modal',
-        command: 'claude',
-      },
-      {
-        id: 'mcp',
-        label: 'Claude Code MCP',
-        description: 'Manage Claude Code MCP servers',
-        slashCommand: 'mcp',
-        command: 'claude',
-        args: ['mcp'],
-      },
-    ];
   }
 }

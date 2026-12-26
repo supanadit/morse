@@ -10,6 +10,7 @@ import type {
   EngineQuota,
   EngineQuotaBucket,
   EngineQuotaGroup,
+  EngineTuiAction,
 } from '@morse/protocol';
 import {
   EngineNative,
@@ -200,5 +201,33 @@ export class AntigravityNative extends EngineNative {
       cwd,
       env: context.env,
     });
+  }
+
+  override getTuiActions(context: EngineNativeContext): EngineTuiAction[] {
+    const command = context.command;
+    return [
+      {
+        id: 'usage',
+        label: 'Antigravity usage',
+        description: 'Open agy usage in terminal modal',
+        slashCommand: 'usage',
+        command,
+        args: ['usage'],
+      },
+      {
+        id: 'interactive',
+        label: 'Antigravity TUI',
+        description: 'Open interactive Antigravity CLI in a modal',
+        command,
+      },
+      {
+        id: 'login',
+        label: 'Sign in to Antigravity',
+        description: 'Run interactive login flow in terminal',
+        slashCommand: 'login',
+        command,
+        args: ['login'],
+      },
+    ];
   }
 }

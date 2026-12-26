@@ -14,7 +14,16 @@ import type {
   EngineQuota,
   EngineQuotaBucket,
   EngineQuotaGroup,
+  EngineTuiAction,
 } from '@morse/protocol';
+import {
+  asArray,
+  asFiniteNumber,
+  asObject,
+  asPositiveNumber,
+  asString,
+} from './shared/json.js';
+import { clamp01, parseIsoTime } from './shared/quota.js';
 import {
   EngineNative,
   resolveHomeDir,
@@ -312,6 +321,34 @@ export class OmpNative extends EngineNative {
       env: context.env,
     });
   }
+
+  override getTuiActions(context: EngineNativeContext): EngineTuiAction[] {
+    const command = context.command;
+    return [
+      {
+        id: 'usage',
+        label: 'Oh My Pi usage',
+        description: 'Show provider usage limits in terminal modal',
+        slashCommand: 'usage',
+        command,
+        args: ['usage'],
+      },
+      {
+        id: 'interactive',
+        label: 'Oh My Pi TUI',
+        description: 'Open interactive Oh My Pi CLI in a modal',
+        command,
+      },
+      {
+        id: 'login',
+        label: 'Sign in to Oh My Pi',
+        description: 'Log in to a model provider in terminal',
+        slashCommand: 'login',
+        command,
+        args: ['login'],
+      },
+    ];
+  }
 }
 
 function extractRemainingFraction(
@@ -347,45 +384,4 @@ function extractRemainingFraction(
     return clamp01(1 - used / limit);
   }
   return undefined;
-}
-
-function parseIsoTime(value: unknown): string | undefined {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    const ms = value < 1e12 ? value * 1000 : value;
-    const d = new Date(ms);
-    return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
-  }
-  const str = asString(value);
-  if (!str) return undefined;
-  const ms = Date.parse(str);
-  return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
-}
-
-function clamp01(n: number): number {
-  return Math.min(1, Math.max(0, n));
-}
-
-function asObject(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function asArray(value: unknown): unknown[] | undefined {
-  return Array.isArray(value) ? value : undefined;
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0
-    ? value.trim()
-    : undefined;
-}
-
-function asFiniteNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
-
-function asPositiveNumber(value: unknown): number | undefined {
-  const n = asFiniteNumber(value);
-  return n !== undefined && n > 0 ? n : undefined;
 }

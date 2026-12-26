@@ -1,8 +1,9 @@
 import type { EngineEvent } from '@morse/core';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { writeMockNodeCli } from '../testing/mock-cli.js';
 import { CodexAppServerSession, EngineCodexAppServer } from './codex.js';
 
 const tempDirs: string[] = [];
@@ -12,12 +13,11 @@ async function createMockCodexAppServer(options?: {
 }): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'morse-codex-appserver-'));
   tempDirs.push(dir);
-  const scriptPath = join(dir, 'mock-codex.mjs');
 
-  await writeFile(
-    scriptPath,
-    `#!/usr/bin/env node
-import { createInterface } from 'node:readline';
+  return writeMockNodeCli(
+    dir,
+    'mock-codex',
+    `import { createInterface } from 'node:readline';
 
 const omitModels = ${options?.omitModels ? 'true' : 'false'};
 const rl = createInterface({ input: process.stdin });
@@ -117,8 +117,6 @@ rl.on('line', (line) => {
 });
 `,
   );
-  await chmod(scriptPath, 0o755);
-  return scriptPath;
 }
 
 afterEach(async () => {

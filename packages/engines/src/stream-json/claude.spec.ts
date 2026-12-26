@@ -1,8 +1,9 @@
 import type { EngineEvent } from '@morse/core';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { writeMockNodeCli } from '../testing/mock-cli.js';
 import { EngineClaudeStreamJson } from './claude.js';
 import { StreamJsonSession } from './session.js';
 
@@ -11,12 +12,11 @@ const tempDirs: string[] = [];
 async function createMockClaudeStreamJsonBinary(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'morse-claude-stream-'));
   tempDirs.push(dir);
-  const scriptPath = join(dir, 'mock-claude.mjs');
 
-  await writeFile(
-    scriptPath,
-    `#!/usr/bin/env node
-import { createInterface } from 'node:readline';
+  return writeMockNodeCli(
+    dir,
+    'mock-claude',
+    `import { createInterface } from 'node:readline';
 
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
 const sessionId = 'claude-live-1';
@@ -80,13 +80,13 @@ rl.on('line', (line) => {
 });
 `,
   );
-  await chmod(scriptPath, 0o755);
-  return scriptPath;
 }
 
 afterEach(async () => {
   await Promise.all(
-    tempDirs.splice(0).map((d) => rm(d, { recursive: true, force: true })),
+    tempDirs.splice(0).map((d) =>
+      rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }),
+    ),
   );
 });
 

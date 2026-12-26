@@ -1,28 +1,14 @@
 import {
   Engine,
-  EngineCLI,
   EngineDiscovery,
   EngineDiscoveryBatch,
   type DiscoveredEngine,
 } from '@morse/core';
-import { EngineAntigravity } from '../acp/antigravity.js';
-import { EngineClaude } from '../acp/claude.js';
-import { EngineCodex } from '../acp/codex.js';
-import { EngineCommandCode } from '../acp/command-code.js';
-import { EngineOmp } from '../acp/omp.js';
-import { EngineOpenCode } from '../acp/opencode.js';
-import { EnginePi } from '../acp/pi.js';
+import { DEFAULT_ENGINE_MANIFEST } from '../manifest.js';
 import { CliProbe, type CliProbeOptions } from './cli-probe.js';
 
-export const DEFAULT_CLI_ENGINES: readonly Engine[] = [
-  new EngineOpenCode(),
-  new EngineAntigravity(),
-  new EnginePi(),
-  new EngineOmp(),
-  new EngineCommandCode(),
-  new EngineCodex(),
-  new EngineClaude(),
-];
+export const DEFAULT_CLI_ENGINES: readonly Engine[] =
+  DEFAULT_ENGINE_MANIFEST.map((entry) => entry.create());
 
 export interface CliDiscoveryOptions extends CliProbeOptions {
   override?: string;
@@ -53,11 +39,10 @@ export class CliEngineDiscovery extends EngineDiscovery {
   async resolve(): Promise<DiscoveredEngine> {
     const override = this.resolveOverride();
     const command = override ?? this.engine.command;
-    const knownDirectories =
-      this.engine instanceof EngineCLI
-        ? this.engine.knownDirectories
-        : undefined;
-    const executablePath = await this.probe.resolve(command, knownDirectories);
+    const executablePath = await this.probe.resolve(
+      command,
+      this.engine.knownDirectories,
+    );
 
     if (!executablePath) {
       if (override) {
@@ -105,7 +90,11 @@ export class CliEngineDiscovery extends EngineDiscovery {
 export class CliEngineDiscoveryBatch extends EngineDiscoveryBatch {
   constructor(options: CliBatchDiscoveryOptions = {}) {
     const probe = options.probe ?? new CliProbe(options);
-    const engines = options.engines ?? DEFAULT_CLI_ENGINES;
+    const engines =
+      options.engines ??
+      DEFAULT_ENGINE_MANIFEST.map((entry) =>
+        entry.create({ env: options.env }),
+      );
     const overrides = options.overrides ?? {};
 
     super(

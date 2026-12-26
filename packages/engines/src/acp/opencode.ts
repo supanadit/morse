@@ -1,5 +1,4 @@
 import type { EngineCapabilities } from '@morse/core';
-import type { EngineTuiAction } from '@morse/protocol';
 import { OpenCodeNative } from '../native/opencode/index.js';
 import { AcpEngine, type AcpEngineOptions } from './engine.js';
 
@@ -26,41 +25,5 @@ export class EngineOpenCode extends AcpEngine {
 
   constructor(options: AcpEngineOptions = {}) {
     super(options, new OpenCodeNative());
-  }
-
-  override getTuiActions(): EngineTuiAction[] {
-    const command = this.executableCommand;
-    return [
-      {
-        id: 'stats',
-        label: 'OpenCode usage stats',
-        description: 'Show shareable usage statistics in terminal modal',
-        slashCommand: 'stats',
-        command,
-        args: ['stats'],
-      },
-      {
-        id: 'interactive',
-        label: 'OpenCode TUI',
-        description: 'Open interactive OpenCode CLI in a modal',
-        command,
-      },
-      {
-        id: 'auth',
-        label: 'OpenCode auth',
-        description: 'Manage integrations and credentials',
-        slashCommand: 'auth',
-        command,
-        args: ['auth'],
-      },
-      {
-        id: 'mcp',
-        label: 'OpenCode MCP',
-        description: 'Manage MCP servers',
-        slashCommand: 'mcp',
-        command,
-        args: ['mcp'],
-      },
-    ];
   }
 }

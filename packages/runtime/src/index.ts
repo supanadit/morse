@@ -54,6 +54,7 @@ export {
 } from './terminals-runtime.js';
 export {
   MAX_PREVIEW_BYTES,
+  clearWorkspaceFilesCache,
   ensureWorkspaceRoot,
   getGitDiff,
   getGitStatus,
@@ -65,6 +66,7 @@ export {
   resolveWithin,
   toPosixPath,
 } from './workspace-files.js';
+export { resolvePromptMentions } from './workspace-mentions.js';
 export {
   DEFAULT_MAX_SEARCH_MATCHES,
   HARD_MAX_SEARCH_MATCHES,

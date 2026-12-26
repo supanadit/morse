@@ -160,7 +160,14 @@ export interface AcpSessionListResult {
 export type AcpPromptContent =
   | { type: 'text'; text: string }
   | { type: 'image'; mimeType: string; data: string }
-  | { type: 'audio'; mimeType: string; data: string };
+  | { type: 'audio'; mimeType: string; data: string }
+  | {
+      type: 'resource_link';
+      uri: string;
+      name: string;
+      description?: string;
+      mimeType?: string;
+    };
 
 export interface AcpSessionPromptParams {
   sessionId: string;

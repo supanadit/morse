@@ -1,11 +1,11 @@
-import {
-  EngineSession,
-  type Engine,
-  type EngineEvent,
-  type EngineModelOption,
-  type EnginePromptOptions,
+import type {
+  Engine,
+  EngineEvent,
+  EngineModelOption,
+  EnginePromptOptions,
 } from '@morse/core';
 import type { SlashCommandOption } from '@morse/protocol';
+import { BaseEngineSession } from '../session.js';
 
 export interface RestSessionCallbacks {
   sendPrompt: (
@@ -31,13 +31,7 @@ export interface RestSessionConfig {
 /**
  * An {@link EngineSession} backed by an HTTP REST + SSE transport.
  */
-export class RestSession extends EngineSession {
-  private activePromptWaiter?: {
-    resolve: () => void;
-    reject: (error: Error) => void;
-  };
-  private closed = false;
-
+export class RestSession extends BaseEngineSession {
   constructor(
     id: string,
     cwd: string,
@@ -45,33 +39,17 @@ export class RestSession extends EngineSession {
     private readonly callbacks: RestSessionCallbacks,
     config: RestSessionConfig = {},
   ) {
-    super(id, cwd, engine);
-    if (config.models?.length) {
-      this.models.push(...config.models);
-    }
-    if (config.modes?.length) {
-      this.modes.push(...config.modes);
-    }
-    if (config.commands?.length) {
-      this.commands.push(...config.commands);
-    }
-    this.currentModelId = config.currentModelId;
-    this.currentModeId = config.currentModeId;
+    super(id, cwd, engine, {
+      ...config,
+      onEngineEvent: callbacks.onEngineEvent,
+      onClose: callbacks.onClose,
+    });
   }
 
   async prompt(text: string, options?: EnginePromptOptions): Promise<void> {
-    const done = new Promise<void>((resolve, reject) => {
-      this.activePromptWaiter = { resolve, reject };
-    });
-
-    try {
-      await this.callbacks.sendPrompt(this.id, text, options);
-    } catch (error) {
-      this.activePromptWaiter = undefined;
-      throw error;
-    }
-
-    await done;
+    await this.runPromptTurn(() =>
+      this.callbacks.sendPrompt(this.id, text, options),
+    );
   }
 
   async abort(): Promise<void> {
@@ -91,38 +69,5 @@ export class RestSession extends EngineSession {
       await this.callbacks.setMode(this.id, modeId);
     }
     this.currentModeId = modeId;
-  }
-
-  async close(): Promise<void> {
-    if (this.closed) {
-      return;
-    }
-    this.closed = true;
-    this.settlePrompt();
-    this.clearListeners();
-    this.callbacks.onClose?.();
-  }
-
-  /** @internal */
-  dispatchUpdate(update: Record<string, unknown>): void {
-    const event: EngineEvent = {
-      type: 'session/update',
-      sessionId: this.id,
-      payload: update,
-    };
-    this.emit(event);
-    this.callbacks.onEngineEvent?.(event);
-  }
-
-  /** @internal */
-  settlePrompt(error?: Error): void {
-    const waiter = this.activePromptWaiter;
-    if (!waiter) return;
-    this.activePromptWaiter = undefined;
-    if (error) {
-      waiter.reject(error);
-    } else {
-      waiter.resolve();
-    }
   }
 }

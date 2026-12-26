@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   type ElementRef,
   computed,
   effect,
@@ -63,6 +64,8 @@ interface CodeBlockLens {
 export class MarkdownEditor {
   private readonly sanitizer = inject(DomSanitizer);
   private readonly codeBlockModal = inject(CodeBlockModalService);
+  private readonly destroyRef = inject(DestroyRef);
+  private destroyed = false;
 
   private readonly surfaceRef =
     viewChild<ElementRef<HTMLDivElement>>('surfaceEl');
@@ -86,6 +89,7 @@ export class MarkdownEditor {
   readonly editorKeydown = output<KeyboardEvent>();
   readonly editorPaste = output<ClipboardEvent>();
   readonly composingChange = output<boolean>();
+  readonly caretChange = output<number>();
 
   protected readonly composing = signal(false);
   protected readonly autoHeight = linkedSignal(() => this.minHeight());
@@ -110,6 +114,10 @@ export class MarkdownEditor {
   });
 
   constructor() {
+    this.destroyRef.onDestroy(() => {
+      this.destroyed = true;
+    });
+
     effect((onCleanup) => {
       const surface = this.surfaceRef()?.nativeElement;
       if (!surface || typeof ResizeObserver === 'undefined') return;
@@ -203,6 +211,20 @@ export class MarkdownEditor {
     this.measureCodeBlockLenses();
   }
 
+  caretOffset(): number {
+    const ta = this.textareaRef()?.nativeElement;
+    return ta ? ta.selectionStart : this.value().length;
+  }
+
+  replaceRange(start: number, end: number, replacement: string): void {
+    const raw = this.value();
+    const safeStart = Math.max(0, Math.min(raw.length, start));
+    const safeEnd = Math.max(safeStart, Math.min(raw.length, end));
+    const next = raw.slice(0, safeStart) + replacement + raw.slice(safeEnd);
+    const caret = safeStart + replacement.length;
+    this.applyProgrammaticEdit(next, caret, caret);
+  }
+
   insertTextAtCursor(token: string): void {
     const raw = this.value();
     const ta = this.textareaRef()?.nativeElement;
@@ -254,7 +276,16 @@ export class MarkdownEditor {
     queueMicrotask(() => {
       this.syncMirrorScroll();
       this.measureCodeBlockLenses();
+      this.emitCaret();
     });
+  }
+
+  protected emitCaret(): void {
+    if (this.destroyed) return;
+    const ta = this.textareaRef()?.nativeElement;
+    if (ta) {
+      this.caretChange.emit(ta.selectionStart);
+    }
   }
 
   protected onCompositionStart(): void {
@@ -333,13 +364,14 @@ export class MarkdownEditor {
         ta.value = next;
       }
       this.recomputeAutoHeight();
-      if (ta) {
+      if (ta && !this.destroyed) {
         ta.focus();
         const max = next.length;
         ta.setSelectionRange(
           Math.max(0, Math.min(max, selectionStart)),
           Math.max(0, Math.min(max, selectionEnd)),
         );
+        this.caretChange.emit(Math.max(0, Math.min(max, selectionEnd)));
       }
       this.syncMirrorScroll();
       this.measureCodeBlockLenses();

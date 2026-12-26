@@ -8,7 +8,7 @@ import type {
   EngineSessionListOptions,
   EngineSessionSummary,
 } from '@morse/core';
-import type { EngineQuota } from '@morse/protocol';
+import type { EngineQuota, EngineTuiAction } from '@morse/protocol';
 import {
   EngineNative,
   resolveHomeDir,
@@ -57,20 +57,23 @@ export class OpenCodeNative extends EngineNative {
 
   override async listSessions(
     options?: EngineSessionListOptions,
+    env?: NodeJS.ProcessEnv,
   ): Promise<EngineSessionSummary[] | undefined> {
-    return listOpenCodeSessions(options);
+    return listOpenCodeSessions(options, env);
   }
 
   override async readHistory(
     sessionId: string,
+    _options?: unknown,
+    env?: NodeJS.ProcessEnv,
   ): Promise<EngineSessionHistory | undefined> {
-    return readOpenCodeSessionHistory(sessionId);
+    return readOpenCodeSessionHistory(sessionId, env);
   }
 
-  override async readSessionLineage(): Promise<
-    ReadonlyMap<string, EngineSessionLineage>
-  > {
-    return readOpenCodeSessionLineage();
+  override async readSessionLineage(
+    env?: NodeJS.ProcessEnv,
+  ): Promise<ReadonlyMap<string, EngineSessionLineage>> {
+    return readOpenCodeSessionLineage(env);
   }
 
   override async getQuota(
@@ -141,6 +144,42 @@ export class OpenCodeNative extends EngineNative {
       ).catch(() => {});
       throw error;
     }
+  }
+
+  override getTuiActions(context: EngineNativeContext): EngineTuiAction[] {
+    const command = context.command;
+    return [
+      {
+        id: 'stats',
+        label: 'OpenCode usage stats',
+        description: 'Show shareable usage statistics in terminal modal',
+        slashCommand: 'stats',
+        command,
+        args: ['stats'],
+      },
+      {
+        id: 'interactive',
+        label: 'OpenCode TUI',
+        description: 'Open interactive OpenCode CLI in a modal',
+        command,
+      },
+      {
+        id: 'auth',
+        label: 'OpenCode auth',
+        description: 'Manage integrations and credentials',
+        slashCommand: 'auth',
+        command,
+        args: ['auth'],
+      },
+      {
+        id: 'mcp',
+        label: 'OpenCode MCP',
+        description: 'Manage MCP servers',
+        slashCommand: 'mcp',
+        command,
+        args: ['mcp'],
+      },
+    ];
   }
 }
 

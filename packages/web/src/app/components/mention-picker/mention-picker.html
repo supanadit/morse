@@ -1,0 +1,109 @@
+<div
+  class="mention-palette"
+  role="listbox"
+  aria-label="Workspace file and folder mentions"
+>
+  @if (loading() && items().length === 0) {
+    <div class="mention-state">Indexing workspace files…</div>
+  } @else if (items().length === 0) {
+    <div class="mention-state">
+      @if (query().length > 0) {
+        <span>No files or folders match “{{ query() }}”.</span>
+      } @else {
+        <span>No workspace files found.</span>
+      }
+      <button
+        type="button"
+        class="mention-reload-btn"
+        (mousedown)="$event.preventDefault()"
+        (click)="reload.emit()"
+      >
+        Refresh
+      </button>
+    </div>
+  } @else {
+    <div #listEl class="mention-list">
+      @for (entry of items(); track entry.kind + ':' + entry.path; let i = $index) {
+        <div
+          class="mention-row"
+          role="option"
+          [attr.data-mention-index]="i"
+          [class.active]="i === activeIndex()"
+          [attr.aria-selected]="i === activeIndex()"
+          (mouseenter)="activeIndexChange.emit(i)"
+        >
+          <button
+            type="button"
+            class="mention-main"
+            (mousedown)="$event.preventDefault()"
+            (click)="selectItem.emit(entry)"
+          >
+            <app-file-icon
+              class="mention-icon"
+              [kind]="iconKindFor(entry)"
+            />
+            <span
+              class="mention-label"
+              [class.is-dir]="entry.kind === 'dir'"
+            >
+              @for (part of highlight(entry.label); track $index) {
+                <span [class.mention-match]="part.match">{{ part.text }}</span>
+              }
+            </span>
+            <span class="mention-detail" [title]="entry.path">
+              {{ entry.detail }}
+            </span>
+          </button>
+
+          @if (entry.kind === 'dir') {
+            <button
+              type="button"
+              class="mention-action"
+              title="Drill into folder (Tab)"
+              aria-label="Drill into folder"
+              (mousedown)="$event.preventDefault()"
+              (click)="drillItem.emit(entry)"
+            >
+              ›
+            </button>
+          } @else {
+            <button
+              type="button"
+              class="mention-action"
+              title="Mention and quote a line range (Shift+Enter)"
+              aria-label="Mention and quote a line range"
+              (mousedown)="$event.preventDefault()"
+              (click)="quoteItem.emit(entry)"
+            >
+              ⧉
+            </button>
+          }
+        </div>
+      }
+    </div>
+  }
+
+  <div class="mention-footer">
+    <span class="mention-hints">
+      <kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd> mention ·
+      <kbd>Tab</kbd> drill · <kbd>⇧Enter</kbd> quote · <kbd>Esc</kbd> close
+    </span>
+    <span class="mention-meta">
+      @if (items().length > 0) {
+        <span>
+          {{ activeIndex() + 1 }}/{{ totalMatches() || items().length }}{{ truncated() ? '+' : '' }}
+        </span>
+      }
+      <button
+        type="button"
+        class="mention-refresh"
+        title="Refresh workspace index"
+        aria-label="Refresh workspace index"
+        (mousedown)="$event.preventDefault()"
+        (click)="reload.emit()"
+      >
+        ↻
+      </button>
+    </span>
+  </div>
+</div>

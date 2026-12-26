@@ -99,8 +99,15 @@ export class WorkspaceController {
   }
 
   @Get('files')
-  listFiles(@Query('cwd') cwd?: string): Promise<WorkspaceFilesListing> {
-    return wrapRuntimeAsync(() => listWorkspaceFiles(cwd ?? process.cwd()));
+  listFiles(
+    @Query('cwd') cwd?: string,
+    @Query('fresh') fresh?: string,
+  ): Promise<WorkspaceFilesListing> {
+    return wrapRuntimeAsync(() =>
+      listWorkspaceFiles(cwd ?? process.cwd(), {
+        fresh: fresh === '1' || fresh === 'true',
+      }),
+    );
   }
 
   @Get('file')

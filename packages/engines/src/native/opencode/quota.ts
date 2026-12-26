@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { asFiniteNumber, asObject, asString } from '../shared/json.js';
+import { clamp01, parseIsoTime } from '../shared/quota.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -256,31 +258,4 @@ function extractAuthToken(entry: unknown): string | undefined {
     asString(obj['accessToken']) ??
     asString(obj['access_token'])
   );
-}
-
-function parseIsoTime(value: unknown): string | undefined {
-  const str = asString(value);
-  if (!str) return undefined;
-  const ms = Date.parse(str);
-  return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
-}
-
-function clamp01(n: number): number {
-  return Math.min(1, Math.max(0, n));
-}
-
-function asObject(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0
-    ? value.trim()
-    : undefined;
-}
-
-function asFiniteNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }

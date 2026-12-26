@@ -299,7 +299,7 @@ function highlightInline(text: string): string {
 
   // Single-pass tokenizer for inline code, bold, italic, strike, links, and @mentions.
   const regex =
-    /(`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*|\[[^\]\n]+\]\([^)\n]+\)|(?<![A-Za-z0-9_])@[A-Za-z0-9_./-]+)/g;
+    /(`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*|\[[^\]\n]+\]\([^)\n]+\)|(?<![A-Za-z0-9_])@(?:"[^"\n]+"|[A-Za-z0-9_./~-]+(?::\d+(?:-\d+)?)?))/g;
 
   let result = '';
   let lastIndex = 0;

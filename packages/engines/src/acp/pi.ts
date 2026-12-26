@@ -1,10 +1,5 @@
-import {
-  extractLegacyPiUuid,
-  type EngineCapabilities,
-  type EngineSession,
-} from '@morse/core';
-import type { EngineTuiAction } from '@morse/protocol';
-import { PiNative } from '../native/pi/index.js';
+import type { EngineCapabilities, EngineSession } from '@morse/core';
+import { extractLegacyPiUuid, PiNative } from '../native/pi/index.js';
 import { AcpEngine, type AcpEngineOptions } from './engine.js';
 
 export class EnginePi extends AcpEngine {
@@ -41,40 +36,5 @@ export class EnginePi extends AcpEngine {
   override deleteSession(sessionId: string): Promise<void> {
     const normalized = extractLegacyPiUuid(sessionId) ?? sessionId;
     return super.deleteSession(normalized);
-  }
-
-  override getTuiActions(): EngineTuiAction[] {
-    return [
-      {
-        id: 'config',
-        label: 'Pi config',
-        description: 'Open Pi TUI to enable or disable package resources',
-        slashCommand: 'config',
-        command: 'pi',
-        args: ['config'],
-      },
-      {
-        id: 'interactive',
-        label: 'Pi TUI',
-        description: 'Open interactive Pi CLI in a modal',
-        command: 'pi',
-      },
-      {
-        id: 'auth',
-        label: 'Pi auth',
-        description: 'Manage Pi login credentials and provider readiness',
-        slashCommand: 'auth',
-        command: 'pi',
-        args: ['auth'],
-      },
-      {
-        id: 'mcp',
-        label: 'Pi MCP',
-        description: 'Manage Pi MCP servers',
-        slashCommand: 'mcp',
-        command: 'pi',
-        args: ['mcp'],
-      },
-    ];
   }
 }

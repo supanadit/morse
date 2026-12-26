@@ -1,5 +1,5 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { createInterface, type Interface } from 'node:readline';
+import { PendingRequestMap } from '../transport/pending-requests.js';
+import { StdioJsonClient } from '../transport/stdio-json-client.js';
 import type {
   AcpAuthenticateParams,
   AcpInitializeParams,
@@ -34,12 +34,9 @@ export interface AcpClientOptions {
   args?: readonly string[];
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  /** Optional per-request timeout in milliseconds (unset = no timeout). */
+  requestTimeoutMs?: number;
   onServerRequest?: AcpServerRequestHandler;
-}
-
-interface PendingRequest {
-  resolve: (value: unknown) => void;
-  reject: (reason: Error) => void;
 }
 
 export type AcpNotificationHandler = (params: unknown) => void;
@@ -48,20 +45,32 @@ export type AcpNotificationHandler = (params: unknown) => void;
  * Stdio JSON-RPC 2.0 client for Agent Client Protocol (ACP) servers.
  */
 export class AcpClient {
-  private child?: ChildProcessWithoutNullStreams;
-  private readline?: Interface;
+  private readonly transport: StdioJsonClient;
   private nextId = 1;
-  private readonly pending = new Map<number, PendingRequest>();
+  private readonly pending = new PendingRequestMap<number, unknown>();
   private readonly notificationHandlers = new Map<
     string,
     Set<AcpNotificationHandler>
   >();
   private capabilities?: AcpInitializeResult;
 
-  constructor(private readonly options: AcpClientOptions) {}
+  constructor(private readonly options: AcpClientOptions) {
+    this.transport = new StdioJsonClient({
+      command: options.command,
+      args: options.args,
+      cwd: options.cwd,
+      env: options.env,
+      label: 'ACP',
+      onMessage: (message) => this.handleMessage(message),
+      onExit: (error) => {
+        this.capabilities = undefined;
+        this.rejectAll(error);
+      },
+    });
+  }
 
   get isRunning(): boolean {
-    return this.child !== undefined && !this.child.killed;
+    return this.transport.isRunning;
   }
 
   get initializeResult(): AcpInitializeResult | undefined {
@@ -74,39 +83,14 @@ export class AcpClient {
       clientCapabilities: {},
     },
   ): Promise<AcpInitializeResult> {
-    if (this.child) {
+    if (this.transport.isStarted) {
       if (this.capabilities) {
         return this.capabilities;
       }
       throw new Error('ACP client is already starting.');
     }
 
-    const child = spawn(this.options.command, [...(this.options.args ?? [])], {
-      cwd: this.options.cwd,
-      env: this.options.env ?? process.env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      ...(process.platform === 'win32' ? { shell: true, windowsHide: true } : {}),
-    });
-    this.child = child;
-    child.stderr.resume();
-
-    const rl = createInterface({ input: child.stdout });
-    this.readline = rl;
-    rl.on('line', (line) => this.handleLine(line));
-
-    child.once('error', (error) => {
-      this.rejectAll(error);
-      this.cleanup();
-    });
-
-    child.once('exit', (code, signal) => {
-      this.rejectAll(
-        new Error(
-          `ACP process exited (code=${code ?? 'null'}, signal=${signal ?? 'null'})`,
-        ),
-      );
-      this.cleanup();
-    });
+    this.transport.start();
 
     const result = await this.request<AcpInitializeResult>('initialize', params);
     this.capabilities = result;
@@ -190,23 +174,11 @@ export class AcpClient {
   }
 
   async dispose(): Promise<void> {
-    const child = this.child;
-    if (!child) {
-      return;
-    }
-
-    this.rejectAll(new Error('ACP client disposed.'));
-    this.cleanup();
-
-    if (!child.killed) {
-      child.stdin.end();
-      child.kill();
-    }
+    await this.transport.dispose('ACP client disposed.');
   }
 
   private request<T>(method: string, params?: unknown): Promise<T> {
-    const child = this.child;
-    if (!child || !child.stdin.writable) {
+    if (!this.transport.isRunning) {
       return Promise.reject(new Error('ACP client is not running.'));
     }
 
@@ -218,62 +190,33 @@ export class AcpClient {
       ...(params === undefined ? {} : { params }),
     };
 
-    return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, {
-        resolve: resolve as (value: unknown) => void,
-        reject,
-      });
+    const promise = this.pending.track(
+      id,
+      `ACP request "${method}"`,
+      this.options.requestTimeoutMs,
+    ) as Promise<T>;
 
-      child.stdin.write(`${JSON.stringify(payload)}\n`, (error) => {
-        if (error) {
-          this.pending.delete(id);
-          reject(error);
-        }
-      });
+    this.transport.send(payload).catch((error: unknown) => {
+      this.pending.reject(
+        id,
+        error instanceof Error ? error : new Error(String(error)),
+      );
     });
+
+    return promise;
   }
 
   private notify(method: string, params?: unknown): Promise<void> {
-    const child = this.child;
-    if (!child || !child.stdin.writable) {
-      return Promise.reject(new Error('ACP client is not running.'));
-    }
-
     const payload: JsonRpcNotification = {
       jsonrpc: '2.0',
       method,
       ...(params === undefined ? {} : { params }),
     };
 
-    return new Promise<void>((resolve, reject) => {
-      child.stdin.write(`${JSON.stringify(payload)}\n`, (error) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve();
-      });
-    });
+    return this.transport.send(payload);
   }
 
-  private handleLine(line: string): void {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      return;
-    }
-
-    let raw: unknown;
-    try {
-      raw = JSON.parse(trimmed);
-    } catch {
-      return;
-    }
-
-    if (!raw || typeof raw !== 'object') {
-      return;
-    }
-
-    const message = raw as Record<string, unknown>;
+  private handleMessage(message: Record<string, unknown>): void {
     const msgId = message['id'];
     const msgMethod = message['method'];
     const hasId = typeof msgId === 'number' || typeof msgId === 'string';
@@ -286,21 +229,16 @@ export class AcpClient {
     }
 
     if (typeof msgId === 'number') {
-      const pending = this.pending.get(msgId);
-      if (!pending) {
-        return;
-      }
-      this.pending.delete(msgId);
-
-      const response = raw as JsonRpcResponse;
+      const response = message as unknown as JsonRpcResponse;
       if (response.error) {
-        pending.reject(
+        this.pending.reject(
+          msgId,
           new Error(`ACP error (${response.error.code}): ${response.error.message}`),
         );
         return;
       }
 
-      pending.resolve(response.result);
+      this.pending.resolve(msgId, response.result);
       return;
     }
 
@@ -354,11 +292,7 @@ export class AcpClient {
   }
 
   private writeResponse(id: string | number, result: unknown): void {
-    const child = this.child;
-    if (!child || !child.stdin.writable) {
-      return;
-    }
-    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`);
+    this.transport.trySend({ jsonrpc: '2.0', id, result });
   }
 
   private writeErrorResponse(
@@ -366,26 +300,10 @@ export class AcpClient {
     code: number,
     message: string,
   ): void {
-    const child = this.child;
-    if (!child || !child.stdin.writable) {
-      return;
-    }
-    child.stdin.write(
-      `${JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } })}\n`,
-    );
+    this.transport.trySend({ jsonrpc: '2.0', id, error: { code, message } });
   }
 
   private rejectAll(error: Error): void {
-    for (const pending of this.pending.values()) {
-      pending.reject(error);
-    }
-    this.pending.clear();
-  }
-
-  private cleanup(): void {
-    this.readline?.close();
-    this.readline = undefined;
-    this.child = undefined;
-    this.capabilities = undefined;
+    this.pending.rejectAll(error);
   }
 }

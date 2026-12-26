@@ -1,4 +1,3 @@
-export { EngineCLI } from './engine/engine-cli.js';
 export {
   EngineDiscovery,
   EngineDiscoveryBatch,
@@ -22,6 +21,7 @@ export {
   type EngineModelOption,
   type EnginePromptImage,
   type EnginePromptMedia,
+  type EnginePromptMention,
   type EnginePromptOptions,
   type EngineSessionForkOptions,
   type EngineSessionListOptions,
@@ -31,9 +31,12 @@ export {
 export { morseDataDir, morseSessionsDir } from './session/data-dir.js';
 export {
   deriveSessionId,
-  extractLegacyPiUuid,
   type EngineSessionIdentityRef,
 } from './session/identity.js';
+export {
+  extractPromptMentions,
+  type ParsedPromptMention,
+} from './session/mentions.js';
 export {
   UNTITLED_SESSION,
   isInternalHandoffTitle,
@@ -53,6 +56,7 @@ export {
   type ReconcilePlan,
   type ReconcilePlanOptions,
   type ReconcileResult,
+  type SessionIdentityNormalizer,
 } from './session/reconcile.js';
 export {
   appendAssistantStepSegment,
@@ -63,5 +67,6 @@ export {
 export {
   FileSessionStore,
   InMemorySessionStore,
+  type FileSessionStoreOptions,
   type SessionStore,
 } from './session/store.js';

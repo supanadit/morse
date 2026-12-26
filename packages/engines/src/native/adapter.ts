@@ -9,7 +9,7 @@ import type {
   EngineSessionListOptions,
   EngineSessionSummary,
 } from '@morse/core';
-import type { EngineQuota } from '@morse/protocol';
+import type { EngineQuota, EngineTuiAction } from '@morse/protocol';
 
 /**
  * Normalized model metadata resolved from an engine's native config/catalog
@@ -105,13 +105,16 @@ export abstract class EngineNative {
   readHistory?(
     sessionId: string,
     options?: EngineReadHistoryOptions,
+    env?: NodeJS.ProcessEnv,
   ): Promise<EngineSessionHistory | undefined>;
 
   /**
    * Reads parent/fork/subagent session lineage from local storage so transport
    * session listings can be uniformly enriched.
    */
-  readSessionLineage?(): Promise<ReadonlyMap<string, EngineSessionLineage>>;
+  readSessionLineage?(
+    env?: NodeJS.ProcessEnv,
+  ): Promise<ReadonlyMap<string, EngineSessionLineage>>;
 
   /**
    * Reads account quota/usage outside the transport protocol.
@@ -137,6 +140,31 @@ export abstract class EngineNative {
     messageId: string,
     cwd: string,
   ): Promise<void>;
+
+  /**
+   * Returns allowlisted interactive TUI actions (e.g. `/usage`, `/login`,
+   * full CLI TUI) shared across every transport speaking to this engine.
+   */
+  getTuiActions?(context: EngineNativeContext): EngineTuiAction[];
+}
+
+/**
+ * Resolves the underlying CLI command for native/TUI invocations, falling back
+ * to `fallbackCommand` when `command` points to a bridge binary (e.g. `pi-acp`,
+ * `codex-acp`, `claude-agent-acp`).
+ */
+export function resolveNativeCliCommand(
+  command: string,
+  bridgeNames: readonly string[],
+  fallbackCommand: string,
+): string {
+  for (const bridge of bridgeNames) {
+    const escaped = bridge.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(?:^|[\\\\/])${escaped}(?:\\.(?:cmd|exe|bat))?$`, 'i').test(command)) {
+      return fallbackCommand;
+    }
+  }
+  return command;
 }
 
 /**

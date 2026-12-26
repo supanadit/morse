@@ -1,7 +1,8 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { writeMockNodeCli } from '../testing/mock-cli.js';
 import { EngineOmpRpc } from './omp.js';
 import { RpcSession } from './session.js';
 
@@ -9,7 +10,9 @@ const tempDirs: string[] = [];
 
 afterEach(async () => {
   await Promise.all(
-    tempDirs.splice(0).map((d) => rm(d, { recursive: true, force: true })),
+    tempDirs.splice(0).map((d) =>
+      rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }),
+    ),
   );
 });
 
@@ -17,12 +20,10 @@ describe('EngineOmpRpc', () => {
   it('connects over omp --mode rpc and wires OmpNative quota and session listing', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'morse-omp-rpc-'));
     tempDirs.push(dir);
-    const scriptPath = join(dir, 'mock-omp.mjs');
-
-    await writeFile(
-      scriptPath,
-      `#!/usr/bin/env node
-import { createInterface } from 'node:readline';
+    const scriptPath = await writeMockNodeCli(
+      dir,
+      'mock-omp',
+      `import { createInterface } from 'node:readline';
 
 if (process.argv[2] === 'usage') {
   process.stdout.write(JSON.stringify({
@@ -63,7 +64,6 @@ rl.on('line', (line) => {
 });
 `,
     );
-    await chmod(scriptPath, 0o755);
 
     const sessionsDir = join(dir, '.omp', 'agent', 'sessions', 'work');
     await mkdir(sessionsDir, { recursive: true });

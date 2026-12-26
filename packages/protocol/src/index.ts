@@ -461,6 +461,8 @@ export interface WorkspaceDirListing {
 export interface WorkspaceFilesListing {
   cwd: string;
   files: string[];
+  /** Project-relative POSIX directory paths (without trailing `/`), sorted. */
+  directories?: string[];
   truncated: boolean;
 }
 
@@ -808,6 +810,7 @@ export type MorseRpcMethod =
   | 'engines/tui-actions'
   | 'terminals/open'
   | 'workspace/directories'
+  | 'workspace/files'
   | 'sessions/list'
   | 'sessions/reconcile'
   | 'sessions/rename'

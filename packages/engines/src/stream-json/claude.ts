@@ -1,5 +1,4 @@
 import type { EngineCapabilities, EngineModelOption } from '@morse/core';
-import type { EngineTuiAction } from '@morse/protocol';
 import { ClaudeNative } from '../native/claude/index.js';
 import { StreamJsonEngine, type StreamJsonEngineOptions } from './engine.js';
 
@@ -95,33 +94,5 @@ export class EngineClaudeStreamJson extends StreamJsonEngine {
       args.push('--effort', params.thinkingLevel);
     }
     return args;
-  }
-
-  override getTuiActions(): EngineTuiAction[] {
-    const command = this.executableCommand;
-    return [
-      {
-        id: 'interactive',
-        label: 'Claude Code TUI',
-        description: 'Open interactive Claude Code CLI in a modal',
-        command,
-      },
-      {
-        id: 'mcp',
-        label: 'Claude Code MCP',
-        description: 'Manage Claude Code MCP servers',
-        slashCommand: 'mcp',
-        command,
-        args: ['mcp'],
-      },
-      {
-        id: 'login',
-        label: 'Sign in to Claude Code',
-        description: 'Manage Claude Code authentication',
-        slashCommand: 'login',
-        command,
-        args: ['auth', 'login'],
-      },
-    ];
   }
 }

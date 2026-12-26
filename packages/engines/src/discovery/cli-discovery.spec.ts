@@ -1,7 +1,15 @@
-import { Engine, EngineCLI } from '@morse/core';
+import {
+  Engine,
+  type EngineCapabilities,
+  type EngineEvent,
+  type EngineSession,
+  type EngineSessionListOptions,
+  type EngineSessionOptions,
+  type EngineSessionSummary,
+} from '@morse/core';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   createDefaultEngines,
@@ -29,9 +37,17 @@ async function createTempDir(): Promise<string> {
 }
 
 async function createExecutable(dir: string, name: string): Promise<string> {
-  const filePath = join(dir, name);
-  await writeFile(filePath, '#!/bin/sh\nexit 0\n');
-  await chmod(filePath, 0o755);
+  const fileName =
+    process.platform === 'win32' && !/\.(cmd|bat|exe)$/i.test(name)
+      ? `${name}.CMD`
+      : name;
+  const filePath = join(dir, fileName);
+  const content =
+    process.platform === 'win32' ? '@echo off\r\nexit /b 0\r\n' : '#!/bin/sh\nexit 0\n';
+  await writeFile(filePath, content);
+  if (process.platform !== 'win32') {
+    await chmod(filePath, 0o755);
+  }
   return filePath;
 }
 
@@ -51,7 +67,7 @@ describe('CliProbe', () => {
     await mkdir(join(firstDir, 'dir-named-cmd'));
 
     const probe = new CliProbe({
-      env: { PATH: `${firstDir}:${secondDir}` },
+      env: { PATH: `${firstDir}${delimiter}${secondDir}` },
       includeCommonDirs: false,
     });
 
@@ -82,11 +98,35 @@ describe('CliEngineDiscovery', () => {
     const dir = await createTempDir();
     const customBin = await createExecutable(dir, 'custom-agent');
 
-    class CustomEngine extends EngineCLI {
+    class CustomEngine extends Engine {
       readonly id = 'custom';
       readonly name = 'Custom';
       readonly transport = 'acp';
       readonly command = customBin;
+      readonly capabilities: EngineCapabilities = {
+        streaming: true,
+        modes: false,
+        models: false,
+        resume: false,
+        messageEdit: false,
+        messageFork: false,
+      };
+      async start(): Promise<void> {}
+      async stop(): Promise<void> {}
+      async createSession(_o: EngineSessionOptions): Promise<EngineSession> {
+        throw new Error('not implemented');
+      }
+      async loadSession(_id: string, _cwd: string): Promise<EngineSession> {
+        throw new Error('not implemented');
+      }
+      async listSessions(
+        _o?: EngineSessionListOptions,
+      ): Promise<EngineSessionSummary[]> {
+        return [];
+      }
+      onEvent(_h: (e: EngineEvent) => void): () => void {
+        return () => {};
+      }
     }
 
     const result = await new CliEngineDiscovery(new CustomEngine(), {
@@ -98,7 +138,7 @@ describe('CliEngineDiscovery', () => {
     expect(result.executablePath).toBe(customBin);
   });
 
-  it('resolves executables from EngineCLI knownDirectories', async () => {
+  it('resolves executables from Engine knownDirectories', async () => {
     const homeDir = await createTempDir();
     const opencodeDir = join(homeDir, '.opencode', 'bin');
     const piDir = join(homeDir, '.pi', 'agent', 'bin');
@@ -109,7 +149,7 @@ describe('CliEngineDiscovery', () => {
     const piPath = await createExecutable(piDir, 'pi-acp');
 
     const available = await new CliEngineDiscoveryBatch({
-      env: { PATH: '', HOME: homeDir },
+      env: { PATH: '', HOME: homeDir, USERPROFILE: homeDir },
     }).availables();
 
     expect(available.map((e) => [e.engine.id, e.executablePath])).toEqual([
@@ -348,6 +388,7 @@ describe('CliEngineDiscoveryBatch', () => {
     expect(claude.getTuiActions?.().map((a) => [a.id, a.command])).toEqual([
       ['interactive', 'claude'],
       ['mcp', 'claude'],
+      ['login', 'claude'],
     ]);
   });
 });

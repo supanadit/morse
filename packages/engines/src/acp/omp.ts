@@ -1,5 +1,4 @@
 import type { EngineCapabilities } from '@morse/core';
-import type { EngineTuiAction } from '@morse/protocol';
 import { OmpNative } from '../native/omp.js';
 import { AcpEngine, type AcpEngineOptions } from './engine.js';
 
@@ -33,16 +32,5 @@ export class EngineOmp extends AcpEngine {
 
   constructor(options: AcpEngineOptions = {}) {
     super(options, new OmpNative());
-  }
-
-  override getTuiActions(): EngineTuiAction[] {
-    return [
-      {
-        id: 'interactive',
-        label: 'Oh My Pi TUI',
-        description: 'Open interactive Oh My Pi CLI in a modal',
-        command: this.executableCommand,
-      },
-    ];
   }
 }

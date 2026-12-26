@@ -1,5 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { createInterface, type Interface } from 'node:readline';
+import { StdioJsonClient } from '../transport/stdio-json-client.js';
 import type { StreamJsonRecord } from './types.js';
 
 export interface StreamJsonClientOptions {
@@ -11,83 +10,41 @@ export interface StreamJsonClientOptions {
 
 export type StreamJsonRecordHandler = (record: StreamJsonRecord) => void;
 
-const MAX_STDERR_CHARS = 4_000;
-
 /**
  * Bidirectional NDJSON stdio client for CLIs speaking Claude Code's
  * `--input-format stream-json --output-format stream-json` protocol.
  */
 export class StreamJsonClient {
-  private child?: ChildProcessWithoutNullStreams;
-  private readline?: Interface;
-  private stderrTail = '';
+  private readonly transport: StdioJsonClient;
   private readonly listeners = new Set<StreamJsonRecordHandler>();
   private readonly exitListeners = new Set<(error: Error) => void>();
 
-  constructor(private readonly options: StreamJsonClientOptions) {}
+  constructor(options: StreamJsonClientOptions) {
+    this.transport = new StdioJsonClient({
+      command: options.command,
+      args: options.args,
+      cwd: options.cwd,
+      env: options.env,
+      label: 'stream-json',
+      onMessage: (raw) => this.handleMessage(raw),
+      onExit: (error) => this.notifyExit(error),
+    });
+  }
 
   get isRunning(): boolean {
-    return this.child !== undefined && !this.child.killed;
+    return this.transport.isRunning;
   }
 
   start(): void {
-    if (this.child) return;
-
-    const child = spawn(this.options.command, [...(this.options.args ?? [])], {
-      cwd: this.options.cwd,
-      env: this.options.env ?? process.env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      ...(process.platform === 'win32'
-        ? { shell: true, windowsHide: true }
-        : {}),
-    });
-    this.child = child;
-
-    child.stderr.on('data', (chunk: Buffer) => {
-      this.stderrTail = (this.stderrTail + chunk.toString('utf8')).slice(
-        -MAX_STDERR_CHARS,
-      );
-    });
-
-    const rl = createInterface({ input: child.stdout });
-    this.readline = rl;
-    rl.on('line', (line) => this.handleLine(line));
-
-    child.once('error', (error) => {
-      this.notifyExit(error);
-      this.cleanup();
-    });
-
-    child.once('exit', (code, signal) => {
-      const detail = this.stderrTail.trim();
-      this.notifyExit(
-        new Error(
-          `stream-json process exited (code=${code ?? 'null'}, signal=${signal ?? 'null'})${
-            detail ? `: ${detail}` : ''
-          }`,
-        ),
-      );
-      this.cleanup();
-    });
+    this.transport.start();
   }
 
   send(payload: unknown): Promise<void> {
-    const child = this.child;
-    if (!child || !child.stdin.writable) {
-      return Promise.reject(new Error('stream-json client is not running.'));
-    }
-    return new Promise<void>((resolve, reject) => {
-      child.stdin.write(`${JSON.stringify(payload)}\n`, (error) => {
-        if (error) reject(error);
-        else resolve();
-      });
-    });
+    return this.transport.send(payload);
   }
 
   interrupt(): void {
-    if (this.child && !this.child.killed) {
-      this.child.kill('SIGINT');
-    }
+    this.transport.kill('SIGINT');
   }
 
   onRecord(handler: StreamJsonRecordHandler): () => void {
@@ -105,26 +62,10 @@ export class StreamJsonClient {
   }
 
   async dispose(): Promise<void> {
-    const child = this.child;
-    if (!child) return;
-    this.notifyExit(new Error('stream-json client disposed.'));
-    this.cleanup();
-    if (!child.killed) {
-      child.stdin.end();
-      child.kill();
-    }
+    await this.transport.dispose('stream-json client disposed.');
   }
 
-  private handleLine(line: string): void {
-    const trimmed = line.trim();
-    if (!trimmed) return;
-    let raw: unknown;
-    try {
-      raw = JSON.parse(trimmed);
-    } catch {
-      return;
-    }
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  private handleMessage(raw: Record<string, unknown>): void {
     const record = raw as StreamJsonRecord;
     if (typeof record.type !== 'string') return;
     for (const listener of [...this.listeners]) {
@@ -136,11 +77,5 @@ export class StreamJsonClient {
     for (const listener of [...this.exitListeners]) {
       listener(error);
     }
-  }
-
-  private cleanup(): void {
-    this.readline?.close();
-    this.readline = undefined;
-    this.child = undefined;
   }
 }

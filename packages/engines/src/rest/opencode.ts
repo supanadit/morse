@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import type {
   EngineCapabilities,
   EngineCompactOptions,
@@ -12,11 +13,12 @@ import type {
   EngineSessionOptions,
   EngineSessionSummary,
 } from '@morse/core';
-import type { EngineQuota, EngineTuiAction } from '@morse/protocol';
+import type { EngineQuota } from '@morse/protocol';
 import {
   OpenCodeNative,
   parseOpenCodeUsagePayload,
 } from '../native/opencode/index.js';
+import { collectPromptImages } from '../session.js';
 import { RestEngine, type RestEngineOptions } from './engine.js';
 import { RestSession } from './session.js';
 import type {
@@ -276,42 +278,6 @@ export class EngineOpenCodeRest extends RestEngine {
     return summary ? { summary } : {};
   }
 
-  override getTuiActions(): EngineTuiAction[] {
-    const command = this.executableCommand;
-    return [
-      {
-        id: 'stats',
-        label: 'OpenCode usage stats',
-        description: 'Show shareable usage statistics in terminal modal',
-        slashCommand: 'stats',
-        command,
-        args: ['stats'],
-      },
-      {
-        id: 'interactive',
-        label: 'OpenCode TUI',
-        description: 'Open interactive OpenCode CLI in a modal',
-        command,
-      },
-      {
-        id: 'auth',
-        label: 'OpenCode auth',
-        description: 'Manage integrations and credentials',
-        slashCommand: 'auth',
-        command,
-        args: ['auth'],
-      },
-      {
-        id: 'mcp',
-        label: 'OpenCode MCP',
-        description: 'Manage MCP servers',
-        slashCommand: 'mcp',
-        command,
-        args: ['mcp'],
-      },
-    ];
-  }
-
   protected override handleRestEvent(event: RestSseEvent): void {
     const sessionId =
       asString(event.data['sessionID']) ?? asString(event.data['sessionId']);
@@ -520,21 +486,21 @@ function buildOpenCodePromptParts(
   options?: EnginePromptOptions,
 ): Array<Record<string, unknown>> {
   const parts: Array<Record<string, unknown>> = [];
-  for (const img of options?.images ?? []) {
+  for (const img of collectPromptImages(options)) {
     parts.push({
       type: 'file',
       mime: img.mimeType,
       url: `data:${img.mimeType};base64,${img.data}`,
     });
   }
-  for (const item of options?.media ?? []) {
-    if (item.kind === 'image') {
-      parts.push({
-        type: 'file',
-        mime: item.mimeType,
-        url: `data:${item.mimeType};base64,${item.data}`,
-      });
-    }
+  for (const mention of options?.mentions ?? []) {
+    if (mention.kind !== 'file') continue;
+    parts.push({
+      type: 'file',
+      mime: mention.mimeType ?? 'text/plain',
+      filename: mention.path,
+      url: pathToFileURL(mention.absolutePath).href,
+    });
   }
   if (text || parts.length === 0) {
     parts.push({ type: 'text', text });

@@ -4,6 +4,7 @@ import type {
   EngineQuota,
   EngineQuotaBucket,
   EngineQuotaGroup,
+  EngineTuiAction,
 } from '@morse/protocol';
 import {
   EngineNative,
@@ -11,6 +12,12 @@ import {
   type EngineConfigLocations,
   type EngineNativeContext,
 } from './adapter.js';
+import {
+  asFiniteNumber as finiteNumber,
+  asObject,
+  asString as stringValue,
+} from './shared/json.js';
+import { clamp01 as clampFraction, parseIsoTime as isoFromTimestamp } from './shared/quota.js';
 
 const COMMAND_CODE_PRODUCTION_API_URL = 'https://api.commandcode.ai';
 const COMMAND_CODE_STAGING_API_URL = 'https://staging-api.commandcode.ai';
@@ -62,45 +69,12 @@ export interface FetchCommandCodeQuotaOptions {
   fetchFn?: CommandCodeQuotaFetch;
 }
 
-function asObject(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function finiteNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value)
-    ? value
-    : undefined;
-}
-
 function nonNegative(value: unknown): number {
   return Math.max(0, finiteNumber(value) ?? 0);
 }
 
-function stringValue(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function clampFraction(value: number): number {
-  return Math.min(1, Math.max(0, value));
-}
-
 function formatUsd(value: number): string {
   return `$${value.toFixed(2)}`;
-}
-
-function isoFromTimestamp(value: unknown): string | undefined {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
-  }
-  const raw = stringValue(value);
-  if (!raw) return undefined;
-  const ms = Date.parse(raw);
-  return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
 }
 
 function resolveCommandCodePlan(
@@ -388,5 +362,51 @@ export class CommandCodeNative extends EngineNative {
     context: EngineNativeContext,
   ): Promise<EngineQuota | undefined> {
     return fetchCommandCodeQuota({ env: context.env });
+  }
+
+  override getTuiActions(context: EngineNativeContext): EngineTuiAction[] {
+    const command = context.command;
+    return [
+      {
+        id: 'usage',
+        label: 'Command Code usage',
+        description: 'Open /usage inside Command Code TUI',
+        slashCommand: 'usage',
+        command,
+        initialInput: '/usage\r',
+        initialInputDelayMs: 1200,
+      },
+      {
+        id: 'wrapped',
+        label: 'Command Code wrapped',
+        description: 'Open /wrapped inside Command Code TUI',
+        slashCommand: 'wrapped',
+        command,
+        initialInput: '/wrapped\r',
+        initialInputDelayMs: 1200,
+      },
+      {
+        id: 'status',
+        label: 'Command Code status',
+        description: 'Show Command Code authentication status',
+        slashCommand: 'status',
+        command,
+        args: ['status'],
+      },
+      {
+        id: 'interactive',
+        label: 'Command Code TUI',
+        description: 'Open interactive Command Code CLI in a modal',
+        command,
+      },
+      {
+        id: 'login',
+        label: 'Sign in to Command Code',
+        description: 'Run interactive login flow in terminal',
+        slashCommand: 'login',
+        command,
+        args: ['login'],
+      },
+    ];
   }
 }

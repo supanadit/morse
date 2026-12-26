@@ -47,9 +47,25 @@ export interface EnginePromptMedia {
   name?: string;
 }
 
+export interface EnginePromptMention {
+  /** Workspace-relative POSIX path (e.g. `src/index.ts` or `packages/core`). */
+  path: string;
+  /** Resolved absolute filesystem path inside the session's workspace. */
+  absolutePath: string;
+  /** Whether the resolved workspace path is a file or directory. */
+  kind: 'file' | 'dir';
+  /** Optional 1-based inclusive start line (`@path:start-end`). */
+  startLine?: number;
+  /** Optional 1-based inclusive end line (`@path:start-end`). */
+  endLine?: number;
+  /** Optional MIME type for file mentions. */
+  mimeType?: string;
+}
+
 export interface EnginePromptOptions {
   images?: readonly EnginePromptImage[];
   media?: readonly EnginePromptMedia[];
+  mentions?: readonly EnginePromptMention[];
 }
 
 /**

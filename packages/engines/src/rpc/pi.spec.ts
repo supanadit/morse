@@ -1,8 +1,9 @@
 import type { EngineEvent } from '@morse/core';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { writeMockNodeCli } from '../testing/mock-cli.js';
 import { EnginePiRpc } from './pi.js';
 import { RpcSession } from './session.js';
 
@@ -13,12 +14,11 @@ async function createMockPiRpcBinary(options?: {
 }): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'morse-pi-rpc-'));
   tempDirs.push(dir);
-  const scriptPath = join(dir, 'mock-pi.mjs');
 
-  await writeFile(
-    scriptPath,
-    `#!/usr/bin/env node
-import { createInterface } from 'node:readline';
+  return writeMockNodeCli(
+    dir,
+    'mock-pi',
+    `import { createInterface } from 'node:readline';
 
 const omitModels = ${options?.omitModels ? 'true' : 'false'};
 let sessionId = 'pi-sess-1';
@@ -105,13 +105,13 @@ rl.on('line', (line) => {
 });
 `,
   );
-  await chmod(scriptPath, 0o755);
-  return scriptPath;
 }
 
 afterEach(async () => {
   await Promise.all(
-    tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
+    tempDirs.splice(0).map((dir) =>
+      rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }),
+    ),
   );
 });
 

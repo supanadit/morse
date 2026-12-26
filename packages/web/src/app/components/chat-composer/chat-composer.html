@@ -174,6 +174,21 @@
           }
         </div>
       }
+      @if (mentionMenuOpen()) {
+        <app-mention-picker
+          [items]="mentionCandidates()"
+          [totalMatches]="mentionCandidates().length"
+          [query]="mentionTrigger()?.query ?? ''"
+          [activeIndex]="mentionActiveIndex()"
+          [loading]="mentionLoading()"
+          [truncated]="mentionTruncated()"
+          (activeIndexChange)="mentionActiveIndex.set($event)"
+          (selectItem)="selectMention($event)"
+          (drillItem)="selectMention($event, { drill: true })"
+          (quoteItem)="selectMention($event, { quote: true })"
+          (reload)="reloadMentionIndex()"
+        />
+      }
       @if (slashMenuOpen()) {
         <div class="slash-palette" role="listbox" aria-label="Slash commands">
           @for (cmd of filteredCommands(); track cmd.name; let i = $index) {
@@ -491,6 +506,7 @@
         [minHeight]="minEditorHeight()"
         [maxHeight]="maxAutoHeight()"
         (valueChange)="onDraftInput($event)"
+        (caretChange)="onCaretChange($event)"
         (editorKeydown)="onKeydown($event)"
         (editorPaste)="onPaste($event)"
         (composingChange)="composing.set($event)"

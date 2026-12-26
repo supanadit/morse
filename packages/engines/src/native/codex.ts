@@ -11,10 +11,18 @@ import type {
   EngineQuota,
   EngineQuotaBucket,
   EngineQuotaGroup,
+  EngineTuiAction,
 } from '@morse/protocol';
+import { asFiniteNumber, asObject, asString } from './shared/json.js';
+import {
+  clamp01,
+  formatKeyLabel as formatLimitName,
+  isoFromEpochSeconds,
+} from './shared/quota.js';
 import {
   EngineNative,
   resolveHomeDir,
+  resolveNativeCliCommand,
   type EngineConfigLocations,
   type EngineModelMetadata,
   type EngineNativeContext,
@@ -274,11 +282,11 @@ export class CodexNative extends EngineNative {
   ): Promise<EngineQuota | undefined> {
     // When called via the ACP bridge (`codex-acp`), query the first-party
     // `codex` binary directly over `codex app-server --stdio`.
-    const command = /(?:^|[\\/])codex-acp(?:\.(?:cmd|exe|bat))?$/i.test(
+    const command = resolveNativeCliCommand(
       context.command,
-    )
-      ? 'codex'
-      : context.command;
+      ['codex-acp'],
+      'codex',
+    );
 
     const client = new CodexAppServerClient({
       command,
@@ -293,6 +301,38 @@ export class CodexNative extends EngineNative {
       await client.dispose().catch(() => {});
     }
   }
+
+  override getTuiActions(context: EngineNativeContext): EngineTuiAction[] {
+    const command = resolveNativeCliCommand(
+      context.command,
+      ['codex-acp'],
+      'codex',
+    );
+    return [
+      {
+        id: 'interactive',
+        label: 'Codex TUI',
+        description: 'Open interactive Codex CLI in a modal',
+        command,
+      },
+      {
+        id: 'login',
+        label: 'Sign in to Codex',
+        description: 'Sign in or manage Codex authentication',
+        slashCommand: 'login',
+        command,
+        args: ['login'],
+      },
+      {
+        id: 'mcp',
+        label: 'Codex MCP',
+        description: 'Manage Codex MCP servers',
+        slashCommand: 'mcp',
+        command,
+        args: ['mcp'],
+      },
+    ];
+  }
 }
 
 function formatCodexPlan(planType: string): string {
@@ -306,14 +346,6 @@ function formatCodexPlan(planType: string): string {
   );
 }
 
-function formatLimitName(limitId: string): string {
-  return limitId
-    .split(/[-_]/)
-    .filter(Boolean)
-    .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
-    .join(' ');
-}
-
 function formatWindowDuration(mins: number | undefined): string | undefined {
   if (mins === undefined || mins <= 0) return undefined;
   if (mins === 10_080) return 'weekly';
@@ -325,32 +357,4 @@ function formatWindowDuration(mins: number | undefined): string | undefined {
     return `${mins / 60}h`;
   }
   return `${mins}m`;
-}
-
-function isoFromEpochSeconds(value: unknown): string | undefined {
-  const num = asFiniteNumber(value);
-  if (num === undefined) return undefined;
-  const ms = num < 1e12 ? num * 1000 : num;
-  const d = new Date(ms);
-  return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
-}
-
-function clamp01(n: number): number {
-  return Math.min(1, Math.max(0, n));
-}
-
-function asObject(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0
-    ? value.trim()
-    : undefined;
-}
-
-function asFiniteNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }

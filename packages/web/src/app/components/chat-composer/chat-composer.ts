@@ -26,11 +26,20 @@ import type {
   SlashCommandOption,
 } from '@morse/protocol';
 import { ComposerStateService } from '../../services/composer-state.service';
+import { MorseApiService } from '../../services/morse-api.service';
 import {
   fileBaseName,
   fileIconKind,
   type FileIconKind,
 } from '../../utils/file-tree';
+import {
+  applyMentionSelection,
+  buildMentionEntries,
+  detectMentionTrigger,
+  rankMentionCandidates,
+  type MentionEntry,
+  type MentionTrigger,
+} from '../../utils/mention-picker';
 import { isPathPin, pinRangeLabel, type CodePin } from '../../utils/pin';
 import type { PopoverAnchor } from '../../utils/popover-placement';
 import {
@@ -42,6 +51,7 @@ import {
 import { ContextUsage } from '../context-usage/context-usage';
 import { FileIcon } from '../file-icon/file-icon';
 import { MarkdownEditor } from '../markdown-editor/markdown-editor';
+import { MentionPicker } from '../mention-picker/mention-picker';
 import { NoteHoverDirective } from '../pin-annotation/note-hover.directive';
 import {
   UiDropdown,
@@ -121,6 +131,7 @@ const BUILTIN_SLASH_COMMANDS: readonly PaletteCommand[] = [
     FileIcon,
     NoteHoverDirective,
     MarkdownEditor,
+    MentionPicker,
   ],
   templateUrl: './chat-composer.html',
   styleUrl: './chat-composer.css',
@@ -132,6 +143,7 @@ const BUILTIN_SLASH_COMMANDS: readonly PaletteCommand[] = [
   },
 })
 export class ChatComposer {
+  private readonly api = inject(MorseApiService);
   private readonly composerState = inject(ComposerStateService);
   private readonly hostRef = inject(ElementRef<HTMLElement>);
 
@@ -389,11 +401,34 @@ export class ChatComposer {
       untracked(() => {
         const saved = this.composerState.getDraft(key);
         this.draft.set(saved.text);
+        this.caretOffset.set(saved.text.length);
         this.attachments.set(saved.attachments);
         this.slashDismissed.set(true);
         this.slashActiveIndex.set(0);
+        this.mentionDismissed.set(true);
+        this.mentionActiveIndex.set(0);
         this.composerNotice.set(null);
         queueMicrotask(() => this.editorRef()?.syncLayout());
+      });
+    });
+
+    effect(() => {
+      const cwd = this.workspaceCwd();
+      const open = this.mentionMenuOpen();
+      untracked(() => {
+        if (!cwd) {
+          this.mentionLoadedCwd = '';
+          this.mentionEntries.set([]);
+          this.mentionTruncated.set(false);
+          return;
+        }
+        if (cwd !== this.mentionLoadedCwd) {
+          this.mentionEntries.set([]);
+          this.mentionTruncated.set(false);
+          if (open) {
+            void this.loadMentionIndex(cwd, false);
+          }
+        }
       });
     });
 
@@ -570,6 +605,14 @@ export class ChatComposer {
 
   protected readonly slashDismissed = signal(false);
   protected readonly slashActiveIndex = signal(0);
+  protected readonly caretOffset = signal(0);
+  protected readonly mentionDismissed = signal(false);
+  protected readonly mentionActiveIndex = signal(0);
+  protected readonly mentionEntries = signal<readonly MentionEntry[]>([]);
+  protected readonly mentionLoading = signal(false);
+  protected readonly mentionTruncated = signal(false);
+  private mentionLoadedCwd = '';
+  private mentionRequestSeq = 0;
   protected readonly composerNotice = signal<string | null>(null);
 
   protected readonly allCommands = computed<PaletteCommand[]>(() => {
@@ -634,12 +677,108 @@ export class ChatComposer {
     () => this.slashQuery() !== null && this.filteredCommands().length > 0,
   );
 
+  protected readonly mentionTrigger = computed<MentionTrigger | null>(() => {
+    if (
+      this.mentionDismissed() ||
+      this.slashMenuOpen() ||
+      !this.workspaceCwd()
+    ) {
+      return null;
+    }
+    return detectMentionTrigger(this.draft(), this.caretOffset());
+  });
+
+  protected readonly mentionCandidates = computed<MentionEntry[]>(() => {
+    const trigger = this.mentionTrigger();
+    if (!trigger) return [];
+    return rankMentionCandidates(this.mentionEntries(), trigger.query, 40);
+  });
+
+  protected readonly mentionMenuOpen = computed(
+    () => this.mentionTrigger() !== null,
+  );
+
   protected onDraftInput(value: string): void {
     this.draft.set(value);
+    const caret = this.editorRef()?.caretOffset() ?? value.length;
+    this.caretOffset.set(caret);
     this.persistDraftState();
     this.slashDismissed.set(false);
     this.slashActiveIndex.set(0);
+    this.mentionDismissed.set(false);
+    this.mentionActiveIndex.set(0);
     this.composerNotice.set(null);
+  }
+
+  protected onCaretChange(offset: number): void {
+    if (this.caretOffset() !== offset) {
+      this.caretOffset.set(offset);
+      this.mentionActiveIndex.set(0);
+    }
+  }
+
+  protected reloadMentionIndex(): void {
+    const cwd = this.workspaceCwd();
+    if (!cwd) return;
+    void this.loadMentionIndex(cwd, true);
+  }
+
+  protected selectMention(
+    entry: MentionEntry,
+    options?: { drill?: boolean; quote?: boolean },
+  ): void {
+    const trigger = this.mentionTrigger();
+    if (!trigger) return;
+    const drill = Boolean(options?.drill && entry.kind === 'dir');
+    const result = applyMentionSelection(this.draft(), trigger, entry, {
+      drill,
+    });
+    const inserted = result.text.slice(
+      trigger.start,
+      result.caret,
+    );
+    const editor = this.editorRef();
+    if (editor) {
+      editor.replaceRange(trigger.start, trigger.end, inserted);
+    } else {
+      this.draft.set(result.text);
+      this.caretOffset.set(result.caret);
+    }
+    this.persistDraftState();
+    this.mentionActiveIndex.set(0);
+    this.mentionDismissed.set(!drill);
+    this.slashDismissed.set(true);
+    this.composerNotice.set(null);
+
+    if (options?.quote && entry.kind === 'file') {
+      this.workspaceItemDropped.emit({
+        path: entry.path,
+        kind: 'file',
+        ...(this.workspaceCwd() ? { cwd: this.workspaceCwd() } : {}),
+      });
+    }
+  }
+
+  private async loadMentionIndex(cwd: string, fresh: boolean): Promise<void> {
+    const seq = ++this.mentionRequestSeq;
+    this.mentionLoading.set(true);
+    try {
+      const listing = await this.api.listWorkspaceFiles(cwd, fresh);
+      if (seq !== this.mentionRequestSeq || this.workspaceCwd() !== cwd) {
+        return;
+      }
+      this.mentionLoadedCwd = cwd;
+      this.mentionEntries.set(buildMentionEntries(listing));
+      this.mentionTruncated.set(Boolean(listing.truncated));
+    } catch {
+      if (seq !== this.mentionRequestSeq) return;
+      this.mentionEntries.set([]);
+      this.mentionTruncated.set(false);
+    } finally {
+      if (seq === this.mentionRequestSeq) {
+        this.mentionLoading.set(false);
+      }
+    }
   }
 
   protected selectSlashCommand(cmd: PaletteCommand): void {
@@ -824,6 +963,44 @@ export class ChatComposer {
 
   protected onKeydown(event: KeyboardEvent): void {
     if (this.composing()) return;
+    if (this.mentionMenuOpen()) {
+      const items = this.mentionCandidates();
+      if (event.key === 'ArrowDown' && items.length > 0) {
+        event.preventDefault();
+        this.mentionActiveIndex.update((i) => (i + 1) % items.length);
+        return;
+      }
+      if (event.key === 'ArrowUp' && items.length > 0) {
+        event.preventDefault();
+        this.mentionActiveIndex.update(
+          (i) => (i - 1 + items.length) % items.length,
+        );
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        this.mentionDismissed.set(true);
+        return;
+      }
+      if (event.key === 'Tab' && items.length > 0) {
+        const chosen = items[this.mentionActiveIndex()] ?? items[0];
+        if (chosen) {
+          event.preventDefault();
+          this.selectMention(chosen, { drill: chosen.kind === 'dir' });
+          return;
+        }
+      }
+      if (event.key === 'Enter' && !this.maximized() && items.length > 0) {
+        const chosen = items[this.mentionActiveIndex()] ?? items[0];
+        if (chosen) {
+          event.preventDefault();
+          this.selectMention(chosen, {
+            quote: event.shiftKey && chosen.kind === 'file',
+          });
+          return;
+        }
+      }
+    }
     if (this.slashMenuOpen()) {
       const items = this.filteredCommands();
       if (event.key === 'ArrowDown') {

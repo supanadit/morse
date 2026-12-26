@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { readPiSessionHistory } from './history.js';
+import { extractLegacyPiUuid, readPiSessionHistory } from './history.js';
 
 describe('Pi history reader', () => {
   it('extracts Pi JSONL toolCall input, toolResult output, and duration', () => {
@@ -65,5 +65,14 @@ describe('Pi history reader', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('extracts UUID from legacy Pi jsonl paths', () => {
+    expect(
+      extractLegacyPiUuid(
+        '/home/user/.pi/agent/sessions/--proj--/2026-10-02T05-35-04-654Z_01a0fb1b-e5ce-713d-a5f4-c41571605d63.jsonl',
+      ),
+    ).toBe('01a0fb1b-e5ce-713d-a5f4-c41571605d63');
+    expect(extractLegacyPiUuid('ses_abc123')).toBeUndefined();
   });
 });

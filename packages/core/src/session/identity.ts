@@ -17,18 +17,6 @@ export function deriveSessionId(engineRef: EngineSessionIdentityRef): string {
     .padStart(7, '0')}`;
 }
 
-const PI_JSONL_UUID_PATTERN =
-  /_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
-
-/**
- * Extracts the UUID from a legacy Pi JSONL session path
- * (e.g. `.../2026-10-02T05-35-04-654Z_<uuid>.jsonl`).
- */
-export function extractLegacyPiUuid(sessionIdOrFile: string): string | undefined {
-  const match = PI_JSONL_UUID_PATTERN.exec(sessionIdOrFile);
-  return match?.[1];
-}
-
 function fnv1a(input: string, seed: number): number {
   let hash = seed >>> 0;
   for (let index = 0; index < input.length; index += 1) {

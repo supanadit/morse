@@ -4,7 +4,6 @@ import {
   appendAssistantStepSegment,
   appendAssistantTextSegment,
   deriveSessionId,
-  extractLegacyPiUuid,
   isInternalHandoffTitle,
   morseDataDir,
   morseSessionsDir,
@@ -14,12 +13,17 @@ import {
   type EngineEvent,
   type EngineInteractionRequest,
   type EnginePromptMedia,
+  type EnginePromptMention,
   type EngineSession,
   type MorseSessionRecord,
   type SessionHandoffTier,
   type SessionSegmentRecord,
   type SessionStore,
 } from '@morse/core';
+import {
+  DEFAULT_ENGINE_IDENTITY_NORMALIZERS,
+  extractLegacyPiUuid,
+} from '@morse/engines';
 import type {
   CreateSessionRequest,
   EditMessageRequest,
@@ -83,6 +87,7 @@ import {
   scanCompactions,
   wrapPromptWithHandoff,
 } from './session-handoff.js';
+import { resolvePromptMentions } from './workspace-mentions.js';
 
 export interface SessionsRuntimeOptions {
   store?: SessionStore;
@@ -869,10 +874,16 @@ export class SessionsRuntime {
       throw error;
     }
 
+    const engineMentions = await resolvePromptMentions(
+      managed.record.cwd,
+      rawText,
+    );
+
     void this.runEnginePromptWithRetry(
       engineSession,
       enginePromptText,
       engineMedia,
+      engineMentions,
     )
       .then(async () => {
         if (managed.turnSeq !== myTurn) {
@@ -1843,8 +1854,15 @@ export class SessionsRuntime {
     engineSession: EngineSession,
     text: string,
     media: EnginePromptMedia[],
+    mentions: EnginePromptMention[] = [],
   ): Promise<void> {
-    const opts = media.length > 0 ? { media } : undefined;
+    const opts =
+      media.length > 0 || mentions.length > 0
+        ? {
+            ...(media.length > 0 ? { media } : {}),
+            ...(mentions.length > 0 ? { mentions } : {}),
+          }
+        : undefined;
     try {
       await engineSession.prompt(text, opts);
     } catch (error) {
@@ -2156,6 +2174,7 @@ export class SessionsRuntime {
         pruneMissing: false,
         tombstones,
         continuations,
+        identityNormalizers: DEFAULT_ENGINE_IDENTITY_NORMALIZERS,
       });
       results.push({
         engineId: scan.engineId,

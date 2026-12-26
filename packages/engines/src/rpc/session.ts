@@ -1,11 +1,16 @@
-import {
-  EngineSession,
-  type Engine,
-  type EngineEvent,
-  type EngineModelOption,
-  type EnginePromptOptions,
+import type {
+  Engine,
+  EngineEvent,
+  EngineModelOption,
+  EnginePromptOptions,
 } from '@morse/core';
 import type { SlashCommandOption } from '@morse/protocol';
+import {
+  asFiniteNumber as asNumber,
+  asObject as asRecord,
+  asString,
+} from '../native/shared/json.js';
+import { BaseEngineSession, collectPromptImages } from '../session.js';
 import type { RpcClient } from './client.js';
 import type { RpcEventRecord, RpcImage } from './types.js';
 
@@ -26,78 +31,43 @@ export interface RpcSessionConfig {
  * `message_end`) into the same `session/update` {@link EngineEvent} shape
  * consumed by hosts across all transports.
  */
-export class RpcSession extends EngineSession {
+export class RpcSession extends BaseEngineSession {
   private readonly unsubscribeEvent: () => void;
   private readonly unsubscribeExit: () => void;
-  private activePromptWaiter?: {
-    resolve: () => void;
-    reject: (error: Error) => void;
-  };
-  private closed = false;
 
   constructor(
     id: string,
     cwd: string,
     engine: Engine,
     readonly client: RpcClient,
-    private readonly config: RpcSessionConfig = {},
+    config: RpcSessionConfig = {},
   ) {
-    super(id, cwd, engine);
-    if (config.models?.length) {
-      this.models.push(...config.models);
-    }
-    if (config.thinkingLevels?.length) {
-      this.thinkingLevels.push(...config.thinkingLevels);
-    }
-    if (config.commands?.length) {
-      this.commands.push(...config.commands);
-    }
-    this.currentModelId = config.currentModelId;
-    this.currentThinkingLevel = config.currentThinkingLevel;
+    super(id, cwd, engine, config);
 
     this.unsubscribeEvent = client.onEvent((record) =>
       this.handleRpcEvent(record),
     );
     this.unsubscribeExit = client.onExit((error) => {
-      this.settleActivePrompt(error);
+      this.settlePrompt(error);
     });
   }
 
   async prompt(text: string, options?: EnginePromptOptions): Promise<void> {
-    const images: RpcImage[] = [];
-    for (const img of options?.images ?? []) {
-      images.push({
-        type: 'image',
-        mimeType: img.mimeType,
-        data: img.data,
-      });
-    }
-    for (const item of options?.media ?? []) {
-      if (item.kind === 'image') {
-        images.push({
-          type: 'image',
-          mimeType: item.mimeType,
-          data: item.data,
-        });
-      }
-    }
+    const images: RpcImage[] = collectPromptImages(options).map((img) => ({
+      type: 'image',
+      mimeType: img.mimeType,
+      data: img.data,
+    }));
 
-    const done = new Promise<void>((resolve, reject) => {
-      this.activePromptWaiter = { resolve, reject };
-    });
-
-    try {
-      await this.client.request({
-        type: 'prompt',
-        message: text,
-        ...(images.length > 0 ? { images } : {}),
-      });
-    } catch (error) {
-      this.activePromptWaiter = undefined;
-      throw error;
-    }
-
-    await done;
+    await this.runPromptTurn(() =>
+      this.client
+        .request({
+          type: 'prompt',
+          message: text,
+          ...(images.length > 0 ? { images } : {}),
+        })
+        .then(() => undefined),
+    );
   }
 
   async abort(): Promise<void> {
@@ -122,20 +92,10 @@ export class RpcSession extends EngineSession {
     this.currentThinkingLevel = level;
   }
 
-  async close(): Promise<void> {
-    if (this.closed) {
-      return;
-    }
-    this.closed = true;
-    this.settleActivePrompt();
+  protected override async disposeResources(): Promise<void> {
     this.unsubscribeEvent();
     this.unsubscribeExit();
-    try {
-      await this.client.dispose();
-    } finally {
-      this.clearListeners();
-      this.config.onClose?.();
-    }
+    await this.client.dispose();
   }
 
   private handleRpcEvent(record: RpcEventRecord): void {
@@ -218,33 +178,12 @@ export class RpcSession extends EngineSession {
       }
 
       case 'agent_end': {
-        this.settleActivePrompt();
+        this.settlePrompt();
         return;
       }
 
       default:
         return;
-    }
-  }
-
-  private dispatchUpdate(update: Record<string, unknown>): void {
-    const event: EngineEvent = {
-      type: 'session/update',
-      sessionId: this.id,
-      payload: update,
-    };
-    this.emit(event);
-    this.config.onEngineEvent?.(event);
-  }
-
-  private settleActivePrompt(error?: Error): void {
-    const waiter = this.activePromptWaiter;
-    if (!waiter) return;
-    this.activePromptWaiter = undefined;
-    if (error) {
-      waiter.reject(error);
-    } else {
-      waiter.resolve();
     }
   }
 }
@@ -314,22 +253,4 @@ function extractRpcToolOutput(raw: unknown): string | undefined {
     if (parts.length > 0) return parts.join('\n');
   }
   return undefined;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0
-    ? value.trim()
-    : undefined;
-}
-
-function asNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value)
-    ? value
-    : undefined;
 }

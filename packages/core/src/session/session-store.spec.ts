@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { morseDataDir, morseSessionsDir } from './data-dir.js';
-import { deriveSessionId, extractLegacyPiUuid } from './identity.js';
+import { deriveSessionId } from './identity.js';
 import type { MorseSessionRecord } from './record.js';
 import { planReconcile, reconcileSessions } from './reconcile.js';
 import { FileSessionStore, InMemorySessionStore } from './store.js';
@@ -42,21 +42,12 @@ describe('session identity & data-dir', () => {
     expect(opencodeId).toBe('001i8ea1mujqp8');
   });
 
-  it('extracts UUID from legacy Pi jsonl paths', () => {
-    expect(
-      extractLegacyPiUuid(
-        '/home/user/.pi/agent/sessions/--proj--/2026-10-02T05-35-04-654Z_01a0fb1b-e5ce-713d-a5f4-c41571605d63.jsonl',
-      ),
-    ).toBe('01a0fb1b-e5ce-713d-a5f4-c41571605d63');
-    expect(extractLegacyPiUuid('ses_abc123')).toBeUndefined();
-  });
-
   it('respects MORSE_HOME override', () => {
     expect(morseDataDir({ MORSE_HOME: '/tmp/custom-morse' })).toBe(
       '/tmp/custom-morse',
     );
     expect(morseSessionsDir({ MORSE_HOME: '/tmp/custom-morse' })).toBe(
-      '/tmp/custom-morse/sessions',
+      join('/tmp/custom-morse', 'sessions'),
     );
   });
 });
@@ -134,6 +125,161 @@ describe('FileSessionStore', () => {
     await reloaded.write(record);
     expect([...(await new FileSessionStore(dir).tombstones())]).toEqual([]);
   });
+
+  it('rejects empty record ids and propagates write failures without mutating memory', async () => {
+    const dir = createTempDir();
+    const store = new FileSessionStore(dir);
+    await expect(
+      store.write({
+        version: 2,
+        id: '',
+        title: 'Invalid',
+        cwd: '/work/a',
+        engineRef: { engine: 'opencode', sessionId: 'ses_bad' },
+        createdAt: 1000,
+        updatedAt: 1000,
+        messageCount: 0,
+      }),
+    ).rejects.toThrow('id');
+
+    // Block shard directory creation with a regular file (reliable across OSes).
+    writeFileSync(join(dir, 'records'), 'not-a-directory');
+    const id = deriveSessionId({ engine: 'opencode', sessionId: 'ses_fail' });
+    await expect(
+      store.write({
+        version: 2,
+        id,
+        title: 'Should fail',
+        cwd: '/work/a',
+        engineRef: { engine: 'opencode', sessionId: 'ses_fail' },
+        createdAt: 1000,
+        updatedAt: 1000,
+        messageCount: 0,
+      }),
+    ).rejects.toThrow();
+
+    expect(await store.read(id)).toBeUndefined();
+    expect(await store.list()).toEqual([]);
+  });
+
+  it('propagates tombstone, continuation, and remove failures without mutating memory', async () => {
+    const dir = createTempDir();
+    const store = new FileSessionStore(dir);
+    const id = deriveSessionId({ engine: 'opencode', sessionId: 'ses_persist' });
+    const record: MorseSessionRecord = {
+      version: 2,
+      id,
+      title: 'Persisted',
+      cwd: '/work/a',
+      engineRef: { engine: 'opencode', sessionId: 'ses_persist' },
+      createdAt: 1000,
+      updatedAt: 1000,
+      messageCount: 0,
+    };
+    await store.write(record);
+
+    // Replace metadata files with directories so atomic rename fails reliably on Windows & POSIX.
+    rmSync(join(dir, 'deleted.json'), { recursive: true, force: true });
+    mkdirSync(join(dir, 'deleted.json'));
+    await expect(store.markDeleted(id)).rejects.toThrow();
+    expect([...(await store.tombstones())]).toEqual([]);
+
+    mkdirSync(join(dir, 'continuations.json'));
+    await expect(store.markContinuation('child-id', id)).rejects.toThrow();
+    expect((await store.continuations()).size).toBe(0);
+
+    rmSync(join(dir, 'index.jsonl'), { force: true });
+    mkdirSync(join(dir, 'index.jsonl'));
+    await expect(store.remove(id)).rejects.toThrow();
+    expect(await store.read(id)).toEqual(record);
+  });
+
+  it('skips corrupt record files and torn index lines on load', async () => {
+    const dir = createTempDir();
+    const valid: MorseSessionRecord = {
+      version: 2,
+      id: 'abcd1234',
+      title: 'Valid',
+      cwd: '/work/a',
+      engineRef: { engine: 'opencode', sessionId: 'ses_ok' },
+      createdAt: 1000,
+      updatedAt: 1000,
+      messageCount: 1,
+    };
+    mkdirSync(join(dir, 'records', 'ab'), { recursive: true });
+    writeFileSync(join(dir, 'records', 'ab', 'abcd1234.json'), JSON.stringify(valid));
+    writeFileSync(join(dir, 'records', 'ab', 'abcorrupt.json'), '{not-json');
+    writeFileSync(
+      join(dir, 'index.jsonl'),
+      `${JSON.stringify({ token: 'tok-1', record: valid })}\n{"torn":\n`,
+    );
+
+    const diagnostics: string[] = [];
+    const store = new FileSessionStore(dir, {
+      onError: (context) => diagnostics.push(context),
+    });
+    expect(await store.list()).toEqual([valid]);
+    expect((await store.tokens()).get('abcd1234')).toBe('tok-1');
+    expect(diagnostics).toContain('readRecordFile:ab/abcorrupt.json');
+    expect(diagnostics).toContain('readIndexLine');
+
+    // Force appendIndex failure without failing authoritative record write.
+    rmSync(join(dir, 'index.jsonl'), { force: true });
+    mkdirSync(join(dir, 'index.jsonl'));
+    await store.write({ ...valid, title: 'Updated' });
+    expect(diagnostics).toContain('appendIndex');
+    expect((await store.read('abcd1234'))?.title).toBe('Updated');
+  });
+
+  it('isolates stored segments and handoff objects from caller mutations', async () => {
+    const dir = createTempDir();
+    const stores = [new InMemorySessionStore(), new FileSessionStore(dir)];
+
+    for (const store of stores) {
+      const input: MorseSessionRecord = {
+        version: 2,
+        id: 'segtest1',
+        title: 'Chain',
+        cwd: '/work/a',
+        engineRef: { engine: 'codex', sessionId: 'x-2' },
+        segments: [
+          {
+            engine: 'claude',
+            sessionId: 'c-1',
+            startedAt: 1000,
+            endedAt: 2000,
+            handoff: {
+              summary: 'Original summary',
+              tier: 'handoff-prompt',
+              estimatedTokens: 10,
+              createdAt: 2000,
+            },
+          },
+          {
+            engine: 'codex',
+            sessionId: 'x-2',
+            startedAt: 2000,
+          },
+        ],
+        createdAt: 1000,
+        updatedAt: 2000,
+        messageCount: 3,
+      };
+
+      await store.write(input);
+      input.segments![0]!.handoff!.summary = 'Mutated after write';
+      input.segments!.push({ engine: 'pi', sessionId: 'p-3', startedAt: 3000 });
+
+      const readBack = await store.read('segtest1');
+      expect(readBack?.segments).toHaveLength(2);
+      expect(readBack?.segments?.[0]?.handoff?.summary).toBe('Original summary');
+
+      readBack!.segments![0]!.handoff!.summary = 'Mutated after read';
+      expect((await store.read('segtest1'))?.segments?.[0]?.handoff?.summary).toBe(
+        'Original summary',
+      );
+    }
+  });
 });
 
 describe('reconcileSessions', () => {
@@ -162,6 +308,12 @@ describe('reconcileSessions', () => {
     const result = await reconcileSessions({
       engineId: 'pi',
       store,
+      identityNormalizers: {
+        pi: (raw) =>
+          /_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i.exec(
+            raw,
+          )?.[1],
+      },
       scan: async () => [
         {
           sessionId: '01a0fb1b-e5ce-713d-a5f4-c41571605d63',
@@ -483,5 +635,55 @@ describe('reconcileSessions', () => {
       { continuations: await reloaded.continuations() },
     );
     expect(staleProcessPlan.upserts).toEqual([]);
+  });
+
+  it('supports custom per-engine identity normalizers without hardcoding engine ids in core', () => {
+    const legacyId = deriveSessionId({
+      engine: 'custom-cli',
+      sessionId: 'legacy:/tmp/session-abc123.log',
+    });
+    const existing: MorseSessionRecord[] = [
+      {
+        version: 2,
+        id: legacyId,
+        title: 'Custom Pinned',
+        titlePinned: true,
+        cwd: '/work/proj',
+        engineRef: {
+          engine: 'custom-cli',
+          sessionId: 'legacy:/tmp/session-abc123.log',
+        },
+        createdAt: 1000,
+        updatedAt: 1000,
+        messageCount: 5,
+      },
+    ];
+
+    const plan = planReconcile(
+      'custom-cli',
+      [
+        {
+          sessionId: 'abc123',
+          cwd: '/work/proj',
+          title: 'Reported Title',
+          updatedAt: new Date(2000).toISOString(),
+        },
+      ],
+      existing,
+      new Map(),
+      {
+        identityNormalizers: {
+          'custom-cli': (raw) =>
+            raw.match(/session-([^.]+)\.log$/)?.[1] ?? undefined,
+        },
+      },
+    );
+
+    expect(plan.upserts).toHaveLength(1);
+    expect(plan.upserts[0]!.id).toBe(legacyId);
+    expect(plan.upserts[0]!.title).toBe('Custom Pinned');
+    expect(plan.upserts[0]!.engineRef.sessionId).toBe(
+      'legacy:/tmp/session-abc123.log',
+    );
   });
 });

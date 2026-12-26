@@ -87,6 +87,7 @@ export abstract class Engine implements EngineDescriptor {
   abstract readonly command: string;
   readonly args?: string[];
   readonly envs?: string[];
+  readonly knownDirectories?: string[];
   abstract readonly capabilities: EngineCapabilities;
 
   abstract start(): Promise<void>;

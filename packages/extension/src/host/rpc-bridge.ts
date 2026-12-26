@@ -20,6 +20,7 @@ import type {
 } from '@morse/protocol';
 import {
   RuntimeError,
+  listWorkspaceFiles,
   type ListSessionsFilter,
   type MorseRuntime,
 } from '@morse/runtime';
@@ -204,6 +205,14 @@ export class WebviewRpcBridge implements vscode.Disposable {
         return this.runtime.browseDirectories(
           typeof p['path'] === 'string' ? p['path'] : undefined,
         );
+      case 'workspace/files': {
+        const cwd =
+          typeof p['cwd'] === 'string' && p['cwd'].trim()
+            ? p['cwd'].trim()
+            : vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ??
+              process.cwd();
+        return listWorkspaceFiles(cwd, { fresh: Boolean(p['fresh']) });
+      }
       case 'sessions/list':
         return this.runtime.sessions.listSessions(p as ListSessionsFilter);
       case 'sessions/reconcile':

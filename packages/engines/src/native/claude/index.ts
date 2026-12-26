@@ -6,9 +6,10 @@ import type {
   EngineSessionListOptions,
   EngineSessionSummary,
 } from '@morse/core';
-import type { EngineQuota } from '@morse/protocol';
+import type { EngineQuota, EngineTuiAction } from '@morse/protocol';
 import {
   EngineNative,
+  resolveNativeCliCommand,
   type EngineConfigLocations,
   type EngineNativeContext,
 } from '../adapter.js';
@@ -62,11 +63,47 @@ export class ClaudeNative extends EngineNative {
     const trimmed = options?.instructions?.trim();
     const prompt = trimmed ? `/compact ${trimmed}` : '/compact';
     return runHeadlessCliCompact({
-      command: 'claude',
+      command: resolveNativeCliCommand(
+        context.command,
+        ['claude-agent-acp'],
+        'claude',
+      ),
       args: ['-r', sessionId, '-p', prompt],
       cwd,
       env: context.env,
     });
+  }
+
+  override getTuiActions(context: EngineNativeContext): EngineTuiAction[] {
+    const command = resolveNativeCliCommand(
+      context.command,
+      ['claude-agent-acp'],
+      'claude',
+    );
+    return [
+      {
+        id: 'interactive',
+        label: 'Claude Code TUI',
+        description: 'Open interactive Claude Code CLI in a modal',
+        command,
+      },
+      {
+        id: 'mcp',
+        label: 'Claude Code MCP',
+        description: 'Manage Claude Code MCP servers',
+        slashCommand: 'mcp',
+        command,
+        args: ['mcp'],
+      },
+      {
+        id: 'login',
+        label: 'Sign in to Claude Code',
+        description: 'Manage Claude Code authentication',
+        slashCommand: 'login',
+        command,
+        args: ['auth', 'login'],
+      },
+    ];
   }
 }
 

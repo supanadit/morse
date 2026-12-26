@@ -1,8 +1,9 @@
 import type { EngineEvent } from '@morse/core';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { writeMockNodeCli } from '../testing/mock-cli.js';
 import { AcpEngine, extractModels, extractModes } from './engine.js';
 import { AcpSession } from './session.js';
 import type { AcpSessionNewResult } from './types.js';
@@ -12,12 +13,11 @@ const tempDirs: string[] = [];
 async function createMockAcpServer(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'morse-acp-'));
   tempDirs.push(dir);
-  const scriptPath = join(dir, 'mock-acp.mjs');
 
-  await writeFile(
-    scriptPath,
-    `#!/usr/bin/env node
-import { createInterface } from 'node:readline';
+  return writeMockNodeCli(
+    dir,
+    'mock-acp',
+    `import { createInterface } from 'node:readline';
 
 const rl = createInterface({ input: process.stdin });
 rl.on('line', (line) => {
@@ -136,8 +136,6 @@ rl.on('line', (line) => {
 });
 `,
   );
-  await chmod(scriptPath, 0o755);
-  return scriptPath;
 }
 
 class MockAcpEngine extends AcpEngine {

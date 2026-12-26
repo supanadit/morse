@@ -21,6 +21,30 @@ const SNIFF_BYTES = 8 * 1024;
 /** Maximum flat file paths returned for search/quick-open indexing. */
 const MAX_INDEX_FILES = 5_000;
 
+/** TTL and cap for the workspace file/directory index cache. */
+const FILES_CACHE_TTL_MS = 30_000;
+const MAX_CACHED_WORKSPACES = 8;
+
+interface CachedFilesEntry {
+  listing: WorkspaceFilesListing;
+  at: number;
+}
+
+const workspaceFilesCache = new Map<string, CachedFilesEntry>();
+const workspaceFilesInFlight = new Map<string, Promise<WorkspaceFilesListing>>();
+
+/** Clears cached workspace file indexes (one root or all). */
+export function clearWorkspaceFilesCache(cwd?: string): void {
+  if (cwd === undefined) {
+    workspaceFilesCache.clear();
+    workspaceFilesInFlight.clear();
+    return;
+  }
+  const key = resolve(cwd);
+  workspaceFilesCache.delete(key);
+  workspaceFilesInFlight.delete(key);
+}
+
 /** Directories skipped during non-git fallback recursive file indexing. */
 const FALLBACK_SKIP_DIRS = new Set([
   '.git',
@@ -189,13 +213,49 @@ export async function listWorkspaceDir(
 }
 
 /**
- * Return a flat list of project-relative file paths for quick-open & search.
- * Uses `git ls-files` inside git repositories and falls back to a filtered walk.
+ * Return a flat list of project-relative file and directory paths for
+ * quick-open, `@mention` completion, and search.
+ * Uses `git ls-files` inside git repositories and falls back to a filtered walk,
+ * with a bounded LRU cache so repeated `@` triggers stay instantaneous.
  */
 export async function listWorkspaceFiles(
   cwd: string,
+  options: { fresh?: boolean } = {},
 ): Promise<WorkspaceFilesListing> {
   const root = await ensureWorkspaceRoot(cwd);
+  const now = Date.now();
+  const cached = workspaceFilesCache.get(root);
+  if (!options.fresh && cached && now - cached.at < FILES_CACHE_TTL_MS) {
+    workspaceFilesCache.delete(root);
+    workspaceFilesCache.set(root, cached);
+    return cached.listing;
+  }
+
+  const pending = workspaceFilesInFlight.get(root);
+  if (pending && !options.fresh) {
+    return pending;
+  }
+
+  const task = scanWorkspaceFiles(root)
+    .then((listing) => {
+      workspaceFilesCache.delete(root);
+      workspaceFilesCache.set(root, { listing, at: Date.now() });
+      while (workspaceFilesCache.size > MAX_CACHED_WORKSPACES) {
+        const oldest = workspaceFilesCache.keys().next().value;
+        if (oldest === undefined) break;
+        workspaceFilesCache.delete(oldest);
+      }
+      return listing;
+    })
+    .finally(() => {
+      workspaceFilesInFlight.delete(root);
+    });
+
+  workspaceFilesInFlight.set(root, task);
+  return task;
+}
+
+async function scanWorkspaceFiles(root: string): Promise<WorkspaceFilesListing> {
   const gitOutput = await gitText(
     ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
     root,
@@ -206,14 +266,18 @@ export async function listWorkspaceFiles(
       .map((item) => toPosixPath(item))
       .filter((item) => item.length > 0);
     const truncated = all.length > MAX_INDEX_FILES;
+    const files = truncated ? all.slice(0, MAX_INDEX_FILES) : all;
+    const directories = collectDirectoriesFromPaths(files);
     return {
       cwd: root,
-      files: truncated ? all.slice(0, MAX_INDEX_FILES) : all,
+      files,
+      directories,
       truncated,
     };
   }
 
   const files: string[] = [];
+  const dirSet = new Set<string>();
   let truncated = false;
   async function walk(dir: string): Promise<void> {
     if (files.length >= MAX_INDEX_FILES) {
@@ -233,7 +297,10 @@ export async function listWorkspaceFiles(
       }
       if (entry.isDirectory()) {
         if (!FALLBACK_SKIP_DIRS.has(entry.name)) {
-          await walk(join(dir, entry.name));
+          const full = join(dir, entry.name);
+          const rel = toPosixPath(relative(root, full));
+          if (rel) dirSet.add(rel);
+          await walk(full);
         }
       } else if (entry.isFile()) {
         files.push(toPosixPath(relative(root, join(dir, entry.name))));
@@ -242,7 +309,28 @@ export async function listWorkspaceFiles(
   }
   await walk(root);
   files.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
-  return { cwd: root, files, truncated };
+  for (const dir of collectDirectoriesFromPaths(files)) {
+    dirSet.add(dir);
+  }
+  const directories = [...dirSet].sort((a, b) =>
+    a.localeCompare(b, undefined, { sensitivity: 'base' }),
+  );
+  return { cwd: root, files, directories, truncated };
+}
+
+function collectDirectoriesFromPaths(paths: readonly string[]): string[] {
+  const dirs = new Set<string>();
+  for (const filePath of paths) {
+    let idx = filePath.indexOf('/');
+    while (idx !== -1) {
+      const dir = filePath.slice(0, idx);
+      if (dir) dirs.add(dir);
+      idx = filePath.indexOf('/', idx + 1);
+    }
+  }
+  return [...dirs].sort((a, b) =>
+    a.localeCompare(b, undefined, { sensitivity: 'base' }),
+  );
 }
 
 /** Run a read-only `git` command, returning stdout or `undefined` on error. */
