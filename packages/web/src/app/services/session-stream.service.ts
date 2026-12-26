@@ -1,9 +1,9 @@
 import { DestroyRef, Injectable, inject } from '@angular/core';
 import {
-  MorseApiService,
+  SessionApiService,
   type GlobalSessionEvent,
   type SessionStreamEvent,
-} from './morse-api.service';
+} from './session-api.service';
 import { VsCodeBridgeService } from './vscode-bridge.service';
 
 export interface SessionStreamCallbacks {
@@ -32,7 +32,7 @@ const SESSION_REFRESH_VISIBLE_MS = 5_000;
  */
 @Injectable({ providedIn: 'root' })
 export class SessionStreamService {
-  private readonly api = inject(MorseApiService);
+  private readonly api = inject(SessionApiService);
   private readonly vscode = inject(VsCodeBridgeService);
   private readonly destroyRef = inject(DestroyRef);
 

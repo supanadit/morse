@@ -24,7 +24,7 @@ import {
   of,
   switchMap,
 } from 'rxjs';
-import { MorseApiService } from '../../services/morse-api.service';
+import { EngineApiService } from '../../services/engine-api.service';
 
 export interface ProjectPickerOption {
   name: string;
@@ -43,7 +43,7 @@ export interface ProjectPickerOption {
   },
 })
 export class ProjectPicker implements OnInit {
-  private readonly api = inject(MorseApiService);
+  private readonly api = inject(EngineApiService);
 
   readonly projects = input<ProjectPickerOption[]>([]);
   readonly initialPath = input<string | undefined>(undefined);

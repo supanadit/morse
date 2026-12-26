@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { MorseApiService, type SessionStreamEvent } from './morse-api.service';
+import { SessionApiService, type SessionStreamEvent } from './session-api.service';
 import { SessionStreamService } from './session-stream.service';
 import { VsCodeBridgeService } from './vscode-bridge.service';
 
@@ -18,7 +18,7 @@ describe('SessionStreamService', () => {
 
     TestBed.configureTestingModule({
       providers: [
-        { provide: MorseApiService, useValue: apiMock },
+        { provide: SessionApiService, useValue: apiMock },
         { provide: VsCodeBridgeService, useValue: { isVsCode: false } },
       ],
     });

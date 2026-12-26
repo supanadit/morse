@@ -1,15 +1,9 @@
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type {
   CreateSessionRequest,
-  CreateTerminalRequest,
-  DirectoryListing,
   EditMessageRequest,
   EditMessageResponse,
-  EngineInfo,
-  EngineModelsResponse,
-  EngineQuota,
-  EngineTuiAction,
   EnqueuePromptRequest,
   ForkMessageRequest,
   ForkMessageResponse,
@@ -35,11 +29,7 @@ import type {
   SlashCommandOption,
   SwitchEngineRequest,
   SwitchEngineResponse,
-  TerminalSessionInfo,
-  TerminalStreamEvent,
-  WorkspaceFilesListing,
 } from '@morse/protocol';
-import { firstValueFrom } from 'rxjs';
 import { HostDialogService } from './host-dialog.service';
 import { HostTransportService, safeParseSse } from './host-transport.service';
 import { VsCodeBridgeService } from './vscode-bridge.service';
@@ -67,129 +57,10 @@ export type GlobalSessionEvent =
   | { type: 'turn/error'; sessionId: string; message: string };
 
 @Injectable({ providedIn: 'root' })
-export class MorseApiService {
-  private readonly http = inject(HttpClient);
+export class SessionApiService {
   private readonly vscode = inject(VsCodeBridgeService);
   private readonly transport = inject(HostTransportService);
   private readonly dialog = inject(HostDialogService);
-
-  listEngines(): Promise<EngineInfo[]> {
-    return this.transport.get<EngineInfo[]>('/api/engines', 'engines/list');
-  }
-
-  getEngineModels(id: string): Promise<EngineModelsResponse> {
-    return this.transport.get<EngineModelsResponse>(
-      `/api/engines/${id}/models`,
-      'engines/models',
-      { id },
-    );
-  }
-
-  getEngineQuota(id: string, refresh = false): Promise<EngineQuota | null> {
-    let params = new HttpParams();
-    if (refresh) params = params.set('refresh', 'true');
-    return this.transport.get<EngineQuota | null>(
-      `/api/engines/${id}/quota`,
-      'engines/quota',
-      { id, ...(refresh ? { refresh: true } : {}) },
-      params,
-    );
-  }
-
-  getEngineTuiActions(id: string): Promise<EngineTuiAction[]> {
-    return this.transport.get<EngineTuiAction[]>(
-      `/api/engines/${id}/tui-actions`,
-      'engines/tui-actions',
-      { id },
-    );
-  }
-
-  listWorkspaceFiles(
-    cwd: string,
-    fresh = false,
-  ): Promise<WorkspaceFilesListing> {
-    let params = new HttpParams().set('cwd', cwd);
-    if (fresh) params = params.set('fresh', '1');
-    return this.transport.get<WorkspaceFilesListing>(
-      '/api/workspace/files',
-      'workspace/files',
-      { cwd, ...(fresh ? { fresh: true } : {}) },
-      params,
-    );
-  }
-
-  openVsCodeTerminal(
-    engineId: string,
-    actionId: string,
-    cwd?: string,
-  ): Promise<{ opened: boolean }> {
-    return this.vscode.rpc<{ opened: boolean }>('terminals/open', {
-      engineId,
-      actionId,
-      ...(cwd ? { cwd } : {}),
-    });
-  }
-
-  createTerminal(request: CreateTerminalRequest): Promise<TerminalSessionInfo> {
-    return firstValueFrom(
-      this.http.post<TerminalSessionInfo>('/api/terminals', request),
-    );
-  }
-
-  sendTerminalInput(id: string, data: string): Promise<void> {
-    return firstValueFrom(
-      this.http.post<void>(`/api/terminals/${id}/input`, { data }),
-    );
-  }
-
-  resizeTerminal(id: string, cols: number, rows: number): Promise<void> {
-    return firstValueFrom(
-      this.http.post<void>(`/api/terminals/${id}/resize`, { cols, rows }),
-    );
-  }
-
-  closeTerminal(id: string): Promise<void> {
-    return firstValueFrom(this.http.delete<void>(`/api/terminals/${id}`));
-  }
-
-  subscribeTerminalEvents(
-    id: string,
-    onEvent: (event: TerminalStreamEvent) => void,
-    onError?: () => void,
-  ): () => void {
-    const source = new EventSource(`/api/terminals/${id}/events`);
-    source.addEventListener('data', (ev) => {
-      const payload = safeParseSse<TerminalStreamEvent>(ev);
-      if (payload?.type === 'data') {
-        onEvent(payload);
-      }
-    });
-    source.addEventListener('exit', (ev) => {
-      const payload = safeParseSse<TerminalStreamEvent>(ev);
-      if (payload?.type === 'exit') {
-        onEvent(payload);
-      }
-      source.close();
-    });
-    source.addEventListener('error', () => {
-      onError?.();
-    });
-    return () => {
-      source.close();
-    };
-  }
-
-  browseDirectories(path?: string): Promise<DirectoryListing> {
-    const trimmed = path?.trim() || undefined;
-    let params = new HttpParams();
-    if (trimmed) params = params.set('path', trimmed);
-    return this.transport.get<DirectoryListing>(
-      '/api/workspace/directories',
-      'workspace/directories',
-      { path: trimmed },
-      params,
-    );
-  }
 
   listSessions(filter?: {
     q?: string;
@@ -487,17 +358,11 @@ export class MorseApiService {
   deleteProject(
     cwd: string,
   ): Promise<{ deletedCount: number; deletedIds: string[] }> {
-    if (this.vscode.isVsCode) {
-      return this.vscode.rpc<{ deletedCount: number; deletedIds: string[] }>(
-        'sessions/deleteProject',
-        { cwd },
-      );
-    }
-    return firstValueFrom(
-      this.http.delete<{ deletedCount: number; deletedIds: string[] }>(
-        '/api/sessions/project',
-        { params: { cwd } },
-      ),
+    return this.transport.delete<{ deletedCount: number; deletedIds: string[] }>(
+      '/api/sessions/project',
+      'sessions/deleteProject',
+      { cwd },
+      new HttpParams().set('cwd', cwd),
     );
   }
 

@@ -4,7 +4,7 @@ import type {
   HostNotificationPayload,
 } from '@morse/protocol';
 import { readStorageBool, writeStorage } from '../utils/storage';
-import type { GlobalSessionEvent } from './morse-api.service';
+import type { GlobalSessionEvent } from './session-api.service';
 import { VsCodeBridgeService } from './vscode-bridge.service';
 
 export type NotificationKind = HostNotificationKind;

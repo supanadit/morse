@@ -25,17 +25,11 @@ import type {
   SlashCommandOption,
 } from '@morse/protocol';
 import { ComposerStateService } from '../../services/composer-state.service';
-import { MorseApiService } from '../../services/morse-api.service';
+import { WorkspaceApiService } from '../../services/workspace-api.service';
 import {
-  formatFileSize,
   readPromptAttachments,
   selectionToAttachment,
 } from '../../utils/file-attachments';
-import {
-  fileBaseName,
-  fileIconKind,
-  type FileIconKind,
-} from '../../utils/file-tree';
 import {
   applyMentionSelection,
   buildMentionEntries,
@@ -44,7 +38,7 @@ import {
   type MentionEntry,
   type MentionTrigger,
 } from '../../utils/mention-picker';
-import { isPathPin, pinRangeLabel, type CodePin } from '../../utils/pin';
+import type { CodePin } from '../../utils/pin';
 import type { PopoverAnchor } from '../../utils/popover-placement';
 import {
   formatWorkspaceMention,
@@ -53,12 +47,11 @@ import {
   type WorkspaceDragItem,
 } from '../../utils/workspace-drag';
 import { ContextUsage } from '../context-usage/context-usage';
-import { FileIcon } from '../file-icon/file-icon';
 import { MarkdownEditor } from '../markdown-editor/markdown-editor';
 import { MentionPicker } from '../mention-picker/mention-picker';
+import { ComposerAttachmentsBar } from './composer-attachments-bar';
 import { ComposerControlsSheet } from './composer-controls-sheet';
 import { QueuedPromptsPanel } from './queued-prompts-panel';
-import { NoteHoverDirective } from '../pin-annotation/note-hover.directive';
 import {
   UiDropdown,
   type DropdownOption,
@@ -131,10 +124,9 @@ const BUILTIN_SLASH_COMMANDS: readonly PaletteCommand[] = [
     FormsModule,
     UiDropdown,
     ContextUsage,
-    FileIcon,
-    NoteHoverDirective,
     MarkdownEditor,
     MentionPicker,
+    ComposerAttachmentsBar,
     ComposerControlsSheet,
     QueuedPromptsPanel,
   ],
@@ -151,7 +143,7 @@ const BUILTIN_SLASH_COMMANDS: readonly PaletteCommand[] = [
   },
 })
 export class ChatComposer {
-  private readonly api = inject(MorseApiService);
+  private readonly workspaceApi = inject(WorkspaceApiService);
   private readonly composerState = inject(ComposerStateService);
   private readonly hostRef = inject(ElementRef<HTMLElement>);
 
@@ -713,7 +705,7 @@ export class ChatComposer {
     const seq = ++this.mentionRequestSeq;
     this.mentionLoading.set(true);
     try {
-      const listing = await this.api.listWorkspaceFiles(cwd, fresh);
+      const listing = await this.workspaceApi.listFiles(cwd, fresh);
       if (seq !== this.mentionRequestSeq || this.workspaceCwd() !== cwd) {
         return;
       }
@@ -1239,71 +1231,6 @@ export class ChatComposer {
     this.dismissLiveSelection.emit();
   }
 
-  protected formatSelectionPath(selection: EditorSelectionPayload): string {
-    const raw = selection.relativePath || selection.filePath;
-    if (raw.length <= 28) return raw;
-    const parts = raw.split(/[\\/]/);
-    const tail = parts.at(-1) ?? raw;
-    return tail.length <= 26 ? `…/${tail}` : `…${tail.slice(-24)}`;
-  }
-
-  protected formatSelectionSpan(selection: EditorSelectionPayload): string {
-    return pinRangeLabel(selection);
-  }
-
-  protected formatPinName(pin: CodePin): string {
-    const base = fileBaseName(pin.path);
-    return pin.kind === 'dir' ? `${base}/` : base;
-  }
-
-  protected formatPinSpan(pin: CodePin): string {
-    return pinRangeLabel(pin);
-  }
-
-  protected isPathPinItem(pin: CodePin): boolean {
-    return isPathPin(pin);
-  }
-
-  protected pinIconKind(pin: CodePin): FileIconKind {
-    return fileIconKind(pin.path, pin.kind === 'dir');
-  }
-
-  protected pinTooltip(pin: CodePin): string {
-    if (pin.kind === 'dir') {
-      return `${pin.path}/ — Click to annotate directory`;
-    }
-    const span = this.formatPinSpan(pin);
-    if (span) {
-      return `${pin.path} (${span}) — Click to jump to file`;
-    }
-    return `${pin.path} — Click to open file`;
-  }
-
-  protected onPinChipClick(pin: CodePin, event: MouseEvent): void {
-    if (pin.kind === 'dir') {
-      this.onEditPinNote(pin, event);
-      return;
-    }
-    this.openPinFile.emit(pin);
-  }
-
-  protected onEditPinNote(pin: CodePin, event: MouseEvent): void {
-    event.stopPropagation();
-    const target = event.currentTarget as HTMLElement | null;
-    const rect = target?.getBoundingClientRect();
-    this.editPinNote.emit({
-      pin,
-      anchor: rect
-        ? {
-            top: rect.top,
-            left: rect.left,
-            width: rect.width,
-            height: rect.height,
-          }
-        : { top: event.clientY, left: event.clientX, width: 0, height: 0 },
-    });
-  }
-
   seedDraft(
     text: string,
     attachments?: PromptAttachment[],
@@ -1344,23 +1271,6 @@ export class ChatComposer {
     }
     this.editorRef()?.focus();
   }
-
-  protected isImage(att: PromptAttachment): boolean {
-    return att.mimeType.startsWith('image/') && Boolean(att.dataUrl);
-  }
-
-  protected openImagePreview(att: PromptAttachment): void {
-    if (!att.dataUrl || !att.mimeType.startsWith('image/')) return;
-    this.previewImage.emit({ src: att.dataUrl, name: att.name });
-  }
-
-  protected attachmentIcon(att: PromptAttachment): string {
-    if (att.mimeType.startsWith('audio/')) return '🎵';
-    if (att.mimeType.startsWith('video/')) return '🎬';
-    return '📎';
-  }
-
-  protected readonly formatSize = formatFileSize;
 
   private async addFiles(files: File[]): Promise<void> {
     const { added, notices } = await readPromptAttachments(files);

@@ -245,124 +245,18 @@
       </div>
 
       @if (attachments().length > 0 || liveSelection() || pinnedCodes().length > 0) {
-        <ul class="attachments">
-          @for (pin of pinnedCodes(); track pin.id) {
-            <li
-              class="chip chip-pinned-code"
-              [class.chip-pinned-path]="isPathPinItem(pin)"
-              [appNoteHover]="pin.note"
-            >
-              <button
-                type="button"
-                class="chip-live-body"
-                [title]="pinTooltip(pin)"
-                (click)="onPinChipClick(pin, $event)"
-              >
-                @if (isPathPinItem(pin)) {
-                  <app-file-icon class="chip-file-icon" [kind]="pinIconKind(pin)" />
-                } @else {
-                  <span class="chip-pin-dot" aria-hidden="true"></span>
-                }
-                <span class="chip-name">{{ formatPinName(pin) }}</span>
-                @if (formatPinSpan(pin); as span) {
-                  <span class="chip-pin-span">{{ span }}</span>
-                }
-              </button>
-              <button
-                type="button"
-                class="chip-pin-note-btn"
-                [class.has-note]="!!pin.note"
-                [title]="pin.note ? 'Edit annotation' : 'Add annotation'"
-                [attr.aria-label]="
-                  (pin.note ? 'Edit annotation for ' : 'Add annotation for ') +
-                  formatPinName(pin)
-                "
-                (click)="onEditPinNote(pin, $event)"
-              >
-                ✎
-              </button>
-              <button
-                type="button"
-                class="chip-remove"
-                [title]="'Remove pin ' + formatPinName(pin)"
-                [attr.aria-label]="'Remove pin ' + formatPinName(pin)"
-                (click)="removePin.emit(pin.id)"
-              >
-                ×
-              </button>
-            </li>
-          }
-          @if (liveSelection(); as sel) {
-            <li
-              class="chip chip-live-selection"
-              [title]="sel.relativePath + ' (' + formatSelectionSpan(sel) + ') — Click to pin, or send directly to include'"
-            >
-              <button
-                type="button"
-                class="chip-live-body"
-                (click)="pinLiveSelection()"
-              >
-                <svg
-                  class="chip-live-icon"
-                  viewBox="0 0 16 16"
-                  width="12"
-                  height="12"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.4"
-                  aria-hidden="true"
-                >
-                  <rect x="2" y="2" width="8" height="8" rx="1.2" />
-                  <path d="M6 10v3a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-3" />
-                </svg>
-                <span class="chip-name">{{ formatSelectionPath(sel) }}</span>
-                <span class="chip-live-span">{{ formatSelectionSpan(sel) }}</span>
-              </button>
-              <button
-                type="button"
-                class="chip-remove"
-                title="Dismiss selection preview"
-                aria-label="Dismiss selection preview"
-                (click)="dismissLiveSelection.emit()"
-              >
-                ×
-              </button>
-            </li>
-          }
-          @for (att of attachments(); track att.id) {
-            <li class="chip">
-              @if (isImage(att)) {
-                <button
-                  type="button"
-                  class="chip-preview-btn"
-                  title="Preview image"
-                  (click)="openImagePreview(att)"
-                >
-                  <img [src]="att.dataUrl" [alt]="att.name" class="chip-thumb" />
-                </button>
-              } @else {
-                <span class="chip-icon" aria-hidden="true">{{ attachmentIcon(att) }}</span>
-              }
-              <span
-                class="chip-name"
-                [class.clickable]="isImage(att)"
-                [title]="isImage(att) ? 'Click to preview ' + att.name : att.name"
-                (click)="openImagePreview(att)"
-              >{{ att.name }}</span>
-              @if (att.size > 0) {
-                <span class="chip-size">{{ formatSize(att.size) }}</span>
-              }
-              <button
-                type="button"
-                class="chip-remove"
-                [attr.aria-label]="'Remove ' + att.name"
-                (click)="removeAttachment(att.id)"
-              >
-                ×
-              </button>
-            </li>
-          }
-        </ul>
+        <app-composer-attachments-bar
+          [pinnedCodes]="pinnedCodes()"
+          [liveSelection]="liveSelection()"
+          [attachments]="attachments()"
+          (pinLiveSelection)="pinLiveSelection()"
+          (dismissLiveSelection)="dismissLiveSelection.emit()"
+          (removePin)="removePin.emit($event)"
+          (openPinFile)="openPinFile.emit($event)"
+          (editPinNote)="editPinNote.emit($event)"
+          (removeAttachment)="removeAttachment($event)"
+          (previewImage)="previewImage.emit($event)"
+        />
       }
 
       @if (composerNotice(); as notice) {

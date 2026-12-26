@@ -22,6 +22,7 @@ import type {
   WorkspaceSearchResponse,
 } from '@morse/protocol';
 import { firstValueFrom } from 'rxjs';
+import { HostTransportService } from './host-transport.service';
 
 /**
  * Thin HTTP client for workspace filesystem and git endpoints exposed by
@@ -30,6 +31,7 @@ import { firstValueFrom } from 'rxjs';
 @Injectable({ providedIn: 'root' })
 export class WorkspaceApiService {
   private readonly http = inject(HttpClient);
+  private readonly transport = inject(HostTransportService);
 
   listDir(cwd: string, path = ''): Promise<WorkspaceDirListing> {
     let params = new HttpParams().set('cwd', cwd);
@@ -46,8 +48,11 @@ export class WorkspaceApiService {
     if (fresh) {
       params = params.set('fresh', '1');
     }
-    return firstValueFrom(
-      this.http.get<WorkspaceFilesListing>('/api/workspace/files', { params }),
+    return this.transport.get<WorkspaceFilesListing>(
+      '/api/workspace/files',
+      'workspace/files',
+      { cwd, ...(fresh ? { fresh: true } : {}) },
+      params,
     );
   }
 

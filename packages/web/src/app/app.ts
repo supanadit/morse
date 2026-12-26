@@ -92,14 +92,21 @@ import {
   ComposerStateService,
   type SessionComposerControls,
 } from './services/composer-state.service';
+import { EngineCatalogService } from './services/engine-catalog.service';
 import { GitPanelService } from './services/git-panel.service';
 import { GitReposService } from './services/git-repos.service';
 import {
-  MorseApiService,
+  SessionApiService,
   type GlobalSessionEvent,
   type SessionStreamEvent,
-} from './services/morse-api.service';
+} from './services/session-api.service';
+import { TerminalApiService } from './services/terminal-api.service';
 import { SessionStreamService } from './services/session-stream.service';
+import {
+  DRAFT_TAB_PREFIX,
+  SessionTabsService,
+  type DraftTabMeta,
+} from './services/session-tabs.service';
 import {
   FILE_TAB_PREFIX,
   WorkspaceTabsService,
@@ -171,23 +178,13 @@ import {
   type ShortcutHelpGroup,
   type ShortcutHelpRow,
 } from './components/shortcuts-help-modal/shortcuts-help-modal';
-import {
-  SwitchEngineModal,
-  type SwitchEngineModalState,
-} from './components/switch-engine-modal/switch-engine-modal';
+import { SwitchEngineModal } from './components/switch-engine-modal/switch-engine-modal';
+import { SwitchEngineFlowService } from './services/switch-engine-flow.service';
+import { buildPaletteItems } from './utils/command-palette-items';
 
 const MESSAGE_PAGE_SIZE = 30;
-const STORAGE_OPEN_TABS_KEY = 'morse.v2.openTabs';
-const STORAGE_ACTIVE_TAB_KEY = 'morse.v2.activeTabId';
-const STORAGE_DRAFT_TABS_KEY = 'morse.v2.draftTabs';
-const DRAFT_TAB_PREFIX = 'draft:';
 const PENDING_SESSION_PREFIX = 'pending:';
 const OPTIMISTIC_USER_PREFIX = 'optimistic-user-';
-
-interface DraftTabMeta {
-  cwd?: string;
-  engineId?: string;
-}
 
 interface SessionScrollSnapshot {
   scrollTop: number;
@@ -238,7 +235,9 @@ export type OpenTab = SessionTabItem;
   },
 })
 export class App implements OnInit, OnDestroy {
-  private readonly api = inject(MorseApiService);
+  private readonly api = inject(SessionApiService);
+  private readonly engineCatalog = inject(EngineCatalogService);
+  private readonly terminalApi = inject(TerminalApiService);
   private readonly sanitizer = inject(DomSanitizer);
   private readonly vscode = inject(VsCodeBridgeService);
   private readonly shortcuts = inject(ShortcutService);
@@ -250,12 +249,10 @@ export class App implements OnInit, OnDestroy {
   protected readonly gitPanel = inject(GitPanelService);
   protected readonly layout = inject(WorkbenchLayoutService);
   private readonly sessionStream = inject(SessionStreamService);
+  private readonly sessionTabs = inject(SessionTabsService);
+  private readonly switchEngineFlow = inject(SwitchEngineFlowService);
   protected readonly gitRepos = inject(GitReposService);
   private readonly composerState = inject(ComposerStateService);
-  private readonly engineCatalogDefaults = new Map<
-    string,
-    SessionComposerControls
-  >();
   private selectSessionSeq = 0;
   private readonly vscodeDisposables: Array<() => void> = [];
   private readonly pendingPromptStarts = new Set<string>();
@@ -266,7 +263,6 @@ export class App implements OnInit, OnDestroy {
   >();
   private scrollRafId: number | null = null;
   private userScrolledAway = false;
-  private modelLoadSeq = 0;
 
   private readonly transcriptRef =
     viewChild<ElementRef<HTMLElement>>('transcriptEl');
@@ -508,23 +504,19 @@ export class App implements OnInit, OnDestroy {
   protected readonly gitLogHeight = this.layout.gitLogHeight;
   protected readonly gitLogMaximized = this.layout.gitLogMaximized;
   protected readonly resizingGitLog = this.layout.resizingGitLog;
-  protected readonly engines = signal<EngineInfo[]>([]);
-  protected readonly loadingEngines = signal(true);
-  protected readonly loadingModels = signal(false);
-  protected readonly selectedEngineId = signal<string | null>(null);
-  private readonly engineCatalogForId = signal<string | null>(null);
-  protected readonly engineModels = signal<ModelOption[]>([]);
-  protected readonly engineModes = signal<ModelOption[]>([]);
-  protected readonly engineThinkingLevels = signal<ModelOption[]>([]);
-  protected readonly engineCommands = signal<SlashCommandOption[]>([]);
-  protected readonly engineQuotaById = signal<ReadonlyMap<string, EngineQuota>>(
-    new Map(),
-  );
-  protected readonly quotaLoading = signal(false);
-  protected readonly quotaError = signal<string | null>(null);
-  protected readonly tuiActionsByEngine = signal<
-    ReadonlyMap<string, EngineTuiAction[]>
-  >(new Map());
+  protected readonly engines = this.engineCatalog.engines;
+  protected readonly loadingEngines = this.engineCatalog.loadingEngines;
+  protected readonly loadingModels = this.engineCatalog.loadingModels;
+  protected readonly selectedEngineId = this.engineCatalog.selectedEngineId;
+  protected readonly engineModels = this.engineCatalog.engineModels;
+  protected readonly engineModes = this.engineCatalog.engineModes;
+  protected readonly engineThinkingLevels =
+    this.engineCatalog.engineThinkingLevels;
+  protected readonly engineCommands = this.engineCatalog.engineCommands;
+  protected readonly engineQuotaById = this.engineCatalog.engineQuotaById;
+  protected readonly quotaLoading = this.engineCatalog.quotaLoading;
+  protected readonly quotaError = this.engineCatalog.quotaError;
+  protected readonly tuiActionsByEngine = this.engineCatalog.tuiActionsByEngine;
   protected readonly activeTuiModal = signal<{
     engineId: string;
     actionId: string;
@@ -546,9 +538,9 @@ export class App implements OnInit, OnDestroy {
   });
 
   protected readonly sessions = signal<SessionSummary[]>([]);
-  protected readonly openTabIds = signal<string[]>([]);
-  protected readonly draftTabs = signal<Record<string, DraftTabMeta>>({});
-  protected readonly activeTabId = signal<string | null>(null);
+  protected readonly openTabIds = this.sessionTabs.openTabIds;
+  protected readonly draftTabs = this.sessionTabs.draftTabs;
+  protected readonly activeTabId = this.sessionTabs.activeTabId;
   protected readonly activeSession = signal<SessionDetail | null>(null);
   protected readonly selectedCwd = signal<string | undefined>(undefined);
   protected readonly loadingSession = signal(false);
@@ -690,7 +682,7 @@ export class App implements OnInit, OnDestroy {
     }
     const targetEngine = active?.engineId ?? this.selectedEngineId();
     if (
-      this.engineCatalogForId() === targetEngine &&
+      this.engineCatalog.engineCatalogForId() === targetEngine &&
       this.engineModels().length
     ) {
       return this.engineModels();
@@ -706,7 +698,7 @@ export class App implements OnInit, OnDestroy {
       return active.commands;
     }
     const targetEngine = active?.engineId ?? this.selectedEngineId();
-    if (this.engineCatalogForId() === targetEngine) {
+    if (this.engineCatalog.engineCatalogForId() === targetEngine) {
       return this.engineCommands();
     }
     return [];
@@ -719,13 +711,10 @@ export class App implements OnInit, OnDestroy {
   protected readonly previewingImage = signal<ImagePreviewItem | null>(null);
   protected readonly previewingPin = signal<ParsedPinChip | null>(null);
   protected readonly compactConfirm = signal<CompactConfirmRequest | null>(null);
-  protected readonly switchEngineModal = signal<SwitchEngineModalState | null>(
-    null,
-  );
+  protected readonly switchEngineModal = this.switchEngineFlow.modal;
   protected readonly availableSwitchEngines = computed(() =>
     this.engines().filter((e) => e.available),
   );
-  private switchPrepareSeq = 0;
   protected readonly paletteOpen = signal(false);
   protected readonly paletteInitialQuery = signal('');
   protected readonly findInFilesOpen = signal(false);
@@ -805,7 +794,9 @@ export class App implements OnInit, OnDestroy {
       }));
     }
     const targetEngine = active?.engineId ?? this.selectedEngineId();
-    return this.engineCatalogForId() === targetEngine ? this.engineModes() : [];
+    return this.engineCatalog.engineCatalogForId() === targetEngine
+      ? this.engineModes()
+      : [];
   });
   protected readonly selectedMode = signal<string | undefined>(undefined);
 
@@ -815,7 +806,7 @@ export class App implements OnInit, OnDestroy {
       return active.thinkingLevels.map((t) => ({ id: t.id, label: t.name }));
     }
     const targetEngine = active?.engineId ?? this.selectedEngineId();
-    return this.engineCatalogForId() === targetEngine
+    return this.engineCatalog.engineCatalogForId() === targetEngine
       ? this.engineThinkingLevels()
       : [];
   });
@@ -968,297 +959,62 @@ export class App implements OnInit, OnDestroy {
   });
 
   protected readonly paletteItems = computed<PaletteItem[]>(() => {
-    const items: PaletteItem[] = [];
-    const availability = this.shortcuts.available();
-
-    // 1. Shortcut-backed commands (same source of truth as the `?` help dialog)
-    for (const spec of SHORTCUTS) {
-      if (
-        !isManagedShortcut(spec) ||
-        spec.id === 'command.palette' ||
-        availability.get(spec.id) !== true
-      ) {
-        continue;
-      }
-      items.push({
-        id: `command:${spec.id}`,
-        kind: 'command',
-        label: spec.label,
-        description: spec.detail,
-        badge: spec.group.toLowerCase(),
-        icon: '›',
-        shortcut: bindingLabel(spec.binding),
-        keywords: spec.id,
-        run: () => {
-          this.shortcuts.run(spec.id);
-        },
-      });
-    }
-
-    // 2. Shell actions without dedicated keybindings
-    for (const action of this.activeTuiActions()) {
-      items.push({
-        id: `command:tui.${action.id}`,
-        kind: 'command',
-        label: action.label,
-        description: action.description,
-        badge: 'tui',
-        icon: '>_',
-        keywords: `tui terminal ${action.id} ${action.slashCommand ?? ''} ${action.command}`,
-        run: () => this.openTuiAction(action),
-      });
-    }
-    if (!this.isEmbeddedTab()) {
-      const open = this.sidebarOpen();
-      items.push({
-        id: 'command:sidebar.toggle',
-        kind: 'command',
-        label: open ? 'Hide sidebar' : 'Show sidebar',
-        description: 'Toggle the sessions sidebar',
-        badge: 'view',
-        icon: '›',
-        keywords: 'sidebar panel toggle',
-        run: () => this.toggleSidebar(),
-      });
-    }
-    if (this.showWebChrome() && this.hasWorkspaceContext()) {
-      items.push({
-        id: 'command:explorer.toggle',
-        kind: 'command',
-        label: this.filesPanelOpen()
-          ? 'Hide Files sidebar'
-          : 'Show Files sidebar',
-        description: 'Browse and search workspace files',
-        badge: 'files',
-        icon: '›',
-        keywords: 'explorer files tree right sidebar panel browse code',
-        run: () => this.toggleFilesPanel(),
-      });
-      items.push({
-        id: 'command:git.toggle',
-        kind: 'command',
-        label: this.gitPanelOpen() ? 'Hide Git sidebar' : 'Show Git sidebar',
-        description:
-          'Stage, unstage, commit, and switch or create Git branches',
-        badge: 'git',
-        icon: '⎇',
-        keywords:
-          'git stage unstage commit branch checkout right sidebar panel',
-        run: () => this.toggleGitPanel(),
-      });
-      items.push({
-        id: 'command:git-log.toggle',
-        kind: 'command',
-        label: this.gitLogOpen() ? 'Hide Git Log panel' : 'Show Git Log panel',
-        description:
-          'Browse commit graph, branch history, and commit file diffs',
-        badge: 'git',
-        icon: '⎇',
-        keywords: 'git log history graph commits branches bottom panel',
-        run: () => this.toggleGitLog(),
-      });
-      items.push({
-        id: 'command:git-worktrees.open',
-        kind: 'command',
-        label: 'Show Git Worktrees',
-        description: 'List, add, lock, prune, or open linked git worktrees',
-        badge: 'git',
-        icon: '⎇',
-        keywords: 'git worktree worktrees branch checkout folder bottom panel',
-        run: () => this.openGitDrawerTab('worktrees'),
-      });
-    }
-    if (!this.reconciling()) {
-      items.push({
-        id: 'command:sessions.reconcile',
-        kind: 'command',
-        label: 'Reconcile sessions',
-        description: 'Rescan session histories across installed engines',
-        badge: 'session',
-        icon: '↻',
-        keywords: 'refresh sync reload sessions',
-        run: () => void this.onReconcileSessions(),
-      });
-    }
+    const cwd = this.activeWorkspaceCwd();
     const notificationsEnabled = this.notifications.enabled();
-    items.push({
-      id: 'command:notifications.toggle',
-      kind: 'command',
-      label: notificationsEnabled
-        ? 'Turn off notifications'
-        : 'Turn on notifications',
-      description: notificationsEnabled
-        ? 'Mute in-app and browser turn alerts'
-        : 'Alert when a session finishes or needs input',
-      badge: 'notify',
-      icon: '›',
-      keywords: 'notifications alerts mute toast',
-      run: () => this.notifications.setEnabled(!notificationsEnabled),
+    return buildPaletteItems({
+      shortcutAvailability: this.shortcuts.available(),
+      runShortcut: (id) => this.shortcuts.run(id),
+      tuiActions: this.activeTuiActions(),
+      openTuiAction: (action) => this.openTuiAction(action),
+      isEmbeddedTab: this.isEmbeddedTab(),
+      sidebarOpen: this.sidebarOpen(),
+      toggleSidebar: () => this.toggleSidebar(),
+      showWebChrome: this.showWebChrome(),
+      hasWorkspaceContext: this.hasWorkspaceContext(),
+      filesPanelOpen: this.filesPanelOpen(),
+      toggleFilesPanel: () => this.toggleFilesPanel(),
+      gitPanelOpen: this.gitPanelOpen(),
+      toggleGitPanel: () => this.toggleGitPanel(),
+      gitLogOpen: this.gitLogOpen(),
+      toggleGitLog: () => this.toggleGitLog(),
+      openGitWorktrees: () => this.openGitDrawerTab('worktrees'),
+      reconciling: this.reconciling(),
+      reconcileSessions: () => void this.onReconcileSessions(),
+      notificationsEnabled,
+      toggleNotifications: () =>
+        this.notifications.setEnabled(!notificationsEnabled),
+      canEnableBrowserNotifications:
+        !this.vscode.isVsCode &&
+        notificationsEnabled &&
+        this.notifications.secureContext() &&
+        this.notifications.permission() === 'default',
+      requestBrowserNotifications: () =>
+        void this.notifications.requestBrowserPermission(),
+      sendTestNotification: () => this.notifications.sendTestNotification(),
+      activeWorkspaceCwd: cwd,
+      workspaceFiles: cwd ? this.workspaceTabs.filesFor(cwd) : [],
+      openWorkspaceFile: (fileCwd, filePath) =>
+        this.openWorkspaceFile(fileCwd, filePath),
+      activeTabId: this.activeTabId(),
+      openTabs: this.openTabs(),
+      selectTab: (id) => this.onSelectTab(id),
+      engines: this.engines(),
+      currentSessionId: this.activeSession()?.id,
+      sessions: this.sessions(),
+      selectSession: (id) => void this.onSelectSession(id),
+      projects: this.projectPickerOptions(),
+      newSessionInProject: (projectCwd) => this.onNewSession(projectCwd),
+      controlsReady: !this.composerDisabled() && !this.loadingModels(),
+      models: this.models(),
+      selectedModel: this.selectedModel(),
+      selectModel: (id) => void this.onModelChange(id),
+      modes: this.modes(),
+      selectedMode: this.selectedMode(),
+      selectMode: (id) => void this.onModeChange(id),
+      thinkingLevels: this.thinkingLevels(),
+      selectedThinking: this.selectedThinking(),
+      selectThinking: (id) => void this.onThinkingChange(id),
     });
-    if (
-      !this.vscode.isVsCode &&
-      notificationsEnabled &&
-      this.notifications.secureContext() &&
-      this.notifications.permission() === 'default'
-    ) {
-      items.push({
-        id: 'command:notifications.enableBrowser',
-        kind: 'command',
-        label: 'Enable browser notifications',
-        description: 'Ask the browser for native desktop notification permission',
-        badge: 'notify',
-        icon: '›',
-        keywords: 'notifications permission desktop browser allow',
-        run: () => void this.notifications.requestBrowserPermission(),
-      });
-    }
-    if (notificationsEnabled) {
-      items.push({
-        id: 'command:notifications.test',
-        kind: 'command',
-        label: 'Send test notification',
-        description: 'Preview how alerts appear in this browser',
-        badge: 'notify',
-        icon: '›',
-        keywords: 'notifications test alert',
-        run: () => this.notifications.sendTestNotification(),
-      });
-
-      const cwd = this.activeWorkspaceCwd();
-      if (cwd) {
-        for (const filePath of this.workspaceTabs.filesFor(cwd).slice(0, 500)) {
-          items.push({
-            id: `file:${filePath}`,
-            kind: 'file',
-            label: fileBaseName(filePath),
-            description: fileDirName(filePath) || undefined,
-            badge: 'file',
-            icon: '▸',
-            keywords: filePath,
-            run: () => this.openWorkspaceFile(cwd, filePath),
-          });
-        }
-      }
-    }
-
-    // 3. Open tabs (web workbench)
-    if (this.showWebChrome()) {
-      const activeId = this.activeTabId();
-      for (const tab of this.openTabs()) {
-        items.push({
-          id: `tab:${tab.id}`,
-          kind: 'tab',
-          label: tab.title || 'New session',
-          description: tab.isDraft ? 'Draft tab' : tab.engineId || undefined,
-          badge: tab.streaming
-            ? 'running'
-            : tab.isDraft
-              ? 'draft'
-              : tab.id === activeId
-                ? 'active'
-                : undefined,
-          icon: tab.id === activeId ? '✓' : '▸',
-          active: tab.id === activeId,
-          keywords: `tab ${tab.engineId}`,
-          run: () => this.onSelectTab(tab.id),
-        });
-      }
-    }
-
-    // 4. All loaded sessions (already sorted most-recent-first)
-    const engineNames = new Map(this.engines().map((e) => [e.id, e.name]));
-    const currentSessionId = this.activeSession()?.id;
-    for (const session of this.sessions()) {
-      const engineName = engineNames.get(session.engineId) ?? session.engineId;
-      items.push({
-        id: `session:${session.id}`,
-        kind: 'session',
-        label: session.title || 'New session',
-        description: normalizeDisplayCwd(session.cwd),
-        badge: session.streaming ? 'running' : engineName,
-        icon: session.id === currentSessionId ? '✓' : '▸',
-        active: session.id === currentSessionId,
-        keywords: `${session.cwd} ${session.engineId} ${engineName}`,
-        run: () => void this.onSelectSession(session.id),
-      });
-    }
-
-    // 5. Projects (starts a new session in that directory)
-    for (const project of this.projectPickerOptions()) {
-      items.push({
-        id: `project:${project.path}`,
-        kind: 'project',
-        label: project.name,
-        description: project.path,
-        badge: `${project.sessionCount}`,
-        icon: '⌂',
-        keywords: `new session project folder ${project.path}`,
-        run: () => this.onNewSession(project.path),
-      });
-    }
-
-    // 6. Active composer controls (model, mode, thinking)
-    const controlsReady = !this.composerDisabled() && !this.loadingModels();
-    if (controlsReady) {
-      const modelList = this.models();
-      const hasRealModels =
-        modelList.length > 1 ||
-        (modelList.length === 1 && modelList[0]?.id !== 'default');
-      if (hasRealModels) {
-        const currentModel = this.selectedModel();
-        for (const model of modelList) {
-          const isCurrent = model.id === currentModel;
-          items.push({
-            id: `model:${model.id}`,
-            kind: 'model',
-            label: model.label,
-            description: model.contextWindow
-              ? `context ${formatCompactTokenCount(model.contextWindow)}`
-              : model.description,
-            badge: model.provider,
-            icon: isCurrent ? '✓' : '◆',
-            active: isCurrent,
-            keywords: `model ${model.id} ${model.provider ?? ''}`,
-            run: () => void this.onModelChange(model.id),
-          });
-        }
-      }
-
-      const currentMode = this.selectedMode();
-      for (const mode of this.modes()) {
-        const isCurrent = mode.id === currentMode;
-        items.push({
-          id: `mode:${mode.id}`,
-          kind: 'mode',
-          label: mode.label,
-          description: mode.description,
-          badge: isCurrent ? 'active' : 'mode',
-          icon: isCurrent ? '✓' : '◇',
-          active: isCurrent,
-          keywords: `mode ${mode.id}`,
-          run: () => void this.onModeChange(mode.id),
-        });
-      }
-
-      const currentThinking = this.selectedThinking();
-      for (const level of this.thinkingLevels()) {
-        const isCurrent = level.id === currentThinking;
-        items.push({
-          id: `thinking:${level.id}`,
-          kind: 'thinking',
-          label: level.label,
-          description: isCurrent
-            ? 'Current thinking level'
-            : 'Set thinking level',
-          icon: isCurrent ? '✓' : '○',
-          active: isCurrent,
-          keywords: `thinking reasoning level ${level.id}`,
-          run: () => void this.onThinkingChange(level.id),
-        });
-      }
-    }
-
-    return items;
   });
 
   /** The keys help, grouped and labelled from the same catalog the keys use. */
@@ -1779,136 +1535,40 @@ export class App implements OnInit, OnDestroy {
       return;
     }
     this.errorMessage.set(null);
-    this.switchEngineModal.set({
-      sessionId: active.id,
-      fromEngineId: active.engineId,
-      targetEngineId,
-      contextMode: 'auto',
-      instructions: '',
-      preparing: false,
-      switching: false,
-      prepared: null,
-      summaryDraft: '',
-      error: null,
-    });
-    void this.runPrepareSwitchEngine();
+    this.switchEngineFlow.open(active.id, active.engineId, targetEngineId);
   }
 
   protected closeSwitchEngineModal(): void {
-    const modal = this.switchEngineModal();
-    if (modal?.switching) return;
-    this.switchPrepareSeq += 1;
-    this.switchEngineModal.set(null);
+    this.switchEngineFlow.close();
   }
 
   protected onSwitchContextModeSelect(mode: SwitchEngineContextMode): void {
-    const current = this.switchEngineModal();
-    if (!current || current.switching) return;
-    this.switchEngineModal.set({
-      ...current,
-      contextMode: mode,
-      error: null,
-    });
-    void this.runPrepareSwitchEngine();
+    this.switchEngineFlow.setContextMode(mode);
   }
 
   protected onSwitchInstructionsChange(value: string): void {
-    this.switchEngineModal.update((m) =>
-      m ? { ...m, instructions: value } : null,
-    );
+    this.switchEngineFlow.setInstructions(value);
   }
 
   protected onSwitchSummaryDraftChange(value: string): void {
-    this.switchEngineModal.update((m) =>
-      m ? { ...m, summaryDraft: value } : null,
-    );
+    this.switchEngineFlow.setSummaryDraft(value);
   }
 
-  protected async runPrepareSwitchEngine(): Promise<void> {
-    const current = this.switchEngineModal();
-    if (!current || current.switching) return;
-    const seq = ++this.switchPrepareSeq;
-    this.switchEngineModal.update((m) =>
-      m ? { ...m, preparing: true, error: null } : null,
-    );
-    try {
-      const prepared = await this.api.prepareSwitchEngine(current.sessionId, {
-        targetEngineId: current.targetEngineId,
-        contextMode: current.contextMode,
-        ...(current.instructions.trim()
-          ? { instructions: current.instructions.trim() }
-          : {}),
-      });
-      if (this.switchPrepareSeq !== seq) return;
-      this.switchEngineModal.update((m) =>
-        m
-          ? {
-              ...m,
-              preparing: false,
-              prepared,
-              summaryDraft: prepared.summary,
-              error: null,
-            }
-          : null,
-      );
-    } catch (error) {
-      if (this.switchPrepareSeq !== seq) return;
-      this.switchEngineModal.update((m) =>
-        m
-          ? {
-              ...m,
-              preparing: false,
-              error: extractApiErrorMessage(
-                error,
-                'Failed to prepare handoff summary',
-              ),
-            }
-          : null,
-      );
-    }
+  protected runPrepareSwitchEngine(): Promise<void> {
+    return this.switchEngineFlow.prepare();
   }
 
-  protected async confirmSwitchEngine(): Promise<void> {
-    const modal = this.switchEngineModal();
-    if (!modal || modal.preparing || modal.switching) return;
-    this.switchEngineModal.update((m) =>
-      m ? { ...m, switching: true, error: null } : null,
-    );
-    try {
-      const tier: SessionHandoffTier =
-        modal.contextMode === 'none' || !modal.summaryDraft.trim()
-          ? 'none'
-          : (modal.prepared?.tier ?? 'transcript-digest');
-      const res = await this.api.switchEngine(modal.sessionId, {
-        targetEngineId: modal.targetEngineId,
-        summary: modal.summaryDraft,
-        tier,
-        ...(modal.prepared?.fallbackReason
-          ? { fallbackReason: modal.prepared.fallbackReason }
-          : {}),
-      });
-      this.switchEngineModal.set(null);
-
-      // Update active session state and composer controls for the new engine.
-      this.activeSession.set(res.session);
-      this.selectedEngineId.set(res.session.engineId);
-      this.selectedModel.set(res.session.currentModelId ?? 'default');
-      this.selectedMode.set(res.session.currentModeId);
-      this.selectedThinking.set(res.session.currentThinkingLevel);
-      this.upsertSessionSummary(res.session);
-      void this.loadEngineModels(res.session.engineId);
+  protected confirmSwitchEngine(): Promise<void> {
+    return this.switchEngineFlow.confirm((session) => {
+      this.activeSession.set(session);
+      this.selectedEngineId.set(session.engineId);
+      this.selectedModel.set(session.currentModelId ?? 'default');
+      this.selectedMode.set(session.currentModeId);
+      this.selectedThinking.set(session.currentThinkingLevel);
+      this.upsertSessionSummary(session);
+      void this.loadEngineModels(session.engineId);
       this.scrollTranscriptToBottom();
-    } catch (error) {
-      this.switchEngineModal.update((m) =>
-        m
-          ? {
-              ...m,
-              switching: false,
-              error: extractApiErrorMessage(error, 'Failed to switch engine'),
-            }
-          : null,
-      );
-    }
+    });
   }
 
   protected async onReconcileSessions(): Promise<void> {
@@ -2017,7 +1677,7 @@ export class App implements OnInit, OnDestroy {
       if (
         !detail.models?.length ||
         (!detail.commands?.length &&
-          this.engineCatalogForId() !== detail.engineId)
+          this.engineCatalog.engineCatalogForId() !== detail.engineId)
       ) {
         void this.loadEngineModels(detail.engineId);
       }
@@ -2036,30 +1696,11 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected onCloseTab(id: string): void {
-    const tabs = this.openTabIds();
-    const idx = tabs.indexOf(id);
-    if (idx < 0) {
-      return;
-    }
-    const nextTabs = tabs.filter((tabId) => tabId !== id);
-    this.setOpenTabIds(nextTabs);
-    if (isFileTabId(id)) {
-      this.workspaceTabs.closeTab(id);
-    } else if (id.startsWith(DRAFT_TAB_PREFIX)) {
-      this.workspaceTabs.closeSessionChips(id);
-      this.codePins.clearSession(id);
-      this.composerState.deleteSession(id);
-      const nextDrafts = { ...this.draftTabs() };
-      delete nextDrafts[id];
-      this.setDraftTabs(nextDrafts);
-    } else {
-      this.workspaceTabs.closeSessionChips(id);
-      this.codePins.clearSession(id);
-      this.sessionScrollPositions.delete(id);
-    }
-
-    if (this.activeTabId() === id) {
-      const fallbackId = nextTabs[Math.min(idx, nextTabs.length - 1)];
+    const { closedActive, fallbackId } = this.sessionTabs.closeTab(
+      id,
+      (sessionId) => this.sessionScrollPositions.delete(sessionId),
+    );
+    if (closedActive) {
       if (fallbackId) {
         this.onSelectTab(fallbackId);
       } else {
@@ -2069,79 +1710,24 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected onCloseOtherTabs(id: string): void {
-    const tabs = this.openTabIds();
-    if (!tabs.includes(id)) return;
-    for (const tabId of tabs) {
-      if (tabId !== id && tabId.startsWith(DRAFT_TAB_PREFIX)) {
-        this.composerState.deleteSession(tabId);
-      }
-    }
-    this.setOpenTabIds([id]);
-    const nextDrafts: Record<string, DraftTabMeta> = {};
-    if (id.startsWith(DRAFT_TAB_PREFIX) && this.draftTabs()[id]) {
-      nextDrafts[id] = this.draftTabs()[id]!;
-    }
-    this.setDraftTabs(nextDrafts);
-    if (this.activeTabId() !== id) {
+    if (this.sessionTabs.closeOtherTabs(id)) {
       this.onSelectTab(id);
     }
   }
 
   protected onCloseTabsToRight(id: string): void {
-    const tabs = this.openTabIds();
-    const idx = tabs.indexOf(id);
-    if (idx < 0 || idx === tabs.length - 1) return;
-    const nextTabs = tabs.slice(0, idx + 1);
-    const keepSet = new Set(nextTabs);
-    for (const tabId of tabs) {
-      if (!keepSet.has(tabId) && tabId.startsWith(DRAFT_TAB_PREFIX)) {
-        this.composerState.deleteSession(tabId);
-      }
-    }
-    this.setOpenTabIds(nextTabs);
-    const nextDrafts: Record<string, DraftTabMeta> = {};
-    for (const [k, v] of Object.entries(this.draftTabs())) {
-      if (keepSet.has(k)) nextDrafts[k] = v;
-    }
-    this.setDraftTabs(nextDrafts);
-    const activeId = this.activeTabId();
-    if (activeId && !keepSet.has(activeId)) {
+    if (this.sessionTabs.closeTabsToRight(id)) {
       this.onSelectTab(id);
     }
   }
 
   protected onCloseAllTabs(): void {
-    for (const id of this.openTabIds()) {
-      if (isFileTabId(id)) {
-        this.workspaceTabs.closeTab(id);
-      } else {
-        this.workspaceTabs.closeSessionChips(id);
-        this.codePins.clearSession(id);
-        if (id.startsWith(DRAFT_TAB_PREFIX)) {
-          this.composerState.deleteSession(id);
-        }
-      }
-    }
-    this.setOpenTabIds([]);
-    this.setDraftTabs({});
+    this.sessionTabs.closeAllTabs();
     this.clearActiveView();
   }
 
   protected onReorderTabs(event: TabReorderEvent): void {
-    const tabs = [...this.openTabIds()];
-    if (
-      event.fromIndex < 0 ||
-      event.fromIndex >= tabs.length ||
-      event.toIndex < 0 ||
-      event.toIndex >= tabs.length ||
-      event.fromIndex === event.toIndex
-    ) {
-      return;
-    }
-    const [moved] = tabs.splice(event.fromIndex, 1);
-    if (!moved) return;
-    tabs.splice(event.toIndex, 0, moved);
-    this.setOpenTabIds(tabs);
+    this.sessionTabs.reorderTabs(event.fromIndex, event.toIndex);
   }
 
   protected async onDeleteSession(id: string): Promise<void> {
@@ -2883,36 +2469,7 @@ export class App implements OnInit, OnDestroy {
     if (!engineId || this.activeEngineCapabilities()?.quota !== true) {
       return;
     }
-    if (this.quotaLoading()) {
-      return;
-    }
-    if (!refresh) {
-      const existing = this.engineQuotaById().get(engineId);
-      if (existing) {
-        const ageMs = Date.now() - Date.parse(existing.fetchedAt);
-        if (Number.isFinite(ageMs) && ageMs < 60_000) {
-          return;
-        }
-      }
-    }
-    this.quotaLoading.set(true);
-    this.quotaError.set(null);
-    try {
-      const quota = await this.api.getEngineQuota(engineId, refresh);
-      if (quota) {
-        this.engineQuotaById.update((prev) => {
-          const next = new Map(prev);
-          next.set(engineId, quota);
-          return next;
-        });
-      }
-    } catch (error) {
-      this.quotaError.set(
-        extractApiErrorMessage(error, 'Failed to load quota'),
-      );
-    } finally {
-      this.quotaLoading.set(false);
-    }
+    await this.engineCatalog.loadEngineQuota(engineId, refresh);
   }
 
   protected openTuiAction(action: EngineTuiAction): void {
@@ -2922,7 +2479,7 @@ export class App implements OnInit, OnDestroy {
     }
     const cwd = this.activeSession()?.cwd ?? this.selectedCwd();
     if (this.vscode.isVsCode) {
-      void this.api.openVsCodeTerminal(engineId, action.id, cwd).catch((err) => {
+      void this.terminalApi.openVsCodeTerminal(engineId, action.id, cwd).catch((err) => {
         this.errorMessage.set(
           extractApiErrorMessage(err, 'Failed to open terminal'),
         );
@@ -2963,17 +2520,8 @@ export class App implements OnInit, OnDestroy {
     this.codePins.removePin(pinId);
   }
 
-  private async loadEngineTuiActions(engineId: string): Promise<void> {
-    try {
-      const actions = await this.api.getEngineTuiActions(engineId);
-      this.tuiActionsByEngine.update((prev) => {
-        const next = new Map(prev);
-        next.set(engineId, actions);
-        return next;
-      });
-    } catch {
-      // Non-fatal: simply omit TUI actions if lookup fails
-    }
+  private loadEngineTuiActions(engineId: string): Promise<void> {
+    return this.engineCatalog.loadEngineTuiActions(engineId);
   }
 
   protected openCommandPalette(initialQuery = ''): void {
@@ -3329,10 +2877,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected formatEngineName(engineId: string | undefined): string {
-    if (!engineId) return '';
-    const hit = this.engines().find((e) => e.id === engineId);
-    if (hit?.name) return hit.name;
-    return engineId.charAt(0).toUpperCase() + engineId.slice(1);
+    return this.engineCatalog.formatEngineName(engineId);
   }
 
   protected formatMessageEngineLabel(message: SessionMessage): string | null {
@@ -3343,32 +2888,16 @@ export class App implements OnInit, OnDestroy {
   protected formatMessageModelLabel(message: SessionMessage): string | null {
     const activeEngineId = this.activeSession()?.engineId;
     const sameEngine = !message.engineId || message.engineId === activeEngineId;
-    const rawId = message.model;
-    if (rawId) {
-      if (sameEngine) {
-        const hit = this.models().find(
-          (m) => m.id === rawId || m.id.endsWith(`/${rawId}`),
-        );
-        if (hit) return hit.label;
-      }
-      const slash = rawId.indexOf('/');
-      return slash >= 0 ? rawId.slice(slash + 1) : rawId;
-    }
-    if (sameEngine) {
-      const activeModel = this.selectedModel();
-      if (activeModel && activeModel !== 'default') {
-        const hit = this.models().find((m) => m.id === activeModel);
-        if (hit) return hit.label;
-      }
-    }
-    return null;
+    return this.engineCatalog.formatModelLabel(
+      message.model,
+      this.selectedModel(),
+      this.models(),
+      sameEngine,
+    );
   }
 
   protected formatThinkingLabel(level: string | undefined): string | null {
-    if (!level) return null;
-    const hit = this.thinkingLevels().find((t) => t.id === level);
-    if (hit) return hit.label;
-    return level.charAt(0).toUpperCase() + level.slice(1);
+    return this.engineCatalog.formatThinkingLabel(level, this.thinkingLevels());
   }
 
   protected formatMessageMetaTooltip(message: SessionMessage): string {
@@ -3599,133 +3128,35 @@ export class App implements OnInit, OnDestroy {
   }
 
   private promoteDraftTab(draftId: string, sessionId: string): void {
-    this.workspaceTabs.rekeySession(draftId, sessionId);
-    this.codePins.rekeySession(draftId, sessionId);
-    this.composerState.rekeySession(draftId, sessionId);
-    const tabs = this.openTabIds();
-    const replaced = tabs.map((t) => (t === draftId ? sessionId : t));
-    this.setOpenTabIds([...new Set(replaced)]);
-    const nextDrafts = { ...this.draftTabs() };
-    delete nextDrafts[draftId];
-    this.setDraftTabs(nextDrafts);
+    this.sessionTabs.promoteDraftTab(draftId, sessionId);
   }
 
   private setDraftTabs(drafts: Record<string, DraftTabMeta>): void {
-    this.draftTabs.set(drafts);
-    try {
-      globalThis.localStorage?.setItem(
-        STORAGE_DRAFT_TABS_KEY,
-        JSON.stringify(drafts),
-      );
-    } catch {
-      // Ignore storage errors
-    }
+    this.sessionTabs.setDraftTabs(drafts);
   }
 
   private ensureTabOpen(id: string): void {
-    const current = this.openTabIds();
-    if (!current.includes(id)) {
-      this.setOpenTabIds([...current, id]);
-    }
+    this.sessionTabs.ensureTabOpen(id);
   }
 
   private setOpenTabIds(ids: string[]): void {
-    this.openTabIds.set(ids);
-    try {
-      const persistable = ids.filter(
-        (id) => !id.startsWith(FILE_TAB_PREFIX) && !isMentionTabId(id),
-      );
-      globalThis.localStorage?.setItem(
-        STORAGE_OPEN_TABS_KEY,
-        JSON.stringify(persistable),
-      );
-    } catch {
-      // Ignore storage quota or private-mode errors
-    }
+    this.sessionTabs.setOpenTabIds(ids);
   }
 
   private persistActiveTab(id: string | null): void {
-    try {
-      if (id) {
-        globalThis.localStorage?.setItem(STORAGE_ACTIVE_TAB_KEY, id);
-      } else {
-        globalThis.localStorage?.removeItem(STORAGE_ACTIVE_TAB_KEY);
-      }
-    } catch {
-      // Ignore storage quota or private-mode errors
-    }
+    this.sessionTabs.persistActiveTab(id);
   }
 
   private async restorePersistedTabs(): Promise<void> {
-    try {
-      const rawTabs = globalThis.localStorage?.getItem(STORAGE_OPEN_TABS_KEY);
-      const rawDrafts = globalThis.localStorage?.getItem(STORAGE_DRAFT_TABS_KEY);
-      const savedActive = globalThis.localStorage?.getItem(STORAGE_ACTIVE_TAB_KEY);
-      if (!rawTabs) return;
-      const parsed = JSON.parse(rawTabs) as unknown;
-      if (!Array.isArray(parsed)) return;
-
-      let parsedDrafts: Record<string, DraftTabMeta> = {};
-      if (rawDrafts) {
-        const d = JSON.parse(rawDrafts) as unknown;
-        if (d && typeof d === 'object' && !Array.isArray(d)) {
-          parsedDrafts = d as Record<string, DraftTabMeta>;
-        }
-      }
-
-      const knownIds = new Set(this.sessions().map((s) => s.id));
-      const validIds = parsed.filter(
-        (item): item is string =>
-          typeof item === 'string' &&
-          (item.startsWith(DRAFT_TAB_PREFIX) || knownIds.has(item)),
-      );
-      const deduped = [...new Set(validIds)];
-      const keepDrafts: Record<string, DraftTabMeta> = {};
-      for (const id of deduped) {
-        if (id.startsWith(DRAFT_TAB_PREFIX)) {
-          keepDrafts[id] = parsedDrafts[id] ?? {};
-        }
-      }
-      this.setDraftTabs(keepDrafts);
-      this.setOpenTabIds(deduped);
-
-      const targetId =
-        savedActive && deduped.includes(savedActive)
-          ? savedActive
-          : deduped[0];
-      if (targetId) {
-        if (targetId.startsWith(DRAFT_TAB_PREFIX)) {
-          this.activateDraftTab(targetId);
-        } else {
-          await this.onSelectSession(targetId);
-        }
-      }
-    } catch {
-      // Ignore corrupted localStorage entries
-    }
-  }
-
-  private resolveSelectedControlId(
-    options: readonly { id: string }[],
-    ...candidates: Array<string | undefined>
-  ): string | undefined {
-    for (const id of candidates) {
-      if (id && options.some((option) => option.id === id)) {
-        return id;
+    const knownIds = new Set(this.sessions().map((s) => s.id));
+    const targetId = this.sessionTabs.restorePersistedTabs(knownIds);
+    if (targetId) {
+      if (targetId.startsWith(DRAFT_TAB_PREFIX)) {
+        this.activateDraftTab(targetId);
+      } else {
+        await this.onSelectSession(targetId);
       }
     }
-    return options[0]?.id;
-  }
-
-  private controlOptionsForSession(
-    detailOptions: readonly { id: string }[] | undefined,
-    catalogOptions: readonly { id: string }[],
-    engineId: string,
-  ): readonly { id: string }[] {
-    if (detailOptions?.length) {
-      return detailOptions;
-    }
-    return this.engineCatalogForId() === engineId ? catalogOptions : [];
   }
 
   private syncSelectedModel(detail: SessionDetail): void {
@@ -3738,157 +3169,38 @@ export class App implements OnInit, OnDestroy {
     detail: SessionDetail | null | undefined,
   ): void {
     const saved = this.composerState.getControls(scopeId);
-    const defaults = engineId
-      ? this.engineCatalogDefaults.get(engineId)
-      : undefined;
+    const resolved = this.engineCatalog.resolveControlsForScope(
+      engineId,
+      detail,
+      saved,
+    );
+    this.selectedModel.set(resolved.modelId);
+    this.selectedMode.set(resolved.modeId);
+    this.selectedThinking.set(resolved.thinkingLevel);
+  }
 
-    const modelOptions = this.controlOptionsForSession(
-      detail?.models,
-      this.engineModels(),
-      engineId ?? '',
-    );
-    this.selectedModel.set(
-      this.resolveSelectedControlId(
-        modelOptions,
-        saved?.modelId,
-        detail?.currentModelId,
-        defaults?.modelId,
-      ) ?? 'default',
-    );
-
-    const modeOptions = this.controlOptionsForSession(
-      detail?.modes,
-      this.engineModes(),
-      engineId ?? '',
-    );
-    this.selectedMode.set(
-      this.resolveSelectedControlId(
-        modeOptions,
-        saved?.modeId,
-        detail?.currentModeId,
-        defaults?.modeId,
-      ),
-    );
-
-    const thinkingOptions = this.controlOptionsForSession(
-      detail?.thinkingLevels,
-      this.engineThinkingLevels(),
-      engineId ?? '',
-    );
-    this.selectedThinking.set(
-      this.resolveSelectedControlId(
-        thinkingOptions,
-        saved?.thinkingLevel,
-        detail?.currentThinkingLevel,
-        defaults?.thinkingLevel,
-      ),
+  private loadEngines(): Promise<string | undefined> {
+    return this.engineCatalog.loadEngines(
+      this.vscode.context.defaultEngine,
+      (chosen) => {
+        void this.loadEngineModels(chosen);
+      },
     );
   }
 
-  private async loadEngines(): Promise<void> {
-    this.loadingEngines.set(true);
-    try {
-      const list = await this.api.listEngines();
-      this.engines.set(list);
-      const preferredId = this.vscode.context.defaultEngine;
-      const preferred = preferredId
-        ? list.find((e) => e.available && e.id === preferredId)
-        : undefined;
-      const firstAvailable = preferred ?? list.find((e) => e.available);
-      if (firstAvailable && !this.selectedEngineId()) {
-        this.selectedEngineId.set(firstAvailable.id);
-        void this.loadEngineModels(firstAvailable.id);
-      }
-    } catch {
-      this.engines.set([]);
-    } finally {
-      this.loadingEngines.set(false);
-    }
-  }
-
-  private async loadEngineModels(engineId: string): Promise<void> {
-    if (
-      this.engineCatalogForId() === engineId &&
-      this.engineModels().length > 0
-    ) {
-      this.loadingModels.set(false);
-      const active = this.activeSession();
-      const targetEngine = active?.engineId ?? this.selectedEngineId();
-      if (targetEngine === engineId) {
-        this.syncControlsForScope(this.contextSessionId(), engineId, active);
-      }
-      return;
-    }
-
-    const seq = ++this.modelLoadSeq;
-    this.loadingModels.set(true);
-    if (this.engineCatalogForId() !== engineId) {
-      this.engineCatalogForId.set(null);
-      this.engineModels.set([]);
-      this.engineModes.set([]);
-      this.engineThinkingLevels.set([]);
-      this.engineCommands.set([]);
-    }
-    try {
-      const response = await this.api.getEngineModels(engineId);
-      if (seq !== this.modelLoadSeq) {
-        return;
-      }
-      this.engineCatalogForId.set(engineId);
-      this.engineCatalogDefaults.set(engineId, {
-        ...(response.currentModelId ? { modelId: response.currentModelId } : {}),
-        ...(response.currentModeId ? { modeId: response.currentModeId } : {}),
-        ...(response.currentThinkingLevel
-          ? { thinkingLevel: response.currentThinkingLevel }
-          : {}),
-      });
-      const options = response.models.map((m) => ({
-        id: m.id,
-        label: m.name,
-        provider: m.provider,
-        description: m.description,
-        contextWindow: m.contextWindow,
-        outputLimit: m.outputLimit,
-        capabilities: m.capabilities,
-      }));
-      this.engineModels.set(options);
-
-      const modeOpts = (response.modes ?? []).map((m) => ({
-        id: m.id,
-        label: m.name,
-        description: m.description,
-      }));
-      this.engineModes.set(modeOpts);
-
-      const thinkingOpts = (response.thinkingLevels ?? []).map((t) => ({
-        id: t.id,
-        label: t.name,
-      }));
-      this.engineThinkingLevels.set(thinkingOpts);
-      this.engineCommands.set(response.commands ?? []);
-
-      const active = this.activeSession();
-      const targetEngine = active?.engineId ?? this.selectedEngineId();
-      if (targetEngine === engineId) {
-        this.syncControlsForScope(this.contextSessionId(), engineId, active);
-      }
-    } catch (error) {
-      if (seq !== this.modelLoadSeq) {
-        return;
-      }
-      this.engineCatalogForId.set(null);
-      this.engineModels.set([]);
-      this.engineModes.set([]);
-      this.engineThinkingLevels.set([]);
-      this.engineCommands.set([]);
-      this.errorMessage.set(
-        extractApiErrorMessage(error, 'Failed to load engine models'),
-      );
-    } finally {
-      if (seq === this.modelLoadSeq) {
-        this.loadingModels.set(false);
-      }
-    }
+  private loadEngineModels(engineId: string): Promise<void> {
+    return this.engineCatalog.loadEngineModels(engineId, {
+      onLoaded: () => {
+        const active = this.activeSession();
+        const targetEngine = active?.engineId ?? this.selectedEngineId();
+        if (targetEngine === engineId) {
+          this.syncControlsForScope(this.contextSessionId(), engineId, active);
+        }
+      },
+      onError: (message) => {
+        this.errorMessage.set(message);
+      },
+    });
   }
 
   protected openNotificationSession(sessionId: string): void {

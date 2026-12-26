@@ -12,7 +12,7 @@ import {
 } from '@angular/core';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
-import { MorseApiService } from '../../services/morse-api.service';
+import { TerminalApiService } from '../../services/terminal-api.service';
 
 @Component({
   selector: 'app-tui-modal',
@@ -22,7 +22,7 @@ import { MorseApiService } from '../../services/morse-api.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class TuiModal implements OnDestroy {
-  private readonly api = inject(MorseApiService);
+  private readonly api = inject(TerminalApiService);
 
   readonly engineId = input.required<string>();
   readonly actionId = input.required<string>();

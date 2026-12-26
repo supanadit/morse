@@ -6,11 +6,12 @@ import type {
   SessionSummary,
 } from '@morse/protocol';
 import { App } from './app';
+import { EngineApiService } from './services/engine-api.service';
 import {
-  MorseApiService,
+  SessionApiService,
   type GlobalSessionEvent,
   type SessionStreamEvent,
-} from './services/morse-api.service';
+} from './services/session-api.service';
 import { WorkspaceApiService } from './services/workspace-api.service';
 import { CODE_VIEWER_LOADER } from './components/code-viewer/code-viewer-loader';
 import { WORKSPACE_ITEM_MIME } from './utils/workspace-drag';
@@ -108,7 +109,7 @@ describe('App', () => {
       imports: [App],
       providers: [
         {
-          provide: MorseApiService,
+          provide: EngineApiService,
           useValue: {
             listEngines: async () => mockEngines,
             getEngineModels: async () => ({
@@ -119,6 +120,11 @@ describe('App', () => {
               thinkingLevels: mockDetail.thinkingLevels ?? [],
               currentThinkingLevel: mockDetail.currentThinkingLevel,
             }),
+          },
+        },
+        {
+          provide: SessionApiService,
+          useValue: {
             listSessions: async () => mockSessions,
             getSession: async (id: string) =>
               id.startsWith('sess-bg-')
@@ -345,7 +351,7 @@ describe('App', () => {
   });
 
   it('preselects a valid default when the engine reports an unknown current model or mode', async () => {
-    const api = TestBed.inject(MorseApiService) as unknown as {
+    const api = TestBed.inject(EngineApiService) as unknown as {
       getEngineModels: () => Promise<EngineModelsResponse>;
     };
     api.getEngineModels = async () => ({
@@ -383,7 +389,7 @@ describe('App', () => {
     await Promise.resolve();
     fixture.detectChanges();
 
-    const api = TestBed.inject(MorseApiService) as unknown as {
+    const api = TestBed.inject(SessionApiService) as unknown as {
       getSession: (id: string) => Promise<SessionDetail>;
     };
     api.getSession = async (id: string) => ({
@@ -608,7 +614,7 @@ describe('App', () => {
   });
 
   it('shows re-authentication error above composer when getEngineModels fails with auth error', async () => {
-    const api = TestBed.inject(MorseApiService);
+    const api = TestBed.inject(EngineApiService);
     api.getEngineModels = async () => {
       throw {
         status: 401,
@@ -632,7 +638,7 @@ describe('App', () => {
   });
 
   it('shows whole-screen startup overlay until initial sessions and tabs finish loading', async () => {
-    const api = TestBed.inject(MorseApiService);
+    const api = TestBed.inject(SessionApiService);
     let resolveSessions!: (value: SessionSummary[]) => void;
     api.listSessions = () =>
       new Promise<SessionSummary[]>((resolve) => {
@@ -694,7 +700,7 @@ describe('App', () => {
   });
 
   it('opens and closes image lightbox when clicking a transcript image thumbnail', async () => {
-    const api = TestBed.inject(MorseApiService);
+    const api = TestBed.inject(SessionApiService);
     api.getSession = async () => ({
       ...mockDetail,
       messages: [
@@ -743,7 +749,7 @@ describe('App', () => {
   });
 
   it('renders attached_pin blocks as chips with a detail modal and clean user text', async () => {
-    const api = TestBed.inject(MorseApiService);
+    const api = TestBed.inject(SessionApiService);
     api.getSession = async () => ({
       id: 'sess-1',
       engineId: 'claude',
@@ -808,7 +814,7 @@ describe('App', () => {
   });
 
   it('shows Deleting... feedback on sidebar session while deleteSession is in flight', async () => {
-    const api = TestBed.inject(MorseApiService);
+    const api = TestBed.inject(SessionApiService);
     let resolveDelete!: () => void;
     api.deleteSession = () =>
       new Promise<void>((resolve) => {
@@ -844,7 +850,7 @@ describe('App', () => {
   });
 
   it('renders edit, fork, and copy buttons on user messages and supports inline edit and fork', async () => {
-    const api = TestBed.inject(MorseApiService);
+    const api = TestBed.inject(SessionApiService);
     const editCalls: Array<{ id: string; messageId: string; text: string }> =
       [];
     const forkCalls: Array<{ id: string; messageId: string }> = [];
@@ -1520,7 +1526,7 @@ describe('App', () => {
   });
 
   it('shows engine label in assistant response footer and supports switching engine with confirmation modal', async () => {
-    const api = TestBed.inject(MorseApiService) as unknown as {
+    const api = TestBed.inject(SessionApiService) as unknown as {
       getSession: (id: string) => Promise<SessionDetail>;
     };
     api.getSession = async () => ({
@@ -1586,7 +1592,7 @@ describe('App', () => {
   });
 
   it('recovers active tab running state from session/activity and sessions/reconciled events', async () => {
-    const api = TestBed.inject(MorseApiService) as unknown as {
+    const api = TestBed.inject(SessionApiService) as unknown as {
       getSession: (id: string) => Promise<SessionDetail>;
     };
     let returnStreaming = false;

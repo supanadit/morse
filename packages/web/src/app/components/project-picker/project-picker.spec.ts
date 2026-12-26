@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { MorseApiService } from '../../services/morse-api.service';
+import { EngineApiService } from '../../services/engine-api.service';
 import { ProjectPicker } from './project-picker';
 
 describe('ProjectPicker', () => {
@@ -20,7 +20,7 @@ describe('ProjectPicker', () => {
       imports: [ProjectPicker],
       providers: [
         {
-          provide: MorseApiService,
+          provide: EngineApiService,
           useValue: { browseDirectories: browseDirectoriesMock },
         },
       ],
