@@ -1,15 +1,26 @@
 <section
   class="interaction-card"
+  [class.is-elicitation]="interaction().kind === 'elicitation'"
   role="dialog"
   aria-live="polite"
   [attr.aria-label]="interaction().title"
 >
   <header class="ic-head">
     <div class="ic-title-wrap">
-      <span class="ic-badge" [class.question]="interaction().kind === 'elicitation'">
+      <span
+        class="ic-badge"
+        [class.question]="interaction().kind === 'elicitation'"
+      >
         {{ interaction().kind === 'permission' ? 'Approval' : 'Question' }}
       </span>
-      <span class="ic-title">{{ interaction().title }}</span>
+      @if (headerTitle(); as title) {
+        <span class="ic-title">{{ title }}</span>
+      }
+      @if (isMultiStep()) {
+        <span class="ic-progress-pill" aria-live="polite">
+          {{ answeredCount() }}/{{ steps().length }} answered
+        </span>
+      }
       @if (pendingCount() > 1) {
         <span class="ic-queue-count">+{{ pendingCount() - 1 }}</span>
       }
@@ -26,7 +37,7 @@
     </button>
   </header>
 
-  @if (interaction().description; as desc) {
+  @if (headerDescription(); as desc) {
     <p class="ic-desc">{{ desc }}</p>
   }
 
@@ -59,48 +70,77 @@
       }
     </div>
   } @else {
-    <div class="ic-fields">
-      @for (field of interaction().fields ?? []; track field.name) {
-        <div class="ic-field">
-          <div class="ic-field-label">
-            <span>{{ field.title }}</span>
-            @if (field.required) {
-              <span class="ic-required" aria-hidden="true">*</span>
-            }
-          </div>
-          @if (field.description) {
-            <p class="ic-field-desc">{{ field.description }}</p>
+    @if (isMultiStep()) {
+      <div class="ic-stepper-wrap">
+        <nav
+          class="ic-stepper"
+          role="tablist"
+          aria-label="Questions"
+        >
+          @for (step of steps(); track step.primary.name; let i = $index) {
+            <button
+              type="button"
+              class="ic-step-pill"
+              role="tab"
+              [class.active]="i === clampedStepIndex()"
+              [class.answered]="isStepAnswered(step)"
+              [class.missing]="step.primary.required && !isStepAnswered(step)"
+              [attr.aria-selected]="i === clampedStepIndex()"
+              [title]="stepTooltip(step, i)"
+              [disabled]="busy()"
+              (click)="goToStep(i)"
+            >
+              <span class="ic-step-num" aria-hidden="true">
+                @if (isStepAnswered(step)) {
+                  ✓
+                } @else {
+                  {{ i + 1 }}
+                }
+              </span>
+              <span class="ic-step-name">{{ step.primary.title }}</span>
+            </button>
           }
+        </nav>
+        <div class="ic-progress-track" aria-hidden="true">
+          <div
+            class="ic-progress-fill"
+            [style.width.%]="progressPercent()"
+          ></div>
+        </div>
+      </div>
+    }
 
-          @if (field.options?.length && !field.multiple) {
-            <div class="ic-options">
-              @for (opt of field.options; track opt.value) {
-                <button
-                  type="button"
-                  class="ic-option"
-                  [class.selected]="isSingleSelected(field, opt.value)"
-                  [disabled]="busy()"
-                  (click)="onSelectSingle(field, opt.value)"
-                >
-                  <span class="ic-option-label">{{ opt.label }}</span>
-                  @if (opt.description) {
-                    <span class="ic-option-desc">{{ opt.description }}</span>
-                  }
-                </button>
+    @if (activeStep(); as step) {
+      <div class="ic-body" role="tabpanel">
+        <div class="ic-field">
+          <div class="ic-field-head">
+            <div class="ic-field-label">
+              <span>{{ step.primary.title }}</span>
+              @if (step.primary.required) {
+                <span class="ic-required" aria-hidden="true">*</span>
               }
             </div>
-          } @else if (field.options?.length && field.multiple) {
-            <div class="ic-options multi">
-              @for (opt of field.options; track opt.value) {
+            @if (step.primary.options?.length && step.primary.multiple) {
+              <span class="ic-field-hint">Select multiple</span>
+            }
+          </div>
+
+          @if (step.primary.description) {
+            <p class="ic-field-desc">{{ step.primary.description }}</p>
+          }
+
+          @if (step.primary.options?.length && !step.primary.multiple) {
+            <div class="ic-options">
+              @for (opt of step.primary.options; track opt.value; let optIdx = $index) {
                 <button
                   type="button"
                   class="ic-option"
-                  [class.selected]="isMultiSelected(field, opt.value)"
+                  [class.selected]="isSingleSelected(step.primary, opt.value)"
                   [disabled]="busy()"
-                  (click)="onToggleMulti(field, opt.value)"
+                  (click)="onSelectSingle(step, opt.value)"
                 >
-                  <span class="ic-check" aria-hidden="true">
-                    {{ isMultiSelected(field, opt.value) ? '✓' : '' }}
+                  <span class="ic-radio" aria-hidden="true">
+                    <span class="ic-radio-dot"></span>
                   </span>
                   <span class="ic-option-body">
                     <span class="ic-option-label">{{ opt.label }}</span>
@@ -108,62 +148,205 @@
                       <span class="ic-option-desc">{{ opt.description }}</span>
                     }
                   </span>
+                  <span class="ic-option-index" aria-hidden="true">
+                    {{ optIdx + 1 }}
+                  </span>
                 </button>
               }
+
+              @if (step.otherField; as other) {
+                <label
+                  class="ic-option ic-other-option"
+                  [class.selected]="isOtherActive(step)"
+                  (click)="onActivateOther(step)"
+                >
+                  <span class="ic-radio" aria-hidden="true">
+                    <span class="ic-radio-dot"></span>
+                  </span>
+                  <span class="ic-option-body">
+                    <span class="ic-option-label">Other</span>
+                    <textarea
+                      class="ic-other-input"
+                      rows="1"
+                      [value]="stringValue(other)"
+                      [disabled]="busy()"
+                      [placeholder]="other.description || 'Type your own answer... (Shift+Enter for new line)'"
+                      (focus)="onActivateOther(step); onTextareaResize($event)"
+                      (input)="onOtherTextInput(step, $event)"
+                      (keydown)="onTextareaKeydown($event)"
+                    ></textarea>
+                  </span>
+                </label>
+              }
             </div>
-          } @else if (field.type === 'boolean') {
+          } @else if (step.primary.options?.length && step.primary.multiple) {
+            <div class="ic-options multi">
+              @for (opt of step.primary.options; track opt.value; let optIdx = $index) {
+                <button
+                  type="button"
+                  class="ic-option"
+                  [class.selected]="isMultiSelected(step.primary, opt.value)"
+                  [disabled]="busy()"
+                  (click)="onToggleMulti(step.primary, opt.value)"
+                >
+                  <span class="ic-check" aria-hidden="true">
+                    {{ isMultiSelected(step.primary, opt.value) ? '✓' : '' }}
+                  </span>
+                  <span class="ic-option-body">
+                    <span class="ic-option-label">{{ opt.label }}</span>
+                    @if (opt.description) {
+                      <span class="ic-option-desc">{{ opt.description }}</span>
+                    }
+                  </span>
+                  <span class="ic-option-index" aria-hidden="true">
+                    {{ optIdx + 1 }}
+                  </span>
+                </button>
+              }
+
+              @if (step.otherField; as other) {
+                <label
+                  class="ic-option ic-other-option"
+                  [class.selected]="isOtherActive(step)"
+                >
+                  <span class="ic-check" aria-hidden="true">
+                    {{ isOtherActive(step) ? '✓' : '' }}
+                  </span>
+                  <span class="ic-option-body">
+                    <span class="ic-option-label">Other</span>
+                    <textarea
+                      class="ic-other-input"
+                      rows="1"
+                      [value]="stringValue(other)"
+                      [disabled]="busy()"
+                      [placeholder]="other.description || 'Type your own answer... (Shift+Enter for new line)'"
+                      (focus)="onTextareaResize($event)"
+                      (input)="onOtherTextInput(step, $event)"
+                      (keydown)="onTextareaKeydown($event)"
+                    ></textarea>
+                  </span>
+                </label>
+              }
+            </div>
+          } @else if (step.primary.type === 'boolean') {
             <div class="ic-bool-row">
               <button
                 type="button"
-                class="ic-btn"
-                [class.primary]="booleanValue(field)"
+                class="ic-option ic-bool-opt"
+                [class.selected]="booleanValue(step.primary)"
                 [disabled]="busy()"
-                (click)="onSetBoolean(field, true)"
+                (click)="onSetBoolean(step.primary, true)"
               >
-                Yes
+                <span class="ic-radio" aria-hidden="true">
+                  <span class="ic-radio-dot"></span>
+                </span>
+                <span class="ic-option-label">Yes</span>
               </button>
               <button
                 type="button"
-                class="ic-btn"
-                [class.primary]="!booleanValue(field)"
+                class="ic-option ic-bool-opt"
+                [class.selected]="!booleanValue(step.primary)"
                 [disabled]="busy()"
-                (click)="onSetBoolean(field, false)"
+                (click)="onSetBoolean(step.primary, false)"
               >
-                No
+                <span class="ic-radio" aria-hidden="true">
+                  <span class="ic-radio-dot"></span>
+                </span>
+                <span class="ic-option-label">No</span>
               </button>
             </div>
-          } @else {
+          } @else if (
+            step.primary.type === 'number' ||
+            step.primary.type === 'integer'
+          ) {
             <input
               class="ic-input"
-              [type]="field.type === 'number' || field.type === 'integer' ? 'number' : 'text'"
-              [value]="stringValue(field)"
+              type="number"
+              [value]="stringValue(step.primary)"
               [disabled]="busy()"
-              placeholder="Type your answer..."
-              (input)="onTextInput(field, $event)"
-              (keydown.enter)="onSubmitForm()"
+              placeholder="Enter a number..."
+              (input)="onTextInput(step.primary, $event)"
+              (keydown.enter)="onInputEnter()"
             />
+          } @else {
+            <textarea
+              class="ic-input ic-textarea"
+              rows="2"
+              [value]="stringValue(step.primary)"
+              [disabled]="busy()"
+              placeholder="Type your answer... (Shift+Enter for new line)"
+              (focus)="onTextareaResize($event)"
+              (input)="onTextInput(step.primary, $event)"
+              (keydown)="onTextareaKeydown($event)"
+            ></textarea>
           }
         </div>
-      }
-    </div>
+      </div>
+    }
 
-    <div class="ic-actions">
-      <button
-        type="button"
-        class="ic-btn primary"
-        [disabled]="busy() || !canSubmitForm()"
-        (click)="onSubmitForm()"
-      >
-        Submit
-      </button>
-      <button
-        type="button"
-        class="ic-btn"
-        [disabled]="busy()"
-        (click)="onDecline()"
-      >
-        Skip
-      </button>
-    </div>
+    <footer class="ic-footer">
+      <div class="ic-footer-left">
+        @if (isMultiStep()) {
+          <button
+            type="button"
+            class="ic-btn"
+            [disabled]="busy() || isFirstStep()"
+            (click)="goPrevStep()"
+          >
+            ← Back
+          </button>
+        }
+        <button
+          type="button"
+          class="ic-btn ghost"
+          [disabled]="busy()"
+          (click)="onDecline()"
+        >
+          Skip
+        </button>
+      </div>
+
+      <div class="ic-footer-right">
+        @if (isMultiStep() && !isLastStep()) {
+          <button
+            type="button"
+            class="ic-btn"
+            [class.primary]="!showSubmitButton()"
+            [disabled]="busy()"
+            (click)="goNextStep()"
+          >
+            Next →
+          </button>
+        }
+
+        @if (
+          isMultiStep() &&
+          isLastStep() &&
+          !canSubmitForm() &&
+          firstUnansweredRequiredIndex() >= 0 &&
+          firstUnansweredRequiredIndex() !== clampedStepIndex()
+        ) {
+          <button
+            type="button"
+            class="ic-btn accent"
+            [disabled]="busy()"
+            (click)="goToStep(firstUnansweredRequiredIndex())"
+          >
+            Review Q{{ firstUnansweredRequiredIndex() + 1 }}
+          </button>
+        }
+
+        @if (showSubmitButton()) {
+          <button
+            type="button"
+            class="ic-btn primary"
+            [disabled]="busy() || !canSubmitForm()"
+            (click)="onSubmitForm()"
+          >
+            Submit
+          </button>
+        }
+      </div>
+    </footer>
   }
 </section>
