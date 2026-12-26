@@ -685,7 +685,19 @@
         <div class="controls-sheet-settings">
           @if (sheetEngineOptions().length > 0) {
             <div class="sheet-field">
-              <span class="sheet-label">Engine</span>
+              <div class="sheet-field-head">
+                <span class="sheet-label">Engine</span>
+                @if (loadingModels()) {
+                  <span
+                    class="sheet-label-status"
+                    [attr.role]="modelOptions().length > 0 ? 'status' : null"
+                    [attr.aria-live]="modelOptions().length > 0 ? 'polite' : null"
+                  >
+                    <span class="sheet-spinner" aria-hidden="true"></span>
+                    <span>Loading…</span>
+                  </span>
+                }
+              </div>
               <div class="sheet-chips" role="radiogroup" aria-label="Engine">
                 @for (eng of sheetEngineOptions(); track eng.id) {
                   <button
@@ -700,6 +712,16 @@
                     {{ eng.label }}
                   </button>
                 }
+              </div>
+            </div>
+          } @else if (loadingEngines()) {
+            <div class="sheet-field">
+              <div class="sheet-field-head">
+                <span class="sheet-label">Engine</span>
+                <span class="sheet-label-status" role="status" aria-live="polite">
+                  <span class="sheet-spinner" aria-hidden="true"></span>
+                  <span>Finding engines…</span>
+                </span>
               </div>
             </div>
           }
@@ -747,56 +769,80 @@
           }
         </div>
 
-        <div class="controls-sheet-models">
-          @if (modelOptions().length > 6) {
-            <label class="sheet-search-wrap">
-              <svg class="sheet-search-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                <circle cx="7" cy="7" r="4.5" />
-                <path d="m10.5 10.5 3 3" />
-              </svg>
-              <input
-                type="text"
-                class="sheet-search"
-                placeholder="Search models"
-                aria-label="Search models"
-                [value]="sheetModelFilter()"
-                (input)="onSheetModelFilterInput($event)"
-              />
-            </label>
-          }
-          <div class="sheet-model-list" role="listbox" aria-label="Models">
-            @for (group of groupedSheetModels(); track group.label ?? $index) {
-              @if (group.label) {
-                <div class="sheet-group-label">{{ group.label }}</div>
-              }
-              @for (opt of group.items; track opt.id) {
-                <button
-                  type="button"
-                  role="option"
-                  class="sheet-model-item"
-                  [class.selected]="opt.id === selectedModel()"
-                  [attr.aria-selected]="opt.id === selectedModel()"
-                  [disabled]="disabled() || loadingModels() || opt.disabled"
-                  (click)="selectSheetModel(opt)"
-                >
-                  <span class="sheet-model-main">
-                    <span class="sheet-model-name">{{ opt.label }}</span>
-                    @if (opt.description) {
-                      <span class="sheet-model-desc">{{ opt.description }}</span>
-                    }
-                  </span>
-                  @if (opt.meta) {
-                    <span class="sheet-model-meta">{{ opt.meta }}</span>
-                  }
-                  <svg class="sheet-model-check" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M3.5 8.5l3 3 6-7" />
-                  </svg>
-                </button>
-              }
-            } @empty {
-              <div class="sheet-empty">No models found</div>
+        <div
+          class="controls-sheet-models"
+          [attr.aria-busy]="loadingEngines() || loadingModels()"
+        >
+          @if (loadingModels() && modelOptions().length === 0) {
+            <div class="sheet-loading" role="status" aria-live="polite">
+              <span class="sheet-spinner sheet-spinner-lg" aria-hidden="true"></span>
+              <span>
+                @if (selectedEngineLabel(); as eng) {
+                  Loading {{ eng }} models &amp; settings…
+                } @else {
+                  Loading models &amp; settings…
+                }
+              </span>
+            </div>
+            <div class="sheet-skeleton-list" aria-hidden="true">
+              <span class="sheet-skeleton-row w-65"></span>
+              <span class="sheet-skeleton-row w-80"></span>
+              <span class="sheet-skeleton-row w-55"></span>
+              <span class="sheet-skeleton-row w-70"></span>
+            </div>
+          } @else {
+            @if (modelOptions().length > 6) {
+              <label class="sheet-search-wrap">
+                <svg class="sheet-search-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                  <circle cx="7" cy="7" r="4.5" />
+                  <path d="m10.5 10.5 3 3" />
+                </svg>
+                <input
+                  type="text"
+                  class="sheet-search"
+                  placeholder="Search models"
+                  aria-label="Search models"
+                  [value]="sheetModelFilter()"
+                  (input)="onSheetModelFilterInput($event)"
+                />
+              </label>
             }
-          </div>
+            <div class="sheet-model-list" role="listbox" aria-label="Models">
+              @for (group of groupedSheetModels(); track group.label ?? $index) {
+                @if (group.label) {
+                  <div class="sheet-group-label">{{ group.label }}</div>
+                }
+                @for (opt of group.items; track opt.id) {
+                  <button
+                    type="button"
+                    role="option"
+                    class="sheet-model-item"
+                    [class.selected]="opt.id === selectedModel()"
+                    [attr.aria-selected]="opt.id === selectedModel()"
+                    [disabled]="disabled() || loadingModels() || opt.disabled"
+                    (click)="selectSheetModel(opt)"
+                  >
+                    <span class="sheet-model-main">
+                      <span class="sheet-model-name">{{ opt.label }}</span>
+                      @if (opt.description) {
+                        <span class="sheet-model-desc">{{ opt.description }}</span>
+                      }
+                    </span>
+                    @if (opt.meta) {
+                      <span class="sheet-model-meta">{{ opt.meta }}</span>
+                    }
+                    <svg class="sheet-model-check" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3.5 8.5l3 3 6-7" />
+                    </svg>
+                  </button>
+                }
+              } @empty {
+                <div class="sheet-empty">
+                  {{ sheetModelFilter().trim() ? 'No models found' : 'No models available' }}
+                </div>
+              }
+            </div>
+          }
         </div>
       </div>
     </div>

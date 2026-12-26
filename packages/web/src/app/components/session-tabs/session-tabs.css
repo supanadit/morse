@@ -320,3 +320,89 @@
   opacity: 0.45;
   cursor: default;
 }
+
+@media (max-width: 680px), (pointer: coarse) {
+  .tabbar.morse-header-bar {
+    height: 38px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .tabbar::-webkit-scrollbar,
+  .chipbar::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  .tab-item {
+    max-width: 220px;
+    padding: 0 5px 0 12px;
+    gap: 6px;
+    font-size: 12.5px;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .tab-item:active {
+    background: var(--surface-active);
+  }
+
+  .tab-close {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border-radius: 6px;
+    font-size: 16px;
+    opacity: 0.78;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .tab-close:active {
+    background: var(--surface-active);
+    opacity: 1;
+  }
+
+  .chipbar {
+    min-height: 44px;
+    padding: 6px 10px;
+    gap: 8px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .file-chip {
+    height: 32px;
+    max-width: 240px;
+    padding: 0 3px 0 10px;
+    gap: 6px;
+    border-radius: 8px;
+    font-size: 12px;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .file-chip.has-dir {
+    min-height: 38px;
+    padding: 4px 3px 4px 10px;
+  }
+
+  .file-chip:active {
+    background: var(--surface-active);
+  }
+
+  .file-chip-close {
+    width: 26px;
+    height: 26px;
+    flex-shrink: 0;
+    border-radius: 6px;
+    font-size: 15px;
+    opacity: 0.82;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .file-chip-close:active {
+    background: var(--surface-active);
+    opacity: 1;
+  }
+}

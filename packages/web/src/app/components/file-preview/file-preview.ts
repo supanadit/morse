@@ -53,6 +53,7 @@ interface ViewerInputs {
   readonly focusNonce: number;
   readonly initialScrollTop: number | undefined;
   readonly pins: readonly CodeRangePin[];
+  readonly wrap: boolean;
 }
 
 type MountedViewer = ComponentRef<unknown> & {
@@ -89,6 +90,7 @@ export class FilePreview {
   protected readonly pendingPin = signal<PinRangeRequest | null>(null);
   protected readonly pinsMenuOpen = signal(false);
   protected readonly pinRangeLabel = pinRangeLabel;
+  protected readonly wordWrap = this.workspaceTabs.wordWrap;
 
   private viewerRef?: MountedViewer;
 
@@ -131,6 +133,12 @@ export class FilePreview {
       this.tab().cwd,
       this.tab().path,
     ),
+  );
+  protected readonly hasSecondaryMeta = computed(
+    () =>
+      this.diffable() ||
+      this.pendingPin() !== null ||
+      this.pins().length > 0,
   );
 
   constructor() {
@@ -178,6 +186,7 @@ export class FilePreview {
       this.mode();
       this.diffText();
       this.pins();
+      this.wordWrap();
       untracked(() => this.syncInputs());
     });
   }
@@ -195,6 +204,10 @@ export class FilePreview {
   protected setMode(mode: DiffViewMode): void {
     this.pendingPin.set(null);
     this.workspaceTabs.setMode(this.tab().id, mode);
+  }
+
+  protected toggleWordWrap(): void {
+    this.workspaceTabs.toggleWordWrap();
   }
 
   protected reload(): void {
@@ -289,5 +302,6 @@ export class FilePreview {
       this.workspaceTabs.getRestorableScrollTop(tab.id),
     );
     ref.setInput('pins', this.pins());
+    ref.setInput('wrap', this.wordWrap());
   }
 }

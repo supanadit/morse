@@ -6,6 +6,8 @@ import { WorkspaceApiService } from './workspace-api.service';
 
 export const FILE_TAB_PREFIX = 'file:';
 export const MENTION_TAB_PREFIX = 'mention:';
+export const STORAGE_WORD_WRAP_KEY = 'morse.v2.codeViewerWrap';
+const MOBILE_WRAP_MEDIA = '(max-width: 900px)';
 
 export interface FileTabState {
   /**
@@ -92,6 +94,7 @@ export class WorkspaceTabsService {
     new Map(),
   );
   private readonly preferredDiffMode = signal<DiffViewMode>('file');
+  private readonly wordWrapState = signal<boolean>(readStoredWordWrap());
   private readonly scrollStates = new Map<
     string,
     { scrollTop: number; consumedNonce: number }
@@ -99,6 +102,23 @@ export class WorkspaceTabsService {
   private nonceSeq = 1;
 
   readonly tabs = computed(() => [...this.tabsMap().values()]);
+  readonly wordWrap = this.wordWrapState.asReadonly();
+
+  setWordWrap(enabled: boolean): void {
+    this.wordWrapState.set(enabled);
+    try {
+      globalThis.localStorage?.setItem(
+        STORAGE_WORD_WRAP_KEY,
+        enabled ? '1' : '0',
+      );
+    } catch {
+      // Ignore storage access errors.
+    }
+  }
+
+  toggleWordWrap(): void {
+    this.setWordWrap(!this.wordWrapState());
+  }
 
   getTab(id: string | null | undefined): FileTabState | undefined {
     if (!id) return undefined;
@@ -470,6 +490,21 @@ export class WorkspaceTabsService {
       return next;
     });
   }
+}
+
+function readStoredWordWrap(): boolean {
+  try {
+    const raw = globalThis.localStorage?.getItem(STORAGE_WORD_WRAP_KEY);
+    if (raw === '1') return true;
+    if (raw === '0') return false;
+  } catch {
+    // Ignore storage access errors.
+  }
+  const isCompact =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia(MOBILE_WRAP_MEDIA).matches;
+  return !isCompact;
 }
 
 export function normalizeRelativePath(raw: string): string {

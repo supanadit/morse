@@ -116,6 +116,7 @@ export class CodeViewer {
   readonly focusNonce = input<number>(0);
   readonly initialScrollTop = input<number | undefined>(undefined);
   readonly pins = input<readonly CodeRangePin[]>([]);
+  readonly wrap = input<boolean | undefined>(undefined);
 
   readonly pinRequested = output<PinRangeRequest>();
   readonly noteEdited = output<{ id: string; note: string }>();
@@ -128,6 +129,7 @@ export class CodeViewer {
   private readonly bandTrackRef = viewChild<ElementRef<HTMLElement>>('bandTrack');
 
   private readonly languageCompartment = new Compartment();
+  private readonly wrapCompartment = new Compartment();
   private mainView?: EditorView;
   private leftView?: EditorView;
   private mainDiffDoc?: DiffDocument;
@@ -191,6 +193,12 @@ export class CodeViewer {
     effect(() => {
       this.pins();
       untracked(() => this.applyPins());
+    });
+
+    effect(() => {
+      const wrap = this.wrap();
+      if (wrap === undefined) return;
+      untracked(() => this.applyWrap(wrap));
     });
 
     effect(() => {
@@ -403,6 +411,7 @@ export class CodeViewer {
     isFile: boolean,
     extra: Extension[],
   ): EditorView {
+    const initialWrap = this.wrap() ?? (isFile || side === 'both');
     const view = new EditorView({
       parent,
       state: EditorState.create({
@@ -411,8 +420,9 @@ export class CodeViewer {
           buildViewerExtensions({
             gutters: isFile,
             sticky: isFile,
-            wrap: isFile || side === 'both',
+            wrap: false,
           }),
+          this.wrapCompartment.of(initialWrap ? EditorView.lineWrapping : []),
           flashExtension,
           this.languageCompartment.of([]),
           ...(isFile ? [pinTintField] : []),
@@ -725,6 +735,16 @@ export class CodeViewer {
     for (const surface of this.surfaces()) {
       surface.view.dispatch({
         effects: this.languageCompartment.reconfigure(this.grammar ?? []),
+      });
+    }
+  }
+
+  private applyWrap(wrap: boolean): void {
+    for (const surface of this.surfaces()) {
+      surface.view.dispatch({
+        effects: this.wrapCompartment.reconfigure(
+          wrap ? EditorView.lineWrapping : [],
+        ),
       });
     }
   }

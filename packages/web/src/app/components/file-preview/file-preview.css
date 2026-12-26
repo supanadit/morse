@@ -82,6 +82,13 @@
   flex-shrink: 0;
 }
 
+.fp-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .fp-modes {
   display: inline-flex;
   border: 1px solid var(--border-subtle);
@@ -260,6 +267,12 @@
   color: var(--danger);
 }
 
+.fp-wrap-btn.on {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent);
+}
+
 .fp-badge {
   padding: 1px 6px;
   border-radius: 4px;
@@ -333,6 +346,11 @@
   color: var(--text-primary);
 }
 
+.fp-fallback.wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .fp-retry-btn {
   position: absolute;
   top: 10px;
@@ -348,27 +366,54 @@
 
 @container filepreview (max-width: 620px) {
   .fp-head {
-    flex-wrap: wrap;
-    row-gap: 6px;
-    column-gap: 8px;
-    padding: 6px 10px;
+    position: relative;
+    flex-wrap: nowrap;
+    gap: 8px;
+    min-height: 40px;
+    padding: 5px 10px;
   }
 
   .fp-path-wrap {
-    order: 1;
-    flex: 1 1 calc(100% - 36px);
+    flex: 1 1 0;
+    min-width: 0;
   }
 
-  .fp-reload-btn {
-    order: 2;
+  .fp-head:not(.has-controls) .fp-meta {
+    display: none;
+  }
+
+  .fp-actions {
     flex-shrink: 0;
+    gap: 4px;
   }
 
-  .fp-meta {
+  .fp-head.has-controls {
+    flex-wrap: wrap;
+    row-gap: 6px;
+    column-gap: 8px;
+  }
+
+  .fp-head.has-controls .fp-path-wrap {
+    order: 1;
+    flex: 1 1 0;
+  }
+
+  .fp-head.has-controls .fp-actions {
+    order: 2;
+  }
+
+  .fp-head.has-controls .fp-meta {
     order: 3;
     width: 100%;
     flex-wrap: wrap;
     gap: 6px;
+  }
+
+  .fp-wrap-btn,
+  .fp-modes,
+  .fp-pin-btn,
+  .fp-range-btn {
+    flex-shrink: 0;
   }
 
   .fp-badge,
@@ -386,23 +431,21 @@
     min-width: 0;
     max-width: none;
   }
-
-  .fp-head {
-    position: relative;
-  }
 }
 
 @media (pointer: coarse) {
   .fp-modes button,
   .fp-pin-btn,
   .fp-range-btn {
-    height: 28px;
-    padding: 0 10px;
+    height: 30px;
+    padding: 0 11px;
+    font-size: 11.5px;
   }
 
   .fp-icon-btn {
-    width: 28px;
-    height: 28px;
+    width: 30px;
+    height: 30px;
+    font-size: 15px;
   }
 
   .fp-pin-jump {

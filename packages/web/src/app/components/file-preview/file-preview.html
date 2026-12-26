@@ -1,5 +1,5 @@
 <div class="fp-shell">
-  <header class="fp-head">
+  <header class="fp-head" [class.has-controls]="hasSecondaryMeta()">
     <div class="fp-path-wrap">
       <span class="fp-path" [title]="tab().path">{{ tab().path }}</span>
       @if (gitBadge(); as badge) {
@@ -118,15 +118,44 @@
       <span class="fp-stat fp-size">{{ sizeLabel() }}</span>
     </div>
 
-    <button
-      type="button"
-      class="fp-icon-btn fp-reload-btn"
-      title="Reload from disk"
-      aria-label="Reload from disk"
-      (click)="reload()"
-    >
-      ↻
-    </button>
+    <div class="fp-actions">
+      <button
+        type="button"
+        class="fp-icon-btn fp-wrap-btn"
+        [class.on]="wordWrap()"
+        [attr.aria-pressed]="wordWrap()"
+        aria-label="Toggle word wrap"
+        title="Toggle word wrap"
+        (click)="toggleWordWrap()"
+      >
+        <svg
+          viewBox="0 0 16 16"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.4"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M2.5 4h11" />
+          <path d="M2.5 8h8.5a2 2 0 1 1 0 4H8.5" />
+          <path d="M10 10.5 8.5 12l1.5 1.5" />
+          <path d="M2.5 12h3.5" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="fp-icon-btn fp-reload-btn"
+        title="Reload from disk"
+        aria-label="Reload from disk"
+        (click)="reload()"
+      >
+        ↻
+      </button>
+    </div>
   </header>
 
   <div class="fp-body">
@@ -150,7 +179,7 @@
       }
       <ng-container #viewerHost></ng-container>
     } @else {
-      <pre class="fp-fallback">{{ mode() === 'file' ? tab().content : diffText() }}</pre>
+      <pre class="fp-fallback" [class.wrap]="wordWrap()">{{ mode() === 'file' ? tab().content : diffText() }}</pre>
       @if (viewerFailed()) {
         <button type="button" class="fp-retry-btn" (click)="loadViewer()">
           Reload code viewer

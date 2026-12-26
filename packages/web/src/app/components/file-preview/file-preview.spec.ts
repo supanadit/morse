@@ -6,10 +6,11 @@ import {
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DiffViewMode } from '@morse/protocol';
 import { CodePinsService } from '../../services/code-pins.service';
 import {
+  STORAGE_WORD_WRAP_KEY,
   WorkspaceTabsService,
   type FileTabState,
 } from '../../services/workspace-tabs.service';
@@ -20,7 +21,8 @@ import { FilePreview } from './file-preview';
 @Component({
   selector: 'app-fake-code-viewer',
   standalone: true,
-  template: '<div class="fake-viewer">{{ path() }}:{{ mode() }}</div>',
+  template:
+    '<div class="fake-viewer">{{ path() }}:{{ mode() }}:wrap={{ wrap() }}</div>',
 })
 class FakeCodeViewer {
   readonly text = input.required<string>();
@@ -32,6 +34,7 @@ class FakeCodeViewer {
   readonly focusNonce = input<number>(0);
   readonly initialScrollTop = input<number | undefined>(undefined);
   readonly pins = input<readonly CodePin[]>([]);
+  readonly wrap = input<boolean>(true);
 
   readonly pinRequested = output<PinRangeRequest>();
   readonly noteEdited = output<{ id: string; note: string }>();
@@ -65,6 +68,58 @@ function makeTab(overrides: Partial<FileTabState> = {}): FileTabState {
 }
 
 describe('FilePreview', () => {
+  const storage = new Map<string, string>();
+  const originalLocalStorage = globalThis.localStorage;
+  const originalMatchMedia = window.matchMedia;
+
+  function stubMatchMedia(isCompact: boolean): void {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: isCompact && query.includes('max-width'),
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        onchange: null,
+        dispatchEvent: vi.fn(),
+      })),
+    });
+  }
+
+  beforeEach(() => {
+    storage.clear();
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          storage.set(key, value);
+        },
+        removeItem: (key: string) => {
+          storage.delete(key);
+        },
+        clear: () => storage.clear(),
+      },
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    TestBed.resetTestingModule();
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: originalLocalStorage,
+    });
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: originalMatchMedia,
+    });
+  });
+
   it('mounts the lazy viewer, wires pins/notes/unpin, and shows binary fallback', async () => {
     await TestBed.configureTestingModule({
       imports: [FilePreview],
@@ -133,5 +188,130 @@ describe('FilePreview', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Binary file');
     expect(tabsService).toBeDefined();
+  });
+
+  it('defaults word wrap off on mobile and persists toggle', async () => {
+    stubMatchMedia(true);
+
+    await TestBed.configureTestingModule({
+      imports: [FilePreview],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: CODE_VIEWER_LOADER,
+          useValue: () => Promise.resolve(FakeCodeViewer),
+        },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(FilePreview);
+    fixture.componentRef.setInput('tab', makeTab());
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const wrapBtn = fixture.nativeElement.querySelector(
+      '.fp-wrap-btn',
+    ) as HTMLButtonElement;
+    expect(wrapBtn).not.toBeNull();
+    expect(wrapBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(wrapBtn.classList.contains('on')).toBe(false);
+    expect(fixture.nativeElement.textContent).toContain(
+      'src/index.ts:file:wrap=false',
+    );
+
+    wrapBtn.click();
+    fixture.detectChanges();
+    expect(wrapBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(wrapBtn.classList.contains('on')).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain(
+      'src/index.ts:file:wrap=true',
+    );
+    expect(storage.get(STORAGE_WORD_WRAP_KEY)).toBe('1');
+  });
+
+  it('defaults word wrap on on desktop', async () => {
+    stubMatchMedia(false);
+
+    await TestBed.configureTestingModule({
+      imports: [FilePreview],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: CODE_VIEWER_LOADER,
+          useValue: () => Promise.resolve(FakeCodeViewer),
+        },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(FilePreview);
+    fixture.componentRef.setInput('tab', makeTab());
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const wrapBtn = fixture.nativeElement.querySelector(
+      '.fp-wrap-btn',
+    ) as HTMLButtonElement;
+    expect(wrapBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(fixture.nativeElement.textContent).toContain(
+      'src/index.ts:file:wrap=true',
+    );
+  });
+
+  it('respects stored word wrap preference over mobile default', async () => {
+    storage.set(STORAGE_WORD_WRAP_KEY, '1');
+    stubMatchMedia(true);
+
+    await TestBed.configureTestingModule({
+      imports: [FilePreview],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: CODE_VIEWER_LOADER,
+          useValue: () => Promise.resolve(FakeCodeViewer),
+        },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(FilePreview);
+    fixture.componentRef.setInput('tab', makeTab());
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const wrapBtn = fixture.nativeElement.querySelector(
+      '.fp-wrap-btn',
+    ) as HTMLButtonElement;
+    expect(wrapBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(fixture.nativeElement.textContent).toContain(
+      'src/index.ts:file:wrap=true',
+    );
+  });
+
+  it('adds has-controls on the header only when diff or pin controls are present', async () => {
+    await TestBed.configureTestingModule({
+      imports: [FilePreview],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: CODE_VIEWER_LOADER,
+          useValue: () => Promise.resolve(FakeCodeViewer),
+        },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(FilePreview);
+    fixture.componentRef.setInput('tab', makeTab());
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const head = fixture.nativeElement.querySelector('.fp-head') as HTMLElement;
+    expect(head.classList.contains('has-controls')).toBe(false);
+
+    fixture.componentRef.setInput('tab', makeTab({ commitHash: 'abc1234' }));
+    fixture.detectChanges();
+    expect(head.classList.contains('has-controls')).toBe(true);
   });
 });
