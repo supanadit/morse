@@ -170,3 +170,64 @@
 .toast-open:hover {
   text-decoration: underline;
 }
+
+@media (max-width: 680px) {
+  .toast-stack {
+    top: calc(env(safe-area-inset-top, 0px) + 6px);
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-width: none;
+    gap: 6px;
+  }
+
+  .toast {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 6px 6px 10px;
+    border-radius: 10px;
+    box-shadow: 0 4px 14px rgb(0 0 0 / 32%);
+  }
+
+  .toast-head {
+    display: contents;
+  }
+
+  .toast-head-meta {
+    order: 0;
+    flex-shrink: 0;
+    gap: 4px;
+  }
+
+  .toast-kind {
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
+  }
+
+  .toast-more {
+    font-size: 9.5px;
+    padding: 0 4px;
+  }
+
+  .toast-title {
+    order: 1;
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .toast-message,
+  .toast-open {
+    display: none;
+  }
+
+  .toast-dismiss {
+    order: 2;
+    flex-shrink: 0;
+    width: 22px;
+    height: 22px;
+    font-size: 15px;
+  }
+}
