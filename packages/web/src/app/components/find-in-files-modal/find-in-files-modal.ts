@@ -13,7 +13,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
+import { DomSanitizer } from '@angular/platform-browser';
 import type {
   WorkspaceFilePreview,
   WorkspaceSearchResponse,
@@ -25,22 +25,21 @@ import {
   fileBaseName,
   fileDirName,
   fileIconKind,
-  languageLabelForPath,
   type FileIconKind,
 } from '../../utils/file-tree';
 import { readStorageJson, writeStorageJson } from '../../utils/storage';
 import {
   FIND_FILE_MASKS,
-  compilePreviewRegExp,
-  findPreviewRanges,
   formatSearchSummary,
-  injectMarksIntoHighlightedHtml,
   splitLineSegments,
   type FindScope,
   type TextSegment,
 } from '../../utils/find-in-files';
-import { highlightCode } from '../../utils/highlight';
 import { FileIcon } from '../file-icon/file-icon';
+import {
+  buildSearchPreviewMeta,
+  type SearchPreviewMeta,
+} from './search-preview.util';
 
 export interface OpenSearchMatchEvent {
   readonly path: string;
@@ -69,13 +68,6 @@ interface ResultRow {
   readonly dirName: string;
   readonly showDir: boolean;
   readonly segments: readonly TextSegment[];
-}
-
-interface PreviewLine {
-  readonly lineNumber: number;
-  readonly html: SafeHtml;
-  readonly isActive: boolean;
-  readonly hasMatch: boolean;
 }
 
 const STORAGE_KEY = 'morse.v2.findInFiles';
@@ -237,60 +229,21 @@ export class FindInFilesModal implements OnDestroy {
     return row ? fileIconKind(row.result.path, false) : 'file';
   });
 
-  protected readonly previewMeta = computed<{
-    lines: PreviewLine[];
-    startLine: number;
-    truncatedNotice: boolean;
-  }>(() => {
-    const file = this.previewFile();
-    const active = this.activeRow()?.result;
-    if (!file || !active || file.binary) {
-      return { lines: [], startLine: 1, truncatedNotice: false };
-    }
-    const allLines = file.content.split('\n');
-    const total = allLines.length;
-    const focusIdx = Math.max(0, Math.min(total - 1, active.line - 1));
-    let startIdx = 0;
-    let endIdx = total;
-    let truncatedNotice = file.truncated;
-    if (total > MAX_PREVIEW_LINES) {
-      startIdx = Math.max(0, focusIdx - PREVIEW_RADIUS);
-      endIdx = Math.min(total, startIdx + MAX_PREVIEW_LINES);
-      startIdx = Math.max(0, endIdx - MAX_PREVIEW_LINES);
-      truncatedNotice = true;
-    }
-
-    const slice = allLines.slice(startIdx, endIdx).map((raw) =>
-      raw.endsWith('\r') ? raw.slice(0, -1) : raw,
-    );
-    const lang = languageLabelForPath(file.path);
-    const highlighted = highlightCode(slice.join('\n'), lang).html;
-    const htmlLines = splitHighlightedLines(highlighted);
-
-    const matcher = compilePreviewRegExp(this.query(), {
-      matchCase: this.matchCase(),
-      wholeWord: this.wholeWord(),
-      regex: this.regex(),
-    });
-
-    const lines: PreviewLine[] = slice.map((rawText, offset) => {
-      const lineNumber = startIdx + offset + 1;
-      const lineHtml = htmlLines[offset] ?? '';
-      const ranges = findPreviewRanges(rawText, matcher);
-      const decorated =
-        ranges.length > 0
-          ? injectMarksIntoHighlightedHtml(lineHtml, ranges, 'fif-match')
-          : lineHtml;
-      return {
-        lineNumber,
-        html: this.sanitizer.bypassSecurityTrustHtml(decorated || ' '),
-        isActive: lineNumber === active.line,
-        hasMatch: ranges.length > 0,
-      };
-    });
-
-    return { lines, startLine: startIdx + 1, truncatedNotice };
-  });
+  protected readonly previewMeta = computed<SearchPreviewMeta>(() =>
+    buildSearchPreviewMeta(
+      this.previewFile(),
+      this.activeRow()?.result,
+      this.query(),
+      {
+        matchCase: this.matchCase(),
+        wholeWord: this.wholeWord(),
+        regex: this.regex(),
+      },
+      this.sanitizer,
+      MAX_PREVIEW_LINES,
+      PREVIEW_RADIUS,
+    ),
+  );
 
   protected readonly emptyMessage = computed(() => {
     if (!this.query()) {
@@ -778,56 +731,4 @@ export class FindInFilesModal implements OnDestroy {
       target.offsetTop - Math.max(0, (container.clientHeight - target.offsetHeight) / 2);
     container.scrollTop = Math.max(0, desiredTop);
   }
-}
-
-/**
- * Split highlight.js HTML across newlines while closing and reopening any
- * open `<span>` tags so each line is self-contained valid HTML.
- */
-function splitHighlightedLines(html: string): string[] {
-  const lines: string[] = [];
-  const openTags: string[] = [];
-  let current = '';
-  let i = 0;
-
-  while (i < html.length) {
-    const ch = html[i]!;
-    if (ch === '\n') {
-      current += openTags
-        .slice()
-        .reverse()
-        .map(() => '</span>')
-        .join('');
-      lines.push(current);
-      current = openTags.join('');
-      i += 1;
-      continue;
-    }
-    if (ch === '<') {
-      const close = html.indexOf('>', i);
-      if (close === -1) {
-        current += html.slice(i);
-        break;
-      }
-      const tag = html.slice(i, close + 1);
-      if (tag.startsWith('</span')) {
-        openTags.pop();
-      } else if (tag.startsWith('<span')) {
-        openTags.push(tag);
-      }
-      current += tag;
-      i = close + 1;
-      continue;
-    }
-    current += ch;
-    i += 1;
-  }
-
-  current += openTags
-    .slice()
-    .reverse()
-    .map(() => '</span>')
-    .join('');
-  lines.push(current);
-  return lines;
 }

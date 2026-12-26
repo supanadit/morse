@@ -12,7 +12,6 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
 import type {
   DiffViewMode,
   EditorSelectionPayload,
@@ -28,7 +27,6 @@ import type {
   SessionDetail,
   SessionHandoffTier,
   SessionMessage,
-  SessionMessageSegment,
   SessionQueueState,
   SessionSummary,
   SlashCommandOption,
@@ -80,8 +78,10 @@ import {
   type TurnMinimapItem,
 } from './components/turn-minimap/turn-minimap';
 import { TurnTrace } from './components/turn-trace/turn-trace';
-import { MessageAttachments } from './components/message-attachments/message-attachments';
-import { TranscriptDivider } from './components/transcript-divider/transcript-divider';
+import {
+  TranscriptView,
+  type TranscriptFileOpenEvent,
+} from './components/transcript-view/transcript-view';
 import { NotificationToast } from './components/notification-toast/notification-toast';
 import type { MorseToast } from './services/notification.service';
 import { NotificationService } from './services/notification.service';
@@ -132,10 +132,7 @@ import {
 import { extractApiErrorMessage } from './utils/api-error';
 import {
   formatTurnPreview,
-  parseUserMessage,
-  type ParsedFileChip,
   type ParsedPinChip,
-  type ParsedUserMessage,
 } from './utils/attached-files';
 import {
   formatCompactTokenCount,
@@ -152,7 +149,6 @@ import {
   fileIconKind,
   type FileIconKind,
 } from './utils/file-tree';
-import { renderMarkdown } from './utils/markdown';
 import {
   parseLineRangeFragment,
   pinRangeLabel,
@@ -214,14 +210,11 @@ export type OpenTab = SessionTabItem;
     ImageLightboxModal,
     ShortcutsHelpModal,
     SwitchEngineModal,
-    MessageAttachments,
+    TranscriptView,
     CommandPalette,
     FindInFilesModal,
     TuiModal,
     InteractionCard,
-    TurnMinimap,
-    TurnTrace,
-    TranscriptDivider,
     ProjectPicker,
     NotificationToast,
   ],
@@ -238,14 +231,12 @@ export class App implements OnInit, OnDestroy {
   private readonly api = inject(SessionApiService);
   private readonly engineCatalog = inject(EngineCatalogService);
   private readonly terminalApi = inject(TerminalApiService);
-  private readonly sanitizer = inject(DomSanitizer);
   private readonly vscode = inject(VsCodeBridgeService);
   private readonly shortcuts = inject(ShortcutService);
   protected readonly notifications = inject(NotificationService);
   protected readonly codeBlockModal = inject(CodeBlockModalService);
   protected readonly workspaceTabs = inject(WorkspaceTabsService);
   protected readonly codePins = inject(CodePinsService);
-  private readonly diagramCanvas = inject(DiagramCanvasService);
   protected readonly gitPanel = inject(GitPanelService);
   protected readonly layout = inject(WorkbenchLayoutService);
   private readonly sessionStream = inject(SessionStreamService);
@@ -256,7 +247,6 @@ export class App implements OnInit, OnDestroy {
   private selectSessionSeq = 0;
   private readonly vscodeDisposables: Array<() => void> = [];
   private readonly pendingPromptStarts = new Set<string>();
-  private readonly safeHtmlCache = new Map<string, SafeHtml>();
   private readonly sessionScrollPositions = new Map<
     string,
     SessionScrollSnapshot
@@ -264,8 +254,11 @@ export class App implements OnInit, OnDestroy {
   private scrollRafId: number | null = null;
   private userScrolledAway = false;
 
-  private readonly transcriptRef =
-    viewChild<ElementRef<HTMLElement>>('transcriptEl');
+  private readonly transcriptView = viewChild(TranscriptView);
+  private transcriptRef(): { nativeElement: HTMLElement } | undefined {
+    const el = this.transcriptView()?.scrollElement;
+    return el ? { nativeElement: el } : undefined;
+  }
   private readonly floatingDockRef =
     viewChild<ElementRef<HTMLElement>>('floatingDockEl');
   private readonly sidebarRef = viewChild(SessionSidebar);
@@ -360,13 +353,6 @@ export class App implements OnInit, OnDestroy {
       const observer = new ResizeObserver(() => syncPad());
       observer.observe(dockEl);
       onCleanup(() => observer.disconnect());
-    });
-
-    effect((onCleanup) => {
-      const transcriptEl = this.transcriptRef()?.nativeElement;
-      if (!transcriptEl) return;
-      const detach = this.diagramCanvas.attach(transcriptEl);
-      onCleanup(detach);
     });
 
     this.notifications.setTitleResolver((id) =>
@@ -575,9 +561,6 @@ export class App implements OnInit, OnDestroy {
   );
   protected readonly errorMessage = signal<string | null>(null);
   protected readonly activeTurnId = signal<string | null>(null);
-  protected readonly copiedMessageId = signal<string | null>(null);
-  protected readonly editingMessageId = signal<string | null>(null);
-  protected readonly editingMessageText = signal('');
   protected readonly messageActionBusyId = signal<string | null>(null);
 
   protected readonly userTurns = computed<TurnMinimapItem[]>(() => {
@@ -2610,101 +2593,16 @@ export class App implements OnInit, OnDestroy {
     this.openProjectPicker();
   }
 
-  protected parseUserMessageView(message: SessionMessage): ParsedUserMessage {
-    return parseUserMessage(message);
-  }
-
   protected readonly formatCompactTokens = formatCompactTokenCount;
 
-  protected renderMessageHtml(text: string): SafeHtml {
-    if (!text) return '';
-    const cached = this.safeHtmlCache.get(text);
-    if (cached !== undefined) {
-      return cached;
-    }
-    const safe = this.sanitizer.bypassSecurityTrustHtml(renderMarkdown(text));
-    if (this.safeHtmlCache.size >= 400) {
-      const oldest = this.safeHtmlCache.keys().next().value;
-      if (oldest !== undefined) {
-        this.safeHtmlCache.delete(oldest);
-      }
-    }
-    this.safeHtmlCache.set(text, safe);
-    return safe;
-  }
-
-  protected onTranscriptClick(event: MouseEvent): void {
-    const target = event.target as HTMLElement | null;
-    if (this.tryOpenTranscriptFileChip(target, event)) {
-      return;
-    }
-
-    const copyBtn = target?.closest('.md-copy-btn') as HTMLElement | null;
-    if (!copyBtn) {
-      return;
-    }
-    const block = copyBtn.closest('.md-code-block');
-    const codeText = block?.querySelector('code')?.textContent ?? '';
-    if (!codeText) {
-      return;
-    }
-    void navigator.clipboard?.writeText(codeText).then(() => {
-      copyBtn.textContent = 'Copied';
-      setTimeout(() => {
-        copyBtn.textContent = 'Copy';
-      }, 1500);
-    });
-  }
-
-  protected onTranscriptKeydown(event: KeyboardEvent): void {
-    if (event.key !== 'Enter' && event.key !== ' ') {
-      return;
-    }
-    const target = event.target as HTMLElement | null;
-    this.tryOpenTranscriptFileChip(target, event);
-  }
-
-  private tryOpenTranscriptFileChip(
-    target: HTMLElement | null,
-    event: Event,
-  ): boolean {
-    const fileChip = target?.closest('.md-file-chip') as HTMLElement | null;
-    if (!fileChip || !this.showWebChrome()) {
-      return false;
-    }
-    let rawPath = fileChip.getAttribute('data-file-path') ?? '';
-    let rawLine = fileChip.getAttribute('data-file-line') ?? undefined;
-    if (!rawPath) {
-      // Fallback: parse `title` (`/abs/path.ts:10-25`) if data-* was stripped.
-      const title = fileChip.getAttribute('title') ?? '';
-      const titleMatch = /^(.*?)(?::(L?\d+(?:-L?\d+)?))?$/i.exec(title.trim());
-      if (titleMatch?.[1]) {
-        rawPath = titleMatch[1];
-        rawLine ??= titleMatch[2];
-      }
-    }
-    const cwd = this.activeWorkspaceCwd();
-    if (!rawPath || !cwd) {
-      return false;
-    }
-    const rel =
-      relativePathWithinWorkspace(rawPath, cwd) ??
-      (!rawPath.startsWith('/') && !/^[a-zA-Z]:/.test(rawPath)
-        ? rawPath
-        : undefined);
-    if (!rel) {
-      return false;
-    }
-    event.preventDefault();
-    const range = parseLineRangeFragment(rawLine);
+  protected onOpenTranscriptFile(event: TranscriptFileOpenEvent): void {
     this.openWorkspaceFile(
-      cwd,
-      rel,
-      range?.startLine,
+      event.cwd,
+      event.path,
+      event.startLine,
       undefined,
-      range?.endLine,
+      event.endLine,
     );
-    return true;
   }
 
   protected onTranscriptScroll(): void {
@@ -2859,76 +2757,8 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
-  protected isSegmentStreaming(
-    isLastMessage: boolean,
-    isLastSegment: boolean,
-    segment: SessionMessageSegment,
-  ): boolean {
-    if (!this.streaming() || !isLastMessage || segment.kind !== 'steps') {
-      return false;
-    }
-    return isLastSegment || segment.steps.some((s) => s.status === 'running');
-  }
-
-  protected formatMessageTime(iso: string): string {
-    const date = new Date(iso);
-    if (Number.isNaN(date.getTime())) return '';
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  }
-
   protected formatEngineName(engineId: string | undefined): string {
     return this.engineCatalog.formatEngineName(engineId);
-  }
-
-  protected formatMessageEngineLabel(message: SessionMessage): string | null {
-    const id = message.engineId ?? this.activeSession()?.engineId;
-    return id ? this.formatEngineName(id) : null;
-  }
-
-  protected formatMessageModelLabel(message: SessionMessage): string | null {
-    const activeEngineId = this.activeSession()?.engineId;
-    const sameEngine = !message.engineId || message.engineId === activeEngineId;
-    return this.engineCatalog.formatModelLabel(
-      message.model,
-      this.selectedModel(),
-      this.models(),
-      sameEngine,
-    );
-  }
-
-  protected formatThinkingLabel(level: string | undefined): string | null {
-    return this.engineCatalog.formatThinkingLabel(level, this.thinkingLevels());
-  }
-
-  protected formatMessageMetaTooltip(message: SessionMessage): string {
-    const parts: string[] = [];
-    const engineName = this.formatMessageEngineLabel(message);
-    if (engineName) {
-      parts.push(engineName);
-    }
-    if (message.model) {
-      parts.push(message.model);
-    }
-    if (message.thinkingLevel) {
-      parts.push(`thinking: ${message.thinkingLevel}`);
-    }
-    const date = new Date(message.createdAt);
-    if (!Number.isNaN(date.getTime())) {
-      parts.push(date.toLocaleString());
-    }
-    return parts.join(' · ');
-  }
-
-  protected copyMessage(message: SessionMessage): void {
-    if (!message.text) return;
-    void navigator.clipboard?.writeText(message.text).then(() => {
-      this.copiedMessageId.set(message.id);
-      setTimeout(() => {
-        if (this.copiedMessageId() === message.id) {
-          this.copiedMessageId.set(null);
-        }
-      }, 1500);
-    });
   }
 
   protected canEditUserMessage(): boolean {
@@ -2945,52 +2775,17 @@ export class App implements OnInit, OnDestroy {
     return this.activeEngineCapabilities()?.messageFork === true;
   }
 
-  protected startEditUserMessage(message: SessionMessage): void {
-    if (!this.canEditUserMessage()) return;
-    this.editingMessageId.set(message.id);
-    this.editingMessageText.set(message.text);
-    setTimeout(() => {
-      const box = this.transcriptRef()?.nativeElement.querySelector<HTMLTextAreaElement>(
-        '.user-edit-input',
-      );
-      if (box) {
-        box.focus();
-        const end = box.value.length;
-        box.setSelectionRange(end, end);
-      }
-    }, 0);
-  }
-
   protected cancelEditUserMessage(): void {
-    this.editingMessageId.set(null);
-    this.editingMessageText.set('');
-  }
-
-  protected onEditUserMessageInput(event: Event): void {
-    this.editingMessageText.set((event.target as HTMLTextAreaElement).value);
-  }
-
-  protected onEditUserMessageKeydown(
-    event: KeyboardEvent,
-    message: SessionMessage,
-  ): void {
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault();
-      void this.submitEditUserMessage(message);
-      return;
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      this.cancelEditUserMessage();
-    }
+    this.transcriptView()?.cancelEdit();
   }
 
   protected async submitEditUserMessage(
     message: SessionMessage,
+    rawText: string,
   ): Promise<void> {
     const session = this.activeSession();
     if (!session || this.messageActionBusyId() !== null) return;
-    const text = this.editingMessageText().trim();
+    const text = rawText.trim();
     if (!text && !(message.attachments?.length)) {
       return;
     }

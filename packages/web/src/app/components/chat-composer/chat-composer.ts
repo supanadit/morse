@@ -25,14 +25,20 @@ import type {
   SlashCommandOption,
 } from '@morse/protocol';
 import { ComposerStateService } from '../../services/composer-state.service';
-import { WorkspaceApiService } from '../../services/workspace-api.service';
+import { MentionIndexService } from '../../services/mention-index.service';
+import {
+  BUILTIN_SLASH_COMMANDS,
+  highlightSlashMatch,
+  parseSlashSubmit,
+  resolveBuiltinSlashCommand,
+  type PaletteCommand,
+} from '../../utils/composer-slash';
 import {
   readPromptAttachments,
   selectionToAttachment,
 } from '../../utils/file-attachments';
 import {
   applyMentionSelection,
-  buildMentionEntries,
   detectMentionTrigger,
   rankMentionCandidates,
   type MentionEntry,
@@ -83,40 +89,6 @@ const COMPACT_MIN_EDITOR_HEIGHT = 36;
 const COMPACT_MAX_AUTO_HEIGHT = 120;
 const COMPACT_CONTAINER_WIDTH = 560;
 
-interface PaletteCommand extends SlashCommandOption {
-  builtin?: boolean;
-  tuiAction?: EngineTuiAction;
-}
-
-const BUILTIN_SLASH_COMMANDS: readonly PaletteCommand[] = [
-  { name: 'new', description: 'Start a new session', builtin: true },
-  {
-    name: 'model',
-    description: 'Select or switch model',
-    inputHint: '[name]',
-    builtin: true,
-  },
-  {
-    name: 'thinking',
-    description: 'Set thinking level',
-    inputHint: '[level]',
-    builtin: true,
-  },
-  {
-    name: 'compact',
-    description: 'Compact the current context (asks first)',
-    inputHint: '[instructions]',
-    builtin: true,
-  },
-  {
-    name: 'switch',
-    description: 'Switch engine mid-session with compact handoff',
-    inputHint: '[engine]',
-    builtin: true,
-  },
-  { name: 'keys', description: 'Keyboard shortcuts', builtin: true },
-];
-
 @Component({
   selector: 'app-chat-composer',
   standalone: true,
@@ -143,7 +115,7 @@ const BUILTIN_SLASH_COMMANDS: readonly PaletteCommand[] = [
   },
 })
 export class ChatComposer {
-  private readonly workspaceApi = inject(WorkspaceApiService);
+  private readonly mentionIndex = inject(MentionIndexService);
   private readonly composerState = inject(ComposerStateService);
   private readonly hostRef = inject(ElementRef<HTMLElement>);
 
@@ -404,14 +376,11 @@ export class ChatComposer {
       const open = this.mentionMenuOpen();
       untracked(() => {
         if (!cwd) {
-          this.mentionLoadedCwd = '';
-          this.mentionEntries.set([]);
-          this.mentionTruncated.set(false);
+          this.mentionIndex.clear(true);
           return;
         }
-        if (cwd !== this.mentionLoadedCwd) {
-          this.mentionEntries.set([]);
-          this.mentionTruncated.set(false);
+        if (!this.mentionIndex.isLoadedFor(cwd)) {
+          this.mentionIndex.clear(false);
           if (open) {
             void this.loadMentionIndex(cwd, false);
           }
@@ -550,11 +519,9 @@ export class ChatComposer {
   protected readonly caretOffset = signal(0);
   protected readonly mentionDismissed = signal(false);
   protected readonly mentionActiveIndex = signal(0);
-  protected readonly mentionEntries = signal<readonly MentionEntry[]>([]);
-  protected readonly mentionLoading = signal(false);
-  protected readonly mentionTruncated = signal(false);
-  private mentionLoadedCwd = '';
-  private mentionRequestSeq = 0;
+  protected readonly mentionEntries = this.mentionIndex.entries;
+  protected readonly mentionLoading = this.mentionIndex.loading;
+  protected readonly mentionTruncated = this.mentionIndex.truncated;
   protected readonly composerNotice = signal<string | null>(null);
 
   protected readonly allCommands = computed<PaletteCommand[]>(() => {
@@ -701,26 +668,8 @@ export class ChatComposer {
     }
   }
 
-  private async loadMentionIndex(cwd: string, fresh: boolean): Promise<void> {
-    const seq = ++this.mentionRequestSeq;
-    this.mentionLoading.set(true);
-    try {
-      const listing = await this.workspaceApi.listFiles(cwd, fresh);
-      if (seq !== this.mentionRequestSeq || this.workspaceCwd() !== cwd) {
-        return;
-      }
-      this.mentionLoadedCwd = cwd;
-      this.mentionEntries.set(buildMentionEntries(listing));
-      this.mentionTruncated.set(Boolean(listing.truncated));
-    } catch {
-      if (seq !== this.mentionRequestSeq) return;
-      this.mentionEntries.set([]);
-      this.mentionTruncated.set(false);
-    } finally {
-      if (seq === this.mentionRequestSeq) {
-        this.mentionLoading.set(false);
-      }
-    }
+  private loadMentionIndex(cwd: string, fresh: boolean): Promise<void> {
+    return this.mentionIndex.load(cwd, fresh, () => this.workspaceCwd() === cwd);
   }
 
   protected selectSlashCommand(cmd: PaletteCommand): void {
@@ -763,140 +712,68 @@ export class ChatComposer {
   }
 
   private tryHandleBuiltinSubmit(rawText: string): boolean {
-    const match = /^\/([\w-]+)(?:[ \t]+([\s\S]+))?$/.exec(rawText);
-    if (!match) return false;
-    const name = match[1] ?? '';
-    const arg = match[2]?.trim() || undefined;
-    const tuiMatch = this.tuiActions().find((a) => a.slashCommand === name);
-    if (tuiMatch) {
-      this.draft.set('');
-      this.persistDraftState();
-      this.slashDismissed.set(true);
-      this.editorRef()?.resetAutoHeight();
-      this.tuiActionRequest.emit(tuiMatch);
-      return true;
-    }
-    if (!BUILTIN_SLASH_COMMANDS.some((c) => c.name === name)) {
-      return false;
-    }
+    const parsed = parseSlashSubmit(rawText, this.tuiActions());
+    if (!parsed) return false;
     this.draft.set('');
     this.persistDraftState();
     this.slashDismissed.set(true);
     this.editorRef()?.resetAutoHeight();
-    this.executeBuiltinCommand(name, arg);
+    if (parsed.tuiAction) {
+      this.tuiActionRequest.emit(parsed.tuiAction);
+      return true;
+    }
+    this.executeBuiltinCommand(parsed.name, parsed.arg);
     return true;
   }
 
   private executeBuiltinCommand(name: string, arg?: string): void {
-    switch (name) {
-      case 'new':
+    const result = resolveBuiltinSlashCommand(name, arg, {
+      engines: this.engines(),
+      models: this.models(),
+      thinkingLevels: this.thinkingLevels(),
+    });
+    if (!result) return;
+    switch (result.type) {
+      case 'newSession':
         this.newSessionRequest.emit();
         return;
-      case 'keys':
+      case 'openKeys':
         this.keysRequest.emit();
         return;
       case 'compact':
-        this.compactRequest.emit(arg);
+        this.compactRequest.emit(result.instructions);
         return;
-      case 'switch': {
-        if (!arg) {
-          this.openEnginePicker();
-          return;
-        }
-        const q = arg.toLowerCase();
-        const available = this.engines().filter((e) => e.available);
-        const match =
-          available.find(
-            (e) => e.id.toLowerCase() === q || e.name.toLowerCase() === q,
-          ) ??
-          available.find(
-            (e) =>
-              e.id.toLowerCase().includes(q) ||
-              e.name.toLowerCase().includes(q),
-          );
-        if (!match) {
-          this.composerNotice.set(`Engine "${arg}" is not available.`);
-          return;
-        }
-        this.switchEngineRequest.emit(match.id);
+      case 'openEnginePicker':
+        this.openEnginePicker();
         return;
-      }
-      case 'model': {
-        if (!arg) {
-          this.openModelPicker();
-          return;
-        }
-        const q = arg.toLowerCase();
-        const exact = this.models().find(
-          (m) => m.id.toLowerCase() === q || m.label.toLowerCase() === q,
-        );
-        const partial =
-          exact ??
-          this.models().find(
-            (m) =>
-              m.id.toLowerCase().includes(q) ||
-              m.label.toLowerCase().includes(q),
-          );
-        if (!partial) {
-          this.composerNotice.set(`Model "${arg}" not found for this engine.`);
-          return;
-        }
-        this.modelChange.emit(partial.id);
-        this.composerNotice.set(`Switched model to ${partial.label}.`);
+      case 'switchEngine':
+        this.switchEngineRequest.emit(result.engineId);
         return;
-      }
-      case 'thinking': {
-        const levels = this.thinkingLevels();
-        if (levels.length === 0) {
-          this.composerNotice.set(
-            'This model does not expose configurable thinking levels.',
-          );
-          return;
-        }
-        if (!arg) {
-          this.openThinkingPicker();
-          this.composerNotice.set(
-            `Available thinking levels: ${levels.map((l) => l.label).join(', ')}. Use /thinking <level>.`,
-          );
-          return;
-        }
-        const q = arg.toLowerCase();
-        const found = levels.find(
-          (l) => l.id.toLowerCase() === q || l.label.toLowerCase() === q,
-        );
-        if (!found) {
-          this.composerNotice.set(
-            `"${arg}" is not valid. Available: ${levels.map((l) => l.label).join(', ')}.`,
-          );
-          return;
-        }
-        this.thinkingChange.emit(found.id);
-        this.composerNotice.set(`Thinking level set to ${found.label}.`);
+      case 'openModelPicker':
+        this.openModelPicker();
         return;
-      }
+      case 'setModel':
+        this.modelChange.emit(result.modelId);
+        this.composerNotice.set(result.notice);
+        return;
+      case 'openThinkingPicker':
+        this.openThinkingPicker();
+        this.composerNotice.set(result.notice);
+        return;
+      case 'setThinking':
+        this.thinkingChange.emit(result.levelId);
+        this.composerNotice.set(result.notice);
+        return;
+      case 'notice':
+        this.composerNotice.set(result.notice);
+        return;
     }
   }
 
   protected highlightMatch(
     text: string,
   ): Array<{ text: string; match: boolean }> {
-    const q = this.slashQuery()?.toLowerCase() ?? '';
-    if (!q) {
-      return [{ text, match: false }];
-    }
-    const idx = text.toLowerCase().indexOf(q);
-    if (idx === -1) {
-      return [{ text, match: false }];
-    }
-    const parts: Array<{ text: string; match: boolean }> = [];
-    if (idx > 0) {
-      parts.push({ text: text.slice(0, idx), match: false });
-    }
-    parts.push({ text: text.slice(idx, idx + q.length), match: true });
-    if (idx + q.length < text.length) {
-      parts.push({ text: text.slice(idx + q.length), match: false });
-    }
-    return parts;
+    return highlightSlashMatch(text, this.slashQuery());
   }
 
   focusInput(): void {
