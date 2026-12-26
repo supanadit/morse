@@ -32,6 +32,18 @@ import {
 import { SessionStreamService } from './session-stream.service';
 import { DRAFT_TAB_PREFIX, SessionTabsService } from './session-tabs.service';
 import { VsCodeBridgeService } from '@core/host/vscode-bridge.service';
+import {
+  applySessionInteractionRequested,
+  applySessionInteractionResolved,
+  applySessionQueueState,
+  collectSessionTreeIds,
+  countAssistantOutputChars,
+  mergeSessionControlsUpdate,
+  removeOptimisticUserMessage,
+  setSessionStreamingFlag,
+  upsertSessionMessage,
+  upsertSessionSummaryInList,
+} from '../utils/session-reducers';
 
 export const MESSAGE_PAGE_SIZE = 30;
 export const PENDING_SESSION_PREFIX = 'pending:';
@@ -1111,13 +1123,7 @@ export class SessionStore {
   }
 
   upsertSessionSummary(session: SessionSummary): void {
-    this.sessions.update((list) => {
-      const exists = list.some((s) => s.id === session.id);
-      const next = exists
-        ? list.map((s) => (s.id === session.id ? session : s))
-        : [session, ...list];
-      return [...next].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    });
+    this.sessions.update((list) => upsertSessionSummaryInList(list, session));
   }
 
   syncControlsForScope(
@@ -1293,27 +1299,17 @@ export class SessionStore {
           : current,
       );
     } else if (event.type === 'interaction/requested') {
-      this.activeSession.update((current) => {
-        if (!current || current.id !== id) return current;
-        const existing = current.pendingInteractions ?? [];
-        if (existing.some((item) => item.id === event.interaction.id)) {
-          return current;
-        }
-        return {
-          ...current,
-          pendingInteractions: [...existing, event.interaction],
-        };
-      });
+      this.activeSession.update((current) =>
+        current && current.id === id
+          ? applySessionInteractionRequested(current, event.interaction)
+          : current,
+      );
     } else if (event.type === 'interaction/resolved') {
-      this.activeSession.update((current) => {
-        if (!current || current.id !== id) return current;
-        const existing = current.pendingInteractions;
-        if (!existing?.length) return current;
-        const next = existing.filter(
-          (item) => item.id !== event.interactionId,
-        );
-        return { ...current, pendingInteractions: next };
-      });
+      this.activeSession.update((current) =>
+        current && current.id === id
+          ? applySessionInteractionResolved(current, event.interactionId)
+          : current,
+      );
       if (this.resolvingInteractionId() === event.interactionId) {
         this.resolvingInteractionId.set(null);
       }
@@ -1397,27 +1393,15 @@ export class SessionStore {
     });
     this.activeSession.update((cur) =>
       cur && cur.id === state.sessionId
-        ? {
-            ...cur,
-            queue: state.queue,
-            queuePaused: state.paused,
-          }
+        ? applySessionQueueState(cur, state)
         : cur,
     );
   }
 
   setSessionStreaming(id: string, streaming: boolean): void {
-    this.sessions.update((list) => {
-      let changed = false;
-      const next = list.map((item) => {
-        if (item.id !== id || Boolean(item.streaming) === streaming) {
-          return item;
-        }
-        changed = true;
-        return { ...item, streaming };
-      });
-      return changed ? next : list;
-    });
+    this.sessions.update((list) =>
+      setSessionStreamingFlag(list, id, streaming),
+    );
     this.activeSession.update((current) =>
       current && current.id === id && Boolean(current.streaming) !== streaming
         ? { ...current, streaming }
@@ -1436,63 +1420,19 @@ export class SessionStore {
   private mergeSessionControls(id: string, updated: SessionDetail): void {
     this.activeSession.update((session) =>
       session && session.id === id
-        ? {
-            ...session,
-            currentModelId: updated.currentModelId ?? session.currentModelId,
-            currentModeId: updated.currentModeId ?? session.currentModeId,
-            currentThinkingLevel:
-              updated.currentThinkingLevel ?? session.currentThinkingLevel,
-            ...(updated.models?.length ? { models: updated.models } : {}),
-            ...(updated.modes?.length ? { modes: updated.modes } : {}),
-            ...(updated.thinkingLevels?.length
-              ? { thinkingLevels: updated.thinkingLevels }
-              : {}),
-          }
+        ? mergeSessionControlsUpdate(session, updated)
         : session,
     );
   }
 
   private collectSessionTreeIds(rootId: string): Set<string> {
-    const childrenByParent = new Map<string, string[]>();
-    for (const item of this.sessions()) {
-      if (!item.parentId) continue;
-      const bucket = childrenByParent.get(item.parentId);
-      if (bucket) bucket.push(item.id);
-      else childrenByParent.set(item.parentId, [item.id]);
-    }
-    const visited = new Set<string>([rootId]);
-    const queue: string[] = [rootId];
-    for (let i = 0; i < queue.length; i += 1) {
-      const currentId = queue[i]!;
-      for (const childId of childrenByParent.get(currentId) ?? []) {
-        if (!visited.has(childId)) {
-          visited.add(childId);
-          queue.push(childId);
-        }
-      }
-    }
-    return visited;
+    return collectSessionTreeIds(this.sessions(), rootId);
   }
 
   private removeOptimisticMessage(optimisticId: string): void {
-    this.activeSession.update((session) => {
-      if (!session) return session;
-      if (!session.messages.some((m) => m.id === optimisticId)) {
-        return session;
-      }
-      const messages = session.messages.filter((m) => m.id !== optimisticId);
-      const turns = session.turns?.filter((t) => t.id !== optimisticId);
-      const totalMessages =
-        session.totalMessages !== undefined
-          ? Math.max(0, session.totalMessages - 1)
-          : messages.length;
-      return {
-        ...session,
-        messages,
-        totalMessages,
-        turns,
-      };
-    });
+    this.activeSession.update((session) =>
+      session ? removeOptimisticUserMessage(session, optimisticId) : session,
+    );
   }
 
   private startSessionRunClock(
@@ -1529,89 +1469,10 @@ export class SessionStore {
   }
 
   private upsertMessage(message: SessionMessage): void {
-    this.activeSession.update((session) => {
-      if (!session) {
-        return session;
-      }
-      let existingIndex = session.messages.findIndex(
-        (m) => m.id === message.id,
-      );
-      let replacedOptimisticId: string | null = null;
-      if (
-        existingIndex < 0 &&
-        message.role === 'user' &&
-        !message.id.startsWith(OPTIMISTIC_USER_PREFIX)
-      ) {
-        for (let i = session.messages.length - 1; i >= 0; i -= 1) {
-          const candidate = session.messages[i];
-          if (
-            candidate &&
-            candidate.role === 'user' &&
-            candidate.id.startsWith(OPTIMISTIC_USER_PREFIX)
-          ) {
-            existingIndex = i;
-            replacedOptimisticId = candidate.id;
-            break;
-          }
-        }
-      }
-
-      const messages =
-        existingIndex >= 0
-          ? session.messages.map((m, idx) =>
-              idx === existingIndex ? message : m,
-            )
-          : [...session.messages, message];
-
-      const totalMessages =
-        existingIndex >= 0
-          ? session.totalMessages
-          : (session.totalMessages ?? session.messages.length) + 1;
-
-      let turns = session.turns;
-      const turnPreview =
-        message.role === 'user'
-          ? formatTurnPreview(message.text, message.attachments)
-          : '';
-      if (replacedOptimisticId && turns) {
-        turns = turns.map((t) =>
-          t.id === replacedOptimisticId
-            ? { ...t, id: message.id, text: turnPreview }
-            : t,
-        );
-      } else if (existingIndex < 0 && message.role === 'user') {
-        const nextTurn = {
-          id: message.id,
-          text: turnPreview,
-          messageIndex: (totalMessages ?? messages.length) - 1,
-        };
-        turns = turns ? [...turns, nextTurn] : [nextTurn];
-      }
-
-      return {
-        ...session,
-        title:
-          !session.titlePinned &&
-          (session.title === 'Untitled session' ||
-            session.title === 'New Session') &&
-          message.role === 'user'
-            ? turnPreview.slice(0, 64) || session.title
-            : session.title,
-        messages,
-        totalMessages,
-        turns,
-      };
-    });
+    this.activeSession.update((session) =>
+      session
+        ? upsertSessionMessage(session, message, OPTIMISTIC_USER_PREFIX)
+        : session,
+    );
   }
-}
-
-function countAssistantOutputChars(
-  messages: readonly SessionMessage[],
-): number {
-  let total = 0;
-  for (const msg of messages) {
-    if (msg.role !== 'assistant') continue;
-    total += msg.text.length + (msg.thinking?.length ?? 0);
-  }
-  return total;
 }

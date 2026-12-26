@@ -123,14 +123,8 @@ import {
   type WorkspaceDragItem,
 } from '@features/workspace/utils/workspace-drag';
 import { PinDetailModal } from '@features/transcript/components/pin-detail-modal/pin-detail-modal';
-import {
-  CompactConfirmModal,
-  type CompactConfirmRequest,
-} from '@shared/ui/compact-confirm-modal/compact-confirm-modal';
-import {
-  ImageLightboxModal,
-  type ImagePreviewItem,
-} from '@shared/ui/image-lightbox-modal/image-lightbox-modal';
+import { CompactConfirmModal } from '@shared/ui/compact-confirm-modal/compact-confirm-modal';
+import { ImageLightboxModal } from '@shared/ui/image-lightbox-modal/image-lightbox-modal';
 import {
   ShortcutsHelpModal,
   type ShortcutHelpGroup,
@@ -138,18 +132,13 @@ import {
 } from '@shared/ui/shortcuts-help-modal/shortcuts-help-modal';
 import { SwitchEngineModal } from '@features/sessions/components/switch-engine-modal/switch-engine-modal';
 import { SwitchEngineFlowService } from '@features/sessions/services/switch-engine-flow.service';
+import { TranscriptScrollService } from '@features/transcript/services/transcript-scroll.service';
+import { WorkbenchOverlayService } from './workbench-overlay.service';
 import { buildPaletteItems } from '@shared/utils/command-palette-items';
 import {
   PaneResizeDirective,
   type PaneResizeDelta,
 } from '@shared/directives/pane-resize.directive';
-
-interface SessionScrollSnapshot {
-  scrollTop: number;
-  atBottom: boolean;
-  activeTurnId: string | null;
-  firstMessageIndex: number;
-}
 
 export type OpenTab = SessionTabItem;
 
@@ -204,13 +193,9 @@ export class App implements OnInit, OnDestroy {
   private readonly switchEngineFlow = inject(SwitchEngineFlowService);
   protected readonly gitRepos = inject(GitReposService);
   private readonly composerState = inject(ComposerStateService);
+  private readonly transcriptScroll = inject(TranscriptScrollService);
+  private readonly overlays = inject(WorkbenchOverlayService);
   private readonly vscodeDisposables: Array<() => void> = [];
-  private readonly sessionScrollPositions = new Map<
-    string,
-    SessionScrollSnapshot
-  >();
-  private scrollRafId: number | null = null;
-  private userScrolledAway = false;
 
   private readonly transcriptView = viewChild(TranscriptView);
   private transcriptRef(): { nativeElement: HTMLElement } | undefined {
@@ -228,10 +213,10 @@ export class App implements OnInit, OnDestroy {
       saveScroll: (sessionId) => this.saveTranscriptScroll(sessionId),
       restoreScroll: (sessionId) => this.restoreTranscriptScroll(sessionId),
       scrollToBottom: (force) => this.scrollTranscriptToBottom(force),
-      isUserScrolledAway: () => this.userScrolledAway,
+      isUserScrolledAway: () => this.transcriptScroll.isUserScrolledAway,
       cancelEdit: () => this.cancelEditUserMessage(),
       onDeleteScrollPosition: (sessionId) =>
-        this.sessionScrollPositions.delete(sessionId),
+        this.transcriptScroll.deletePosition(sessionId),
       onCloseSidebarDrawer: () => {
         if (this.useSidebarDrawer()) {
           this.sidebarOpen.set(false);
@@ -480,15 +465,8 @@ export class App implements OnInit, OnDestroy {
   protected readonly quotaLoading = this.engineCatalog.quotaLoading;
   protected readonly quotaError = this.engineCatalog.quotaError;
   protected readonly tuiActionsByEngine = this.engineCatalog.tuiActionsByEngine;
-  protected readonly activeTuiModal = signal<{
-    engineId: string;
-    actionId: string;
-    title: string;
-    cwd?: string;
-  } | null>(null);
-  protected readonly editingComposerPin = signal<PinNoteEditRequest | null>(
-    null,
-  );
+  protected readonly activeTuiModal = this.overlays.activeTuiModal;
+  protected readonly editingComposerPin = this.overlays.editingComposerPin;
   protected readonly editingComposerPinTarget = computed<
     AnnotationTarget | undefined
   >(() => {
@@ -642,18 +620,20 @@ export class App implements OnInit, OnDestroy {
   });
   protected readonly initializing = signal(true);
   protected readonly initStatus = signal('Starting Morse...');
-  protected readonly previewingImage = signal<ImagePreviewItem | null>(null);
-  protected readonly previewingPin = signal<ParsedPinChip | null>(null);
-  protected readonly compactConfirm = signal<CompactConfirmRequest | null>(null);
+  protected readonly previewingImage = this.overlays.previewingImage;
+  protected readonly previewingPin = this.overlays.previewingPin;
+  protected readonly compactConfirm = this.overlays.compactConfirm;
   protected readonly switchEngineModal = this.switchEngineFlow.modal;
   protected readonly availableSwitchEngines = computed(() =>
     this.engines().filter((e) => e.available),
   );
-  protected readonly paletteOpen = signal(false);
-  protected readonly paletteInitialQuery = signal('');
-  protected readonly findInFilesOpen = signal(false);
-  protected readonly findInFilesInitialQuery = signal('');
-  protected readonly findInFilesInitialDir = signal('');
+  protected readonly paletteOpen = this.overlays.paletteOpen;
+  protected readonly paletteInitialQuery = this.overlays.paletteInitialQuery;
+  protected readonly findInFilesOpen = this.overlays.findInFilesOpen;
+  protected readonly findInFilesInitialQuery =
+    this.overlays.findInFilesInitialQuery;
+  protected readonly findInFilesInitialDir =
+    this.overlays.findInFilesInitialDir;
   protected readonly findInFilesOpenFiles = computed<readonly string[]>(() => {
     const cwd = this.activeWorkspaceCwd();
     if (!cwd) return [];
@@ -667,8 +647,8 @@ export class App implements OnInit, OnDestroy {
     }
     return paths;
   });
-  protected readonly keysModalOpen = signal(false);
-  protected readonly projectPickerOpen = signal(false);
+  protected readonly keysModalOpen = this.overlays.keysModalOpen;
+  protected readonly projectPickerOpen = this.overlays.projectPickerOpen;
 
   protected readonly modes = computed<ModelOption[]>(() => {
     const active = this.activeSession();
@@ -737,34 +717,14 @@ export class App implements OnInit, OnDestroy {
     if (event.key !== 'Escape') {
       return;
     }
-    if (
-      this.activeTuiModal() ||
-      this.codeBlockModal.isOpen() ||
-      this.editingComposerPin()
-    ) {
-      return;
-    }
-    if (this.paletteOpen()) {
+    const overlayResult = this.overlays.handleEscape(
+      this.codeBlockModal.isOpen(),
+    );
+    if (overlayResult === 'closed') {
       event.preventDefault();
-      this.closeCommandPalette();
       return;
     }
-    if (this.findInFilesOpen()) {
-      event.preventDefault();
-      this.closeFindInFiles();
-      return;
-    }
-    if (this.keysModalOpen()) {
-      event.preventDefault();
-      this.closeKeysModal();
-      return;
-    }
-    if (this.previewingPin()) {
-      return;
-    }
-    if (this.previewingImage()) {
-      event.preventDefault();
-      this.closeImagePreview();
+    if (overlayResult === 'blocked') {
       return;
     }
     if (this.useRightPanelDrawer() && this.rightPanel()) {
@@ -779,18 +739,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected anyModalOpen(): boolean {
-    return (
-      this.activeTuiModal() !== null ||
-      this.codeBlockModal.isOpen() ||
-      this.editingComposerPin() !== null ||
-      this.paletteOpen() ||
-      this.findInFilesOpen() ||
-      this.keysModalOpen() ||
-      this.projectPickerOpen() ||
-      this.previewingImage() !== null ||
-      this.previewingPin() !== null ||
-      this.compactConfirm() !== null
-    );
+    return this.overlays.hasAnyOverlay(this.codeBlockModal.isOpen());
   }
 
   protected readonly commandPaletteShortcut = computed(() => {
@@ -1009,10 +958,7 @@ export class App implements OnInit, OnDestroy {
     }
     this.vscodeDisposables.length = 0;
     this.sessionStream.stop();
-    if (this.scrollRafId !== null) {
-      cancelAnimationFrame(this.scrollRafId);
-      this.scrollRafId = null;
-    }
+    this.transcriptScroll.cancelPendingFrame();
   }
 
   protected toggleSidebar(): void {
@@ -1445,7 +1391,7 @@ export class App implements OnInit, OnDestroy {
   protected onCloseTab(id: string): void {
     const { closedActive, fallbackId } = this.sessionTabs.closeTab(
       id,
-      (sessionId) => this.sessionScrollPositions.delete(sessionId),
+      (sessionId) => this.transcriptScroll.deletePosition(sessionId),
     );
     if (closedActive) {
       if (fallbackId) {
@@ -1513,19 +1459,19 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected openImagePreview(image: { src: string; name: string }): void {
-    this.previewingImage.set(image);
+    this.overlays.openImagePreview(image);
   }
 
   protected closeImagePreview(): void {
-    this.previewingImage.set(null);
+    this.overlays.closeImagePreview();
   }
 
   protected openPinPreview(pin: ParsedPinChip): void {
-    this.previewingPin.set(pin);
+    this.overlays.openPinPreview(pin);
   }
 
   protected closePinPreview(): void {
-    this.previewingPin.set(null);
+    this.overlays.closePinPreview();
   }
 
   protected openPreviewedPinFile(pin: ParsedPinChip): void {
@@ -1687,13 +1633,11 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected openCommandPalette(initialQuery = ''): void {
-    this.paletteInitialQuery.set(initialQuery);
-    this.paletteOpen.set(true);
+    this.overlays.openCommandPalette(initialQuery);
   }
 
   protected closeCommandPalette(): void {
-    this.paletteOpen.set(false);
-    this.paletteInitialQuery.set('');
+    this.overlays.closeCommandPalette();
   }
 
   protected onSelectPaletteItem(item: PaletteItem): void {
@@ -1709,16 +1653,14 @@ export class App implements OnInit, OnDestroy {
         ? selected
         : '';
     const activeTab = this.activeFileTab();
-    this.findInFilesInitialQuery.set(seedQuery);
-    this.findInFilesInitialDir.set(
+    this.overlays.openFindInFiles(
+      seedQuery,
       activeTab ? fileDirName(activeTab.path) : '',
     );
-    this.findInFilesOpen.set(true);
   }
 
   protected closeFindInFiles(): void {
-    this.findInFilesOpen.set(false);
-    this.findInFilesInitialQuery.set('');
+    this.overlays.closeFindInFiles();
   }
 
   protected onOpenSearchMatch(event: OpenSearchMatchEvent): void {
@@ -1731,11 +1673,11 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected openKeysModal(): void {
-    this.keysModalOpen.set(true);
+    this.overlays.openKeysModal();
   }
 
   protected closeKeysModal(): void {
-    this.keysModalOpen.set(false);
+    this.overlays.closeKeysModal();
   }
 
   protected dismissLiveSelection(): void {
@@ -1751,15 +1693,15 @@ export class App implements OnInit, OnDestroy {
       this.onNewSession(this.vscode.context.workspaceCwd);
       return;
     }
-    this.projectPickerOpen.set(true);
+    this.overlays.openProjectPicker();
   }
 
   protected closeProjectPicker(): void {
-    this.projectPickerOpen.set(false);
+    this.overlays.closeProjectPicker();
   }
 
   protected onChooseProjectDirectory(cwd: string): void {
-    this.projectPickerOpen.set(false);
+    this.overlays.closeProjectPicker();
     this.onNewSession(cwd);
   }
 
@@ -1784,55 +1726,18 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected onTranscriptScroll(): void {
-    if (this.scrollRafId !== null) {
-      return;
-    }
-    this.scrollRafId = requestAnimationFrame(() => {
-      this.scrollRafId = null;
-      const container = this.transcriptRef()?.nativeElement;
-      if (!container) return;
-
-      if (
-        container.scrollTop <= 120 &&
-        this.activeSession()?.hasMoreMessages &&
-        !this.loadingOlderMessages()
-      ) {
-        void this.loadOlderMessages();
-      }
-
-      const distanceFromBottom =
-        container.scrollHeight - container.scrollTop - container.clientHeight;
-      this.userScrolledAway = distanceFromBottom > 80;
-
-      const turnEls = container.querySelectorAll<HTMLElement>(
-        '[data-user-turn-id]',
-      );
-      if (turnEls.length === 0) return;
-
-      const atBottom =
-        container.scrollHeight - container.scrollTop - container.clientHeight <=
-        24;
-      let currentId: string | null;
-      if (atBottom) {
-        currentId =
-          turnEls[turnEls.length - 1]?.getAttribute('data-user-turn-id') ??
-          null;
-      } else {
-        const topEdge = container.getBoundingClientRect().top + 80;
-        currentId = turnEls[0]?.getAttribute('data-user-turn-id') ?? null;
-        for (const el of turnEls) {
-          if (el.getBoundingClientRect().top <= topEdge) {
-            currentId = el.getAttribute('data-user-turn-id');
-          } else {
-            break;
-          }
-        }
-      }
-      if (this.activeTurnId() !== currentId) {
-        this.activeTurnId.set(currentId);
-      }
-      this.saveTranscriptScroll();
-    });
+    this.transcriptScroll.handleScroll(
+      () => this.transcriptRef()?.nativeElement,
+      () => ({
+        sessionId: this.activeSession()?.id,
+        firstMessageIndex: this.activeSession()?.firstMessageIndex ?? 0,
+        hasMoreMessages: Boolean(this.activeSession()?.hasMoreMessages),
+        loadingOlder: this.loadingOlderMessages(),
+        activeTurnId: this.activeTurnId(),
+        onActiveTurnChange: (id) => this.activeTurnId.set(id),
+        onLoadOlder: () => void this.loadOlderMessages(),
+      }),
+    );
   }
 
   protected async loadOlderMessages(limit = MESSAGE_PAGE_SIZE): Promise<void> {
@@ -1841,54 +1746,38 @@ export class App implements OnInit, OnDestroy {
     const prevScrollTop = container?.scrollTop ?? 0;
     const loaded = await this.sessionStore.loadOlderMessages(limit);
     if (!loaded) return;
-    requestAnimationFrame(() => {
-      const el = this.transcriptRef()?.nativeElement;
-      if (el) {
-        el.scrollTop = prevScrollTop + (el.scrollHeight - prevScrollHeight);
-      }
-    });
+    this.transcriptScroll.preserveScrollAfterPrepend(
+      () => this.transcriptRef()?.nativeElement,
+      prevScrollHeight,
+      prevScrollTop,
+    );
   }
 
   protected async scrollToTurn(id: string): Promise<void> {
-    const container = this.transcriptRef()?.nativeElement;
-    if (!container) return;
-
-    let target = container.querySelector<HTMLElement>(
-      `[data-user-turn-id="${id}"]`,
+    await this.transcriptScroll.scrollToTurn(
+      id,
+      () => this.transcriptRef()?.nativeElement,
+      async () => {
+        const session = this.activeSession();
+        const turnMeta = session?.turns?.find((t) => t.id === id);
+        const loadedFrom = session?.firstMessageIndex ?? 0;
+        if (session && turnMeta && turnMeta.messageIndex < loadedFrom) {
+          await this.loadOlderMessages(loadedFrom - turnMeta.messageIndex + 4);
+          return true;
+        }
+        return false;
+      },
+      (nextId) => this.activeTurnId.set(nextId),
     );
-
-    if (!target) {
-      const session = this.activeSession();
-      const turnMeta = session?.turns?.find((t) => t.id === id);
-      const loadedFrom = session?.firstMessageIndex ?? 0;
-      if (session && turnMeta && turnMeta.messageIndex < loadedFrom) {
-        const needed = loadedFrom - turnMeta.messageIndex + 4;
-        await this.loadOlderMessages(needed);
-        await new Promise<void>((resolve) =>
-          requestAnimationFrame(() => resolve()),
-        );
-        target =
-          this.transcriptRef()?.nativeElement.querySelector<HTMLElement>(
-            `[data-user-turn-id="${id}"]`,
-          ) ?? null;
-      }
-    }
-
-    if (target) {
-      this.activeTurnId.set(id);
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
   }
 
   protected jumpToLatest(): void {
-    const container = this.transcriptRef()?.nativeElement;
-    if (container) {
-      container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
-    }
     const turns = this.userTurns();
-    if (turns.length > 0) {
-      this.activeTurnId.set(turns[turns.length - 1]!.id);
-    }
+    this.transcriptScroll.jumpToLatest(
+      this.transcriptRef()?.nativeElement,
+      turns.at(-1)?.id,
+      (id) => this.activeTurnId.set(id),
+    );
   }
 
   protected formatEngineName(engineId: string | undefined): string {
@@ -2020,76 +1909,34 @@ export class App implements OnInit, OnDestroy {
   private saveTranscriptScroll(
     sessionId: string | undefined = this.activeSession()?.id,
   ): void {
-    if (!sessionId) return;
-    const el = this.transcriptRef()?.nativeElement;
-    if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    this.sessionScrollPositions.set(sessionId, {
-      scrollTop: el.scrollTop,
-      atBottom: distanceFromBottom <= 80,
-      activeTurnId: this.activeTurnId(),
-      firstMessageIndex: this.activeSession()?.firstMessageIndex ?? 0,
-    });
+    this.transcriptScroll.save(
+      sessionId,
+      this.transcriptRef()?.nativeElement,
+      this.activeTurnId(),
+      this.activeSession()?.firstMessageIndex ?? 0,
+    );
   }
 
   private restoreTranscriptScroll(sessionId: string): void {
-    const saved = this.sessionScrollPositions.get(sessionId);
-    if (!saved || saved.atBottom) {
-      this.scrollTranscriptToBottom(true);
-      return;
-    }
-    this.userScrolledAway = true;
-    if (saved.activeTurnId) {
-      this.activeTurnId.set(saved.activeTurnId);
-    }
-    const restore = () => {
-      if (this.activeTabId() !== sessionId) return;
-      const el = this.transcriptRef()?.nativeElement;
-      if (!el) return;
-      const currentFirst = this.activeSession()?.firstMessageIndex ?? 0;
-      if (currentFirst === saved.firstMessageIndex) {
-        const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
-        el.scrollTop = Math.min(saved.scrollTop, maxTop);
-      } else if (saved.activeTurnId) {
-        const target = el.querySelector<HTMLElement>(
-          `[data-user-turn-id="${saved.activeTurnId}"]`,
-        );
-        if (target) {
-          target.scrollIntoView({ behavior: 'auto', block: 'start' });
-        } else {
-          const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
-          el.scrollTop = Math.min(saved.scrollTop, maxTop);
-        }
-      }
-      if (saved.activeTurnId) {
-        this.activeTurnId.set(saved.activeTurnId);
-      }
-    };
-    requestAnimationFrame(() => {
-      restore();
-      requestAnimationFrame(restore);
-    });
+    this.transcriptScroll.restore(
+      sessionId,
+      () => ({
+        activeTabId: this.activeTabId(),
+        container: this.transcriptRef()?.nativeElement,
+        firstMessageIndex: this.activeSession()?.firstMessageIndex ?? 0,
+        lastTurnId: this.userTurns().at(-1)?.id,
+      }),
+      (id) => this.activeTurnId.set(id),
+    );
   }
 
   private scrollTranscriptToBottom(force = false): void {
-    if (force) {
-      this.userScrolledAway = false;
-    }
-    const snap = () => {
-      if (!force && this.userScrolledAway) return;
-      const el = this.transcriptRef()?.nativeElement;
-      if (el) {
-        el.scrollTop = el.scrollHeight;
-      }
-      const turns = this.userTurns();
-      if (turns.length > 0) {
-        this.activeTurnId.set(turns[turns.length - 1]!.id);
-      }
-    };
-    requestAnimationFrame(() => {
-      snap();
-      requestAnimationFrame(snap);
-    });
+    this.transcriptScroll.scrollToBottom(
+      () => this.transcriptRef()?.nativeElement,
+      () => this.userTurns().at(-1)?.id,
+      (id) => this.activeTurnId.set(id),
+      force,
+    );
   }
 }
 
