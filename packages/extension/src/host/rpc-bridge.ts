@@ -1,30 +1,23 @@
 import * as vscode from 'vscode';
 import type {
-  CreateSessionRequest,
-  EditMessageRequest,
-  HostConfirmRequest,
-  EnqueuePromptRequest,
-  ForkMessageRequest,
   HostToWebviewMessage,
   MorseRpcMethod,
-  PrepareSwitchEngineRequest,
-  RenameSessionRequest,
-  ReorderQueueRequest,
-  ResolveInteractionRequest,
-  SendPromptRequest,
-  SetSessionModeRequest,
-  SetSessionModelRequest,
-  SetSessionThinkingRequest,
-  SwitchEngineRequest,
+  MorseRpcParams,
+  MorseRpcResult,
   WebviewToHostMessage,
 } from '@morse/protocol';
 import {
   RuntimeError,
   listWorkspaceFiles,
-  type ListSessionsFilter,
   type MorseRuntime,
 } from '@morse/runtime';
 import type { OutputChannelLogger } from './logger';
+
+type RpcHandlerMap = {
+  [M in MorseRpcMethod]: (
+    params: MorseRpcParams<M>,
+  ) => MorseRpcResult<M> | Promise<MorseRpcResult<M>>;
+};
 
 export interface WebviewHostCallbacks {
   onReady?: () => void;
@@ -35,11 +28,13 @@ export interface WebviewHostCallbacks {
 /**
  * Connects one VS Code webview to the shared in-process `MorseRuntime`.
  * Handles RPC requests, global/session event streams, and IDE host actions,
- * and cleans up all active subscriptions when the webview is disposed.
+ * and cleans up all active subscriptions and timers when the webview is disposed.
  */
 export class WebviewRpcBridge implements vscode.Disposable {
   private readonly subscriptions = new Map<string, () => void>();
+  private readonly pendingTimers = new Set<ReturnType<typeof setTimeout>>();
   private readonly messageListener: vscode.Disposable;
+  private readonly handlers: RpcHandlerMap;
   private disposed = false;
 
   constructor(
@@ -48,6 +43,7 @@ export class WebviewRpcBridge implements vscode.Disposable {
     private readonly logger: OutputChannelLogger,
     private readonly callbacks: WebviewHostCallbacks = {},
   ) {
+    this.handlers = this.createHandlers();
     this.messageListener = this.webview.onDidReceiveMessage((raw: unknown) => {
       void this.handleMessage(raw);
     });
@@ -66,6 +62,10 @@ export class WebviewRpcBridge implements vscode.Disposable {
     }
     this.disposed = true;
     this.messageListener.dispose();
+    for (const timer of this.pendingTimers) {
+      clearTimeout(timer);
+    }
+    this.pendingTimers.clear();
     for (const unsubscribe of this.subscriptions.values()) {
       try {
         unsubscribe();
@@ -135,14 +135,22 @@ export class WebviewRpcBridge implements vscode.Disposable {
     }
   }
 
-  private async dispatchRpc(
+  private dispatchRpc(
     method: MorseRpcMethod,
     params: unknown,
-  ): Promise<unknown> {
-    const p = (params ?? {}) as Record<string, unknown>;
-    switch (method) {
-      case 'host/confirm': {
-        const request = p as unknown as HostConfirmRequest;
+  ): unknown {
+    const handler = this.handlers[method] as
+      | ((value: unknown) => unknown)
+      | undefined;
+    if (!handler) {
+      throw new Error(`Unknown RPC method: ${String(method)}`);
+    }
+    return handler(params ?? {});
+  }
+
+  private createHandlers(): RpcHandlerMap {
+    return {
+      'host/confirm': async (request) => {
         const label = request.confirmLabel?.trim() || 'OK';
         const message = request.title?.trim()
           ? `${request.title}\n\n${request.message}`
@@ -159,33 +167,33 @@ export class WebviewRpcBridge implements vscode.Disposable {
               label,
             );
         return choice === label;
-      }
-      case 'engines/list':
-        return this.runtime.engines.listEngines();
-      case 'engines/models':
-        return this.runtime.engines.getEngineModels(
-          String(p['id'] ?? ''),
-          Boolean(p['refresh']),
-        );
-      case 'engines/quota':
-        return (
-          (await this.runtime.engines.getEngineQuota(
-            String(p['id'] ?? ''),
-            Boolean(p['refresh']),
-          )) ?? null
-        );
-      case 'engines/tui-actions':
-        return this.runtime.engines.getTuiActions(String(p['id'] ?? ''));
-      case 'terminals/open': {
-        const engineId = String(p['engineId'] ?? '');
-        const actionId = String(p['actionId'] ?? '');
+      },
+      'engines/list': () => this.runtime.engines.listEngines(),
+      'engines/models': (params) =>
+        this.runtime.engines.getEngineModels(
+          String(params.id ?? ''),
+          Boolean(params.refresh),
+        ),
+      'engines/quota': async (params) =>
+        (await this.runtime.engines.getEngineQuota(
+          String(params.id ?? ''),
+          Boolean(params.refresh),
+        )) ?? null,
+      'engines/tui-actions': (params) =>
+        this.runtime.engines.getTuiActions(String(params.id ?? '')),
+      'terminals/open': (params) => {
+        const engineId = String(params.engineId ?? '');
+        const actionId = String(params.actionId ?? '');
         const action = this.runtime.engines.resolveTuiAction(engineId, actionId);
         if (!action) {
           throw new Error(
             `Unknown TUI action "${actionId}" for engine "${engineId}"`,
           );
         }
-        const cwd = typeof p['cwd'] === 'string' && p['cwd'].trim() ? p['cwd'].trim() : undefined;
+        const cwd =
+          typeof params.cwd === 'string' && params.cwd.trim()
+            ? params.cwd.trim()
+            : undefined;
         const terminal = vscode.window.createTerminal({
           name: action.label,
           cwd,
@@ -195,146 +203,141 @@ export class WebviewRpcBridge implements vscode.Disposable {
         terminal.show();
         if (action.initialInput) {
           const delayMs = action.initialInputDelayMs ?? 1200;
-          setTimeout(() => {
-            terminal.sendText(action.initialInput!.replace(/\r?\n?$/, ''), true);
+          const initialInput = action.initialInput.replace(/\r?\n?$/, '');
+          const timer = setTimeout(() => {
+            this.pendingTimers.delete(timer);
+            if (!this.disposed) {
+              terminal.sendText(initialInput, true);
+            }
           }, delayMs);
+          this.pendingTimers.add(timer);
         }
         return { opened: true };
-      }
-      case 'workspace/directories':
-        return this.runtime.browseDirectories(
-          typeof p['path'] === 'string' ? p['path'] : undefined,
-        );
-      case 'workspace/files': {
+      },
+      'workspace/directories': (params) =>
+        this.runtime.browseDirectories(
+          typeof params?.path === 'string' ? params.path : undefined,
+        ),
+      'workspace/files': (params) => {
         const cwd =
-          typeof p['cwd'] === 'string' && p['cwd'].trim()
-            ? p['cwd'].trim()
+          typeof params?.cwd === 'string' && params.cwd.trim()
+            ? params.cwd.trim()
             : vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ??
               process.cwd();
-        return listWorkspaceFiles(cwd, { fresh: Boolean(p['fresh']) });
-      }
-      case 'sessions/list':
-        return this.runtime.sessions.listSessions(p as ListSessionsFilter);
-      case 'sessions/reconcile':
-        return this.runtime.sessions.reconcileAllSessions();
-      case 'sessions/rename':
-        return this.runtime.sessions.renameSession(
-          String(p['id'] ?? ''),
-          p['payload'] as RenameSessionRequest,
-        );
-      case 'sessions/get':
-        return this.runtime.sessions.getSession(
-          String(p['id'] ?? ''),
-          p['options'] as
-            | { limit?: number; before?: number; beforeId?: string }
-            | undefined,
-        );
-      case 'sessions/messages':
-        return this.runtime.sessions.getSessionMessages(
-          String(p['id'] ?? ''),
-          p['options'] as
-            | { limit?: number; before?: number; beforeId?: string }
-            | undefined,
-        );
-      case 'sessions/create':
-        return this.runtime.sessions.createSession(
-          p as unknown as CreateSessionRequest,
-        );
-      case 'sessions/prompt':
-        return this.runtime.sessions.sendPrompt(
-          String(p['id'] ?? ''),
-          p['payload'] as SendPromptRequest,
-        );
-      case 'sessions/fork':
-        return this.runtime.sessions.forkMessage(
-          String(p['id'] ?? ''),
-          p['payload'] as ForkMessageRequest,
-        );
-      case 'sessions/edit':
-        return this.runtime.sessions.editMessage(
-          String(p['id'] ?? ''),
-          p['payload'] as EditMessageRequest,
-        );
-      case 'sessions/compact':
-        return this.runtime.sessions.compactSession(
-          String(p['id'] ?? ''),
-          typeof p['instructions'] === 'string' ? p['instructions'] : undefined,
-        );
-      case 'sessions/switch-engine/prepare':
-        return this.runtime.sessions.prepareSwitchEngine(
-          String(p['id'] ?? ''),
-          p['payload'] as PrepareSwitchEngineRequest,
-        );
-      case 'sessions/switch-engine':
-        return this.runtime.sessions.switchEngine(
-          String(p['id'] ?? ''),
-          p['payload'] as SwitchEngineRequest,
-        );
-      case 'sessions/queue/get':
-        return this.runtime.sessions.getQueueState(String(p['id'] ?? ''));
-      case 'sessions/queue/enqueue':
-        return this.runtime.sessions.enqueuePrompt(
-          String(p['id'] ?? ''),
-          p['payload'] as EnqueuePromptRequest,
-        );
-      case 'sessions/queue/remove':
-        return this.runtime.sessions.removeQueuedPrompt(
-          String(p['id'] ?? ''),
-          String(p['itemId'] ?? ''),
-        );
-      case 'sessions/queue/reorder': {
-        const payload = p['payload'] as ReorderQueueRequest;
-        return this.runtime.sessions.reorderQueue(
-          String(p['id'] ?? ''),
-          payload.itemId,
-          payload.targetId,
-        );
-      }
-      case 'sessions/queue/sendNow':
-        return this.runtime.sessions.sendQueuedNow(
-          String(p['id'] ?? ''),
-          String(p['itemId'] ?? ''),
-        );
-      case 'sessions/queue/continue':
-        return this.runtime.sessions.continueQueue(String(p['id'] ?? ''));
-      case 'sessions/queue/continueAnswer':
-        return this.runtime.sessions.continueInterruptedAnswer(
-          String(p['id'] ?? ''),
-        );
-      case 'sessions/queue/resume':
-        return this.runtime.sessions.resumeQueue(String(p['id'] ?? ''));
-      case 'sessions/model':
-        return this.runtime.sessions.setModel(
-          String(p['id'] ?? ''),
-          p['payload'] as SetSessionModelRequest,
-        );
-      case 'sessions/mode':
-        return this.runtime.sessions.setMode(
-          String(p['id'] ?? ''),
-          p['payload'] as SetSessionModeRequest,
-        );
-      case 'sessions/thinking':
-        return this.runtime.sessions.setThinkingLevel(
-          String(p['id'] ?? ''),
-          p['payload'] as SetSessionThinkingRequest,
-        );
-      case 'sessions/abort':
-        return this.runtime.sessions.abortSession(String(p['id'] ?? ''));
-      case 'sessions/interactions/resolve':
-        return this.runtime.sessions.resolveInteraction(
-          String(p['id'] ?? ''),
-          String(p['interactionId'] ?? ''),
-          p['payload'] as ResolveInteractionRequest,
-        );
-      case 'sessions/delete':
-        return this.runtime.sessions.deleteSession(String(p['id'] ?? ''));
-      case 'sessions/deleteProject':
-        return this.runtime.sessions.deleteProject(String(p['cwd'] ?? ''));
-      default: {
-        const exhaustive: never = method;
-        throw new Error(`Unknown RPC method: ${String(exhaustive)}`);
-      }
-    }
+        return listWorkspaceFiles(cwd, { fresh: Boolean(params?.fresh) });
+      },
+      'sessions/list': (params) =>
+        this.runtime.sessions.listSessions(params),
+      'sessions/reconcile': () =>
+        this.runtime.sessions.reconcileAllSessions(),
+      'sessions/rename': (params) =>
+        this.runtime.sessions.renameSession(
+          String(params.id ?? ''),
+          params.payload,
+        ),
+      'sessions/get': (params) =>
+        this.runtime.sessions.getSession(
+          String(params.id ?? ''),
+          params.options,
+        ),
+      'sessions/messages': (params) =>
+        this.runtime.sessions.getSessionMessages(
+          String(params.id ?? ''),
+          params.options,
+        ),
+      'sessions/create': (params) =>
+        this.runtime.sessions.createSession(params),
+      'sessions/prompt': (params) =>
+        this.runtime.sessions.sendPrompt(
+          String(params.id ?? ''),
+          params.payload,
+        ),
+      'sessions/fork': (params) =>
+        this.runtime.sessions.forkMessage(
+          String(params.id ?? ''),
+          params.payload,
+        ),
+      'sessions/edit': (params) =>
+        this.runtime.sessions.editMessage(
+          String(params.id ?? ''),
+          params.payload,
+        ),
+      'sessions/compact': (params) =>
+        this.runtime.sessions.compactSession(
+          String(params.id ?? ''),
+          typeof params.instructions === 'string'
+            ? params.instructions
+            : undefined,
+        ),
+      'sessions/switch-engine/prepare': (params) =>
+        this.runtime.sessions.prepareSwitchEngine(
+          String(params.id ?? ''),
+          params.payload,
+        ),
+      'sessions/switch-engine': (params) =>
+        this.runtime.sessions.switchEngine(
+          String(params.id ?? ''),
+          params.payload,
+        ),
+      'sessions/queue/get': (params) =>
+        this.runtime.sessions.getQueueState(String(params.id ?? '')),
+      'sessions/queue/enqueue': (params) =>
+        this.runtime.sessions.enqueuePrompt(
+          String(params.id ?? ''),
+          params.payload,
+        ),
+      'sessions/queue/remove': (params) =>
+        this.runtime.sessions.removeQueuedPrompt(
+          String(params.id ?? ''),
+          String(params.itemId ?? ''),
+        ),
+      'sessions/queue/reorder': (params) =>
+        this.runtime.sessions.reorderQueue(
+          String(params.id ?? ''),
+          params.payload.itemId,
+          params.payload.targetId,
+        ),
+      'sessions/queue/sendNow': (params) =>
+        this.runtime.sessions.sendQueuedNow(
+          String(params.id ?? ''),
+          String(params.itemId ?? ''),
+        ),
+      'sessions/queue/continue': (params) =>
+        this.runtime.sessions.continueQueue(String(params.id ?? '')),
+      'sessions/queue/continueAnswer': (params) =>
+        this.runtime.sessions.continueInterruptedAnswer(
+          String(params.id ?? ''),
+        ),
+      'sessions/queue/resume': (params) =>
+        this.runtime.sessions.resumeQueue(String(params.id ?? '')),
+      'sessions/model': (params) =>
+        this.runtime.sessions.setModel(
+          String(params.id ?? ''),
+          params.payload,
+        ),
+      'sessions/mode': (params) =>
+        this.runtime.sessions.setMode(
+          String(params.id ?? ''),
+          params.payload,
+        ),
+      'sessions/thinking': (params) =>
+        this.runtime.sessions.setThinkingLevel(
+          String(params.id ?? ''),
+          params.payload,
+        ),
+      'sessions/abort': (params) =>
+        this.runtime.sessions.abortSession(String(params.id ?? '')),
+      'sessions/interactions/resolve': (params) =>
+        this.runtime.sessions.resolveInteraction(
+          String(params.id ?? ''),
+          String(params.interactionId ?? ''),
+          params.payload,
+        ),
+      'sessions/delete': (params) =>
+        this.runtime.sessions.deleteSession(String(params.id ?? '')),
+      'sessions/deleteProject': (params) =>
+        this.runtime.sessions.deleteProject(String(params.cwd ?? '')),
+    };
   }
 
   private handleSubscribe(

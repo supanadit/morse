@@ -18,6 +18,7 @@
   "scripts": {
     "build": "node build.mjs",
     "check-types": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
     "prepack": "node build.mjs"
   },
   "dependencies": {

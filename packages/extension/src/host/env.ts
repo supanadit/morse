@@ -112,27 +112,33 @@ function queryRegistryKey(regKey: string): Array<[string, string]> {
       windowsHide: true,
       timeout: 2000,
     });
-    const results: Array<[string, string]> = [];
-    for (const rawLine of stdout.split(/\r?\n/)) {
-      const match = /^\s{4}(.+?)\s{4}(REG_SZ|REG_EXPAND_SZ)\s{4}(.*)$/.exec(
-        rawLine,
-      );
-      if (!match) {
-        continue;
-      }
-      const name = match[1]?.trim();
-      const value = match[3] ?? '';
-      if (name && value.length > 0) {
-        results.push([name, value]);
-      }
-    }
-    return results;
+    return parseRegistryQueryOutput(stdout);
   } catch {
     return [];
   }
 }
 
-function expandWindowsEnvRefs(
+export function parseRegistryQueryOutput(
+  stdout: string,
+): Array<[string, string]> {
+  const results: Array<[string, string]> = [];
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const match = /^\s{4}(.+?)\s{4}(REG_SZ|REG_EXPAND_SZ)\s{4}(.*)$/.exec(
+      rawLine,
+    );
+    if (!match) {
+      continue;
+    }
+    const name = match[1]?.trim();
+    const value = match[3] ?? '';
+    if (name && value.length > 0) {
+      results.push([name, value]);
+    }
+  }
+  return results;
+}
+
+export function expandWindowsEnvRefs(
   value: string,
   env: NodeJS.ProcessEnv,
 ): string {

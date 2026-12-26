@@ -1,0 +1,313 @@
+import type { ModelOption, SlashCommandOption } from './engine.js';
+import type { PendingInteraction } from './interaction.js';
+
+export type SwitchEngineContextMode =
+  | 'auto'
+  | 'handoff-prompt'
+  | 'digest'
+  | 'full-transcript'
+  | 'none';
+
+export type SessionHandoffTier =
+  | 'existing-compaction'
+  | 'handoff-prompt'
+  | 'compaction-plus-digest'
+  | 'transcript-digest'
+  | 'full-transcript'
+  | 'none';
+
+export interface SessionHandoffMeta {
+  fromEngineId: string;
+  toEngineId: string;
+  fromModelId?: string;
+  toModelId?: string;
+  tier: SessionHandoffTier;
+  fallbackReason?: string;
+  estimatedTokens: number;
+}
+
+export interface SessionSegmentSummary {
+  engineId: string;
+  sessionId: string;
+  modelId?: string;
+  startedAt: string;
+  endedAt?: string;
+  messageCount?: number;
+  handoff?: {
+    tier: SessionHandoffTier;
+    estimatedTokens: number;
+    fallbackReason?: string;
+  };
+}
+
+export interface SessionSummary {
+  id: string;
+  engineId: string;
+  engineSessionId?: string;
+  cwd: string;
+  title: string;
+  titlePinned?: boolean;
+  messageCount?: number;
+  segmentCount?: number;
+  engineIds?: string[];
+  parentId?: string;
+  subagent?: boolean;
+  origin?: 'fork' | 'edit' | 'subagent';
+  active?: boolean;
+  streaming?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type TraceStepStatus = 'running' | 'completed' | 'failed';
+
+export interface SessionTraceStep {
+  id: string;
+  kind: 'thought' | 'tool';
+  title: string;
+  preview?: string;
+  input?: string;
+  output?: string;
+  content?: string;
+  status?: TraceStepStatus;
+  startedAt?: number;
+  durationMs?: number;
+}
+
+export type SessionMessageSegment =
+  | { kind: 'steps'; steps: SessionTraceStep[] }
+  | { kind: 'text'; text: string };
+
+export interface SessionMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system' | 'compaction' | 'handoff';
+  text: string;
+  thinking?: string;
+  attachments?: PromptAttachment[];
+  steps?: SessionTraceStep[];
+  segments?: SessionMessageSegment[];
+  engineId?: string;
+  segmentIndex?: number;
+  model?: string;
+  thinkingLevel?: string;
+  tokensBefore?: number;
+  handoff?: SessionHandoffMeta;
+  createdAt: string;
+}
+
+export interface SessionActivity {
+  sessionId: string;
+  status: 'thinking' | 'typing' | 'tool' | 'idle';
+  detail?: string;
+}
+
+export interface SessionTurnSummary {
+  id: string;
+  text: string;
+  messageIndex: number;
+}
+
+export interface SessionSpeed {
+  avgTokensPerSecond: number;
+  peakTokensPerSecond?: number;
+  slowestTokensPerSecond?: number;
+  lastTokensPerSecond?: number;
+}
+
+export interface SessionUsage {
+  contextTokens?: number;
+  contextWindow?: number;
+  outputLimit?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  reasoningTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  cost?: number;
+  speed?: SessionSpeed;
+  totalMessages: number;
+  userMessages: number;
+  assistantMessages: number;
+  toolCalls: number;
+}
+
+export interface PromptAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  dataUrl?: string;
+  textContent?: string;
+}
+
+export interface SessionDetail extends SessionSummary {
+  messages: SessionMessage[];
+  totalMessages?: number;
+  hasMoreMessages?: boolean;
+  firstMessageIndex?: number;
+  turns?: SessionTurnSummary[];
+  segments?: SessionSegmentSummary[];
+  usage?: SessionUsage;
+  activity?: SessionActivity;
+  models?: ModelOption[];
+  currentModelId?: string;
+  modes?: ModelOption[];
+  currentModeId?: string;
+  thinkingLevels?: ModelOption[];
+  currentThinkingLevel?: string;
+  commands?: SlashCommandOption[];
+  queue?: QueuedPromptItem[];
+  queuePaused?: QueuePauseReason;
+  pendingInteractions?: PendingInteraction[];
+}
+
+export type QueuePauseReason = 'stopped' | 'failed';
+
+export interface QueuedPromptItem {
+  id: string;
+  text: string;
+  attachments?: PromptAttachment[];
+  compaction?: { instructions?: string };
+  model?: string;
+  mode?: string;
+  thinkingLevel?: string;
+  createdAt: string;
+}
+
+export interface SessionQueueState {
+  sessionId: string;
+  queue: QueuedPromptItem[];
+  paused?: QueuePauseReason;
+}
+
+export interface EnqueuePromptRequest {
+  text: string;
+  attachments?: PromptAttachment[];
+  compaction?: { instructions?: string };
+  model?: string;
+  mode?: string;
+  thinkingLevel?: string;
+}
+
+export interface ReorderQueueRequest {
+  itemId: string;
+  targetId: string;
+}
+
+export interface SessionMessagesQuery {
+  limit?: number;
+  before?: number;
+  beforeId?: string;
+}
+
+export interface SessionMessagesPage {
+  messages: SessionMessage[];
+  totalMessages: number;
+  hasMoreMessages: boolean;
+  firstMessageIndex: number;
+}
+
+export interface SessionListFilter {
+  q?: string;
+  cwd?: string;
+  engine?: string;
+  includeSubagents?: boolean;
+}
+
+export interface CreateSessionRequest {
+  engineId: string;
+  cwd?: string;
+  title?: string;
+}
+
+export interface RenameSessionRequest {
+  title: string;
+}
+
+export interface SendPromptRequest {
+  text: string;
+  model?: string;
+  mode?: string;
+  thinkingLevel?: string;
+  attachments?: PromptAttachment[];
+}
+
+export interface SetSessionModelRequest {
+  modelId: string;
+}
+
+export interface SetSessionModeRequest {
+  modeId: string;
+}
+
+export interface SetSessionThinkingRequest {
+  level: string;
+}
+
+export interface ReconcileEngineSummary {
+  engineId: string;
+  reported: number;
+  upserted: number;
+  removed: number;
+  error?: string;
+}
+
+export interface ReconcileSessionsResponse {
+  totalSessions: number;
+  engines: ReconcileEngineSummary[];
+  reconciledAt: string;
+}
+
+export interface ForkMessageRequest {
+  messageId: string;
+}
+
+export interface ForkMessageResponse {
+  session: SessionDetail;
+  seedText: string;
+  seedAttachments?: PromptAttachment[];
+}
+
+export interface EditMessageRequest {
+  messageId: string;
+  text: string;
+}
+
+export interface EditMessageResponse {
+  session: SessionDetail;
+}
+
+export interface PrepareSwitchEngineRequest {
+  targetEngineId: string;
+  contextMode?: SwitchEngineContextMode;
+  instructions?: string;
+}
+
+export interface PrepareSwitchEngineResponse {
+  fromEngineId: string;
+  toEngineId: string;
+  contextMode: SwitchEngineContextMode;
+  tier: SessionHandoffTier;
+  tierLabel: string;
+  summary: string;
+  estimatedTokens: number;
+  fullTranscriptTokens: number;
+  hasExistingCompaction: boolean;
+  fallbackReason?: string;
+  highCostWarning?: boolean;
+}
+
+export interface SwitchEngineRequest {
+  targetEngineId: string;
+  summary?: string;
+  tier?: SessionHandoffTier;
+  fallbackReason?: string;
+  model?: string;
+  mode?: string;
+  thinkingLevel?: string;
+}
+
+export interface SwitchEngineResponse {
+  session: SessionDetail;
+  handoffMessage: SessionMessage;
+}
