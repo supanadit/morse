@@ -9,6 +9,11 @@ import type {
   GitStatus,
   GitSync,
   GitSyncMutationResult,
+  GitWorktreeAddRequest,
+  GitWorktreeLockRequest,
+  GitWorktreePathRequest,
+  GitWorktreeRemoveRequest,
+  GitWorktrees,
   WorkspaceDirListing,
   WorkspaceFilePreview,
   WorkspaceFilesListing,
@@ -173,6 +178,61 @@ export class WorkspaceApiService {
   gitPush(cwd: string): Promise<GitSyncMutationResult> {
     return firstValueFrom(
       this.http.post<GitSyncMutationResult>('/api/workspace/git-push', { cwd }),
+    );
+  }
+
+  gitWorktrees(cwd: string): Promise<GitWorktrees> {
+    const params = new HttpParams().set('cwd', cwd);
+    return firstValueFrom(
+      this.http.get<GitWorktrees>('/api/workspace/git-worktrees', { params }),
+    );
+  }
+
+  gitWorktreeAdd(request: GitWorktreeAddRequest): Promise<GitMutationResult> {
+    return firstValueFrom(
+      this.http.post<GitMutationResult>(
+        '/api/workspace/git-worktree-add',
+        request,
+      ),
+    );
+  }
+
+  gitWorktreeRemove(
+    request: GitWorktreeRemoveRequest,
+  ): Promise<GitMutationResult> {
+    return firstValueFrom(
+      this.http.post<GitMutationResult>(
+        '/api/workspace/git-worktree-remove',
+        request,
+      ),
+    );
+  }
+
+  gitWorktreeLock(request: GitWorktreeLockRequest): Promise<GitMutationResult> {
+    return firstValueFrom(
+      this.http.post<GitMutationResult>(
+        '/api/workspace/git-worktree-lock',
+        request,
+      ),
+    );
+  }
+
+  gitWorktreeUnlock(
+    request: GitWorktreePathRequest,
+  ): Promise<GitMutationResult> {
+    return firstValueFrom(
+      this.http.post<GitMutationResult>(
+        '/api/workspace/git-worktree-unlock',
+        request,
+      ),
+    );
+  }
+
+  gitWorktreePrune(cwd: string): Promise<GitMutationResult> {
+    return firstValueFrom(
+      this.http.post<GitMutationResult>('/api/workspace/git-worktree-prune', {
+        cwd,
+      }),
     );
   }
 }

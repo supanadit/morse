@@ -625,6 +625,69 @@ export interface GitCheckoutRequest {
   create?: boolean;
 }
 
+export interface GitWorktreeInfo {
+  /** Absolute path to the worktree directory. */
+  path: string;
+  /** Display name (directory basename). */
+  name: string;
+  /** Full commit hash checked out in this worktree, if any. */
+  head?: string;
+  /** Short local branch name, omitted when detached or bare. */
+  branch?: string;
+  /** True when the worktree is a bare repository. */
+  bare: boolean;
+  /** True when HEAD is detached. */
+  detached: boolean;
+  /** True when the worktree is locked (`git worktree lock`). */
+  locked: boolean;
+  /** Optional lock reason reported by git. */
+  lockReason?: string;
+  /** True when git reports the worktree as prunable/stale. */
+  prunable: boolean;
+  /** Optional prune reason reported by git. */
+  pruneReason?: string;
+  /** True when this is the main worktree for the repository. */
+  isMain: boolean;
+  /** True when the requested `cwd` belongs to this worktree. */
+  current: boolean;
+}
+
+export interface GitWorktrees {
+  isRepo: boolean;
+  worktrees: GitWorktreeInfo[];
+}
+
+export interface GitWorktreeAddRequest {
+  cwd?: string;
+  /** Target directory path (absolute, or relative to repository root). */
+  path: string;
+  /** Branch name to checkout or create. */
+  branch?: string;
+  /** When true, create a new branch (`-b <branch>`) from `startPoint` or `HEAD`. */
+  createBranch?: boolean;
+  /** Optional commit/branch/tag start point when creating a branch or detaching. */
+  startPoint?: string;
+  /** When true, checkout a detached HEAD (`--detach`). */
+  detach?: boolean;
+}
+
+export interface GitWorktreeRemoveRequest {
+  cwd?: string;
+  path: string;
+  force?: boolean;
+}
+
+export interface GitWorktreeLockRequest {
+  cwd?: string;
+  path: string;
+  reason?: string;
+}
+
+export interface GitWorktreePathRequest {
+  cwd?: string;
+  path: string;
+}
+
 export interface WorkspaceGitDiff {
   path: string;
   diff: string;

@@ -1,0 +1,429 @@
+<section class="gw-shell" aria-label="Git worktrees">
+  <!-- Left vertical action toolbar (OpenIDEA-style) -->
+  <nav class="gw-toolbar" aria-label="Worktree actions">
+    <button
+      type="button"
+      class="gw-tool-btn"
+      [class.spinning]="store.loading()"
+      [disabled]="store.loading() || !cwd()"
+      title="Refresh worktrees"
+      aria-label="Refresh worktrees"
+      (click)="refreshAll()"
+    >
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M13 8a5 5 0 1 1-1.3-3.4" />
+        <path d="M13 2.5V5.5H10" />
+      </svg>
+    </button>
+
+    <button
+      type="button"
+      class="gw-tool-btn"
+      [disabled]="!store.isRepo() || store.busy() || !cwd()"
+      title="Add worktree"
+      aria-label="Add worktree"
+      (click)="openAddModal()"
+    >
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+        <path d="M8 3v10M3 8h10" />
+      </svg>
+    </button>
+
+    <button
+      type="button"
+      class="gw-tool-btn"
+      [disabled]="!canRemove()"
+      title="Remove selected worktree"
+      aria-label="Remove selected worktree"
+      (click)="openRemoveModal()"
+    >
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+        <path d="M3 8h10" />
+      </svg>
+    </button>
+
+    <button
+      type="button"
+      class="gw-tool-btn"
+      [disabled]="!canOpen()"
+      title="Open worktree in new session"
+      aria-label="Open worktree in new session"
+      (click)="onOpenSelected()"
+    >
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8 10V2.5" />
+        <path d="M5.2 5.2 8 2.5l2.8 2.7" />
+        <path d="M3 10.5v2a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-2" />
+      </svg>
+    </button>
+
+    <button
+      type="button"
+      class="gw-tool-btn"
+      [disabled]="!canCopyPath()"
+      title="Copy worktree path"
+      aria-label="Copy worktree path"
+      (click)="onCopySelectedPath()"
+    >
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2.2 4.5a1 1 0 0 1 1-1h3l1.3 1.5h5.3a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1V4.5Z" />
+      </svg>
+    </button>
+
+    <button
+      type="button"
+      class="gw-tool-btn"
+      [class.active]="store.selectedWorktree()?.locked"
+      [disabled]="!canLock()"
+      [title]="store.selectedWorktree()?.locked ? 'Unlock selected worktree' : 'Lock selected worktree'"
+      [attr.aria-label]="store.selectedWorktree()?.locked ? 'Unlock selected worktree' : 'Lock selected worktree'"
+      (click)="onToggleLockSelected()"
+    >
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3.5" y="7" width="9" height="6.2" rx="1.2" />
+        @if (store.selectedWorktree()?.locked) {
+          <path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" />
+        } @else {
+          <path d="M5.5 7V5.2a2.5 2.5 0 0 1 4.8-.9" />
+        }
+      </svg>
+    </button>
+
+    <button
+      type="button"
+      class="gw-tool-btn"
+      [class.warning]="store.hasPrunable()"
+      [disabled]="!canPrune()"
+      title="Prune stale worktrees"
+      aria-label="Prune stale worktrees"
+      (click)="onPrune()"
+    >
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 4.5h10" />
+        <path d="M6 4.5V3.2a.7.7 0 0 1 .7-.7h2.6a.7.7 0 0 1 .7.7v1.3" />
+        <path d="M4.5 4.5 5 12.6a1 1 0 0 0 1 .9h4a1 1 0 0 0 1-.9l.5-8.1" />
+        <path d="M6.8 7v4M9.2 7v4" />
+      </svg>
+    </button>
+  </nav>
+
+  <!-- Main worktree list pane -->
+  <div class="gw-main">
+    @if (gitRepos.isMultiRepo()) {
+      <div class="gw-repo-bar">
+        <app-git-repo-picker />
+      </div>
+    }
+
+    @if (store.error(); as message) {
+      <div class="gw-banner error" role="alert">
+        <span class="gw-banner-text">{{ message }}</span>
+        <button
+          type="button"
+          class="gw-banner-close"
+          aria-label="Dismiss message"
+          (click)="store.clearFeedback()"
+        >
+          ×
+        </button>
+      </div>
+    } @else if (store.notice(); as message) {
+      <div class="gw-banner notice" role="status">
+        <span class="gw-banner-text">{{ message }}</span>
+        <button
+          type="button"
+          class="gw-banner-close"
+          aria-label="Dismiss message"
+          (click)="store.clearFeedback()"
+        >
+          ×
+        </button>
+      </div>
+    }
+
+    @if (!cwd()) {
+      <div class="gw-empty">Select a session or project to manage Git worktrees.</div>
+    } @else if (!store.isRepo() && !store.loading()) {
+      <div class="gw-empty">This workspace is not a git repository.</div>
+    } @else if (store.loading() && store.worktrees().length === 0) {
+      <div class="gw-empty">Loading worktrees…</div>
+    } @else if (store.worktrees().length === 0) {
+      <div class="gw-empty">No worktrees found.</div>
+    } @else {
+      <ul class="gw-list" role="listbox" aria-label="Git worktrees">
+        @for (wt of store.worktrees(); track wt.path) {
+          <li
+            class="gw-row"
+            role="option"
+            [class.selected]="store.selectedWorktree()?.path === wt.path"
+            [class.current]="wt.current"
+            [attr.aria-selected]="store.selectedWorktree()?.path === wt.path"
+            [title]="wt.path"
+            (click)="selectRow(wt)"
+            (dblclick)="onRowDblClick(wt)"
+          >
+            <span class="gw-check" aria-hidden="true">
+              @if (wt.current) {
+                ✓
+              }
+            </span>
+            <span class="gw-name">{{ wt.name }}</span>
+            <span class="gw-branch" [class.detached]="wt.detached">
+              {{ refLabel(wt) }}
+            </span>
+            @if (wt.locked) {
+              <span
+                class="gw-badge locked"
+                [title]="wt.lockReason ? 'Locked: ' + wt.lockReason : 'Locked'"
+              >
+                locked
+              </span>
+            }
+            @if (wt.prunable) {
+              <span
+                class="gw-badge prunable"
+                [title]="wt.pruneReason ? 'Prunable: ' + wt.pruneReason : 'Prunable'"
+              >
+                prunable
+              </span>
+            }
+            <span class="gw-path">{{ wt.path }}</span>
+          </li>
+        }
+      </ul>
+    }
+  </div>
+
+  <!-- Add Worktree Modal -->
+  @if (addOpen()) {
+    <div
+      class="gw-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Add Git worktree"
+      (click)="closeAddModal()"
+    >
+      <div class="gw-modal" (click)="$event.stopPropagation()">
+        <header class="gw-modal-head">
+          <span class="gw-modal-title">Add Worktree</span>
+          <button
+            type="button"
+            class="gw-modal-close"
+            aria-label="Close"
+            [disabled]="store.busy()"
+            (click)="closeAddModal()"
+          >
+            ×
+          </button>
+        </header>
+
+        <div class="gw-modal-body">
+          <div class="gw-mode-tabs" role="tablist" aria-label="Worktree mode">
+            <button
+              type="button"
+              role="tab"
+              class="gw-mode-tab"
+              [class.active]="addMode() === 'new-branch'"
+              [attr.aria-selected]="addMode() === 'new-branch'"
+              (click)="setAddMode('new-branch')"
+            >
+              New branch
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="gw-mode-tab"
+              [class.active]="addMode() === 'existing-branch'"
+              [attr.aria-selected]="addMode() === 'existing-branch'"
+              (click)="setAddMode('existing-branch')"
+            >
+              Existing branch
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="gw-mode-tab"
+              [class.active]="addMode() === 'detached'"
+              [attr.aria-selected]="addMode() === 'detached'"
+              (click)="setAddMode('detached')"
+            >
+              Detached HEAD
+            </button>
+          </div>
+
+          @if (addMode() === 'new-branch') {
+            <label class="gw-field">
+              <span class="gw-label">Branch name</span>
+              <input
+                type="text"
+                class="gw-input"
+                placeholder="feat/my-worktree"
+                autofocus
+                [value]="addBranch()"
+                [disabled]="store.busy()"
+                (input)="onAddBranchInput($event)"
+                (keydown.enter)="submitAdd()"
+              />
+            </label>
+
+            <label class="gw-field">
+              <span class="gw-label">Start point <span class="gw-opt">(optional)</span></span>
+              <select
+                class="gw-input"
+                [value]="addStartPoint()"
+                [disabled]="store.busy()"
+                (change)="onAddStartPointChange($event)"
+              >
+                <option value="">HEAD ({{ store.branches().current ?? 'current' }})</option>
+                @for (ref of startPointOptions(); track ref) {
+                  <option [value]="ref">{{ ref }}</option>
+                }
+              </select>
+            </label>
+          } @else if (addMode() === 'existing-branch') {
+            <label class="gw-field">
+              <span class="gw-label">Branch</span>
+              @if (availableLocalBranches().length === 0) {
+                <div class="gw-hint">
+                  All local branches are already checked out in existing worktrees.
+                </div>
+              } @else {
+                <select
+                  class="gw-input"
+                  [value]="addExistingBranch()"
+                  [disabled]="store.busy()"
+                  (change)="onAddExistingBranchChange($event)"
+                >
+                  @for (branch of availableLocalBranches(); track branch) {
+                    <option [value]="branch">{{ branch }}</option>
+                  }
+                </select>
+              }
+            </label>
+          } @else {
+            <label class="gw-field">
+              <span class="gw-label">Start point <span class="gw-opt">(optional)</span></span>
+              <select
+                class="gw-input"
+                [value]="addStartPoint()"
+                [disabled]="store.busy()"
+                (change)="onAddStartPointChange($event)"
+              >
+                <option value="">HEAD ({{ store.branches().current ?? 'current' }})</option>
+                @for (ref of startPointOptions(); track ref) {
+                  <option [value]="ref">{{ ref }}</option>
+                }
+              </select>
+            </label>
+          }
+
+          <label class="gw-field">
+            <span class="gw-label">Directory path</span>
+            <input
+              type="text"
+              class="gw-input mono"
+              placeholder="../repo-feature"
+              [value]="addPath()"
+              [disabled]="store.busy()"
+              (input)="onAddPathInput($event)"
+              (keydown.enter)="submitAdd()"
+            />
+          </label>
+
+          @if (addError(); as err) {
+            <div class="gw-modal-error" role="alert">{{ err }}</div>
+          }
+        </div>
+
+        <footer class="gw-modal-foot">
+          <button
+            type="button"
+            class="gw-btn"
+            [disabled]="store.busy()"
+            (click)="closeAddModal()"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="gw-btn primary"
+            [disabled]="!canSubmitAdd()"
+            (click)="submitAdd()"
+          >
+            {{ store.busy() ? 'Creating…' : 'Create Worktree' }}
+          </button>
+        </footer>
+      </div>
+    </div>
+  }
+
+  <!-- Remove Worktree Confirm Modal -->
+  @if (removeTarget(); as target) {
+    <div
+      class="gw-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Remove Git worktree"
+      (click)="closeRemoveModal()"
+    >
+      <div class="gw-modal" (click)="$event.stopPropagation()">
+        <header class="gw-modal-head">
+          <span class="gw-modal-title">Remove Worktree</span>
+          <button
+            type="button"
+            class="gw-modal-close"
+            aria-label="Close"
+            [disabled]="store.busy()"
+            (click)="closeRemoveModal()"
+          >
+            ×
+          </button>
+        </header>
+
+        <div class="gw-modal-body">
+          <p class="gw-confirm-text">
+            Remove worktree <strong>{{ target.name }}</strong>
+            @if (target.branch) {
+              (<code>{{ target.branch }}</code>)
+            }
+            ?
+          </p>
+          <div class="gw-confirm-path mono">{{ target.path }}</div>
+
+          <label class="gw-checkbox">
+            <input
+              type="checkbox"
+              [checked]="removeForce()"
+              [disabled]="store.busy()"
+              (change)="onRemoveForceChange($event)"
+            />
+            <span>Force remove (discard uncommitted changes)</span>
+          </label>
+
+          @if (removeError(); as err) {
+            <div class="gw-modal-error" role="alert">{{ err }}</div>
+          }
+        </div>
+
+        <footer class="gw-modal-foot">
+          <button
+            type="button"
+            class="gw-btn"
+            [disabled]="store.busy()"
+            (click)="closeRemoveModal()"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="gw-btn danger"
+            [disabled]="store.busy()"
+            (click)="confirmRemove()"
+          >
+            {{ store.busy() ? 'Removing…' : 'Remove' }}
+          </button>
+        </footer>
+      </div>
+    </div>
+  }
+</section>

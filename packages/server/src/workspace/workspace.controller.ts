@@ -23,6 +23,11 @@ import type {
   GitStatus,
   GitSync,
   GitSyncMutationResult,
+  GitWorktreeAddRequest,
+  GitWorktreeLockRequest,
+  GitWorktreePathRequest,
+  GitWorktreeRemoveRequest,
+  GitWorktrees,
   WorkspaceDirListing,
   WorkspaceFilePreview,
   WorkspaceFilesListing,
@@ -31,6 +36,7 @@ import type {
   WorkspaceSearchResponse,
 } from '@morse/protocol';
 import {
+  addGitWorktree,
   checkoutGitBranch,
   commitGit,
   getGitBranches,
@@ -40,13 +46,18 @@ import {
   getGitRepos,
   getGitStatus,
   getGitSync,
+  getGitWorktrees,
   listWorkspaceDir,
   listWorkspaceFiles,
+  lockGitWorktree,
+  pruneGitWorktrees,
   pullGit,
   pushGit,
   readWorkspaceFile,
+  removeGitWorktree,
   searchWorkspaceText,
   stageGitPaths,
+  unlockGitWorktree,
   unstageGitPaths,
 } from '@morse/runtime';
 import { wrapRuntimeAsync } from '../runtime-errors.js';
@@ -218,5 +229,66 @@ export class WorkspaceController {
   @HttpCode(HttpStatus.OK)
   gitPush(@Body() dto: GitCwdRequest): Promise<GitSyncMutationResult> {
     return wrapRuntimeAsync(() => pushGit(dto?.cwd ?? process.cwd()));
+  }
+
+  @Get('git-worktrees')
+  gitWorktrees(@Query('cwd') cwd?: string): Promise<GitWorktrees> {
+    return wrapRuntimeAsync(() => getGitWorktrees(cwd ?? process.cwd()));
+  }
+
+  @Post('git-worktree-add')
+  @HttpCode(HttpStatus.OK)
+  gitWorktreeAdd(
+    @Body() dto: GitWorktreeAddRequest,
+  ): Promise<GitMutationResult> {
+    return wrapRuntimeAsync(() =>
+      addGitWorktree(dto?.cwd ?? process.cwd(), {
+        path: dto?.path ?? '',
+        branch: dto?.branch,
+        createBranch: Boolean(dto?.createBranch),
+        startPoint: dto?.startPoint,
+        detach: Boolean(dto?.detach),
+      }),
+    );
+  }
+
+  @Post('git-worktree-remove')
+  @HttpCode(HttpStatus.OK)
+  gitWorktreeRemove(
+    @Body() dto: GitWorktreeRemoveRequest,
+  ): Promise<GitMutationResult> {
+    return wrapRuntimeAsync(() =>
+      removeGitWorktree(
+        dto?.cwd ?? process.cwd(),
+        dto?.path ?? '',
+        Boolean(dto?.force),
+      ),
+    );
+  }
+
+  @Post('git-worktree-lock')
+  @HttpCode(HttpStatus.OK)
+  gitWorktreeLock(
+    @Body() dto: GitWorktreeLockRequest,
+  ): Promise<GitMutationResult> {
+    return wrapRuntimeAsync(() =>
+      lockGitWorktree(dto?.cwd ?? process.cwd(), dto?.path ?? '', dto?.reason),
+    );
+  }
+
+  @Post('git-worktree-unlock')
+  @HttpCode(HttpStatus.OK)
+  gitWorktreeUnlock(
+    @Body() dto: GitWorktreePathRequest,
+  ): Promise<GitMutationResult> {
+    return wrapRuntimeAsync(() =>
+      unlockGitWorktree(dto?.cwd ?? process.cwd(), dto?.path ?? ''),
+    );
+  }
+
+  @Post('git-worktree-prune')
+  @HttpCode(HttpStatus.OK)
+  gitWorktreePrune(@Body() dto: GitCwdRequest): Promise<GitMutationResult> {
+    return wrapRuntimeAsync(() => pruneGitWorktrees(dto?.cwd ?? process.cwd()));
   }
 }

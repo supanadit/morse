@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { BadRequestError } from './errors.js';
 import { getGitStatus } from './workspace-files.js';
 import {
+  addGitWorktree,
   checkoutGitBranch,
   commitGit,
   getGitBranches,
@@ -12,9 +13,15 @@ import {
   getGitLog,
   getGitRepos,
   getGitSync,
+  getGitWorktrees,
   gitExec,
   isValidBranchName,
+  lockGitWorktree,
+  parseWorktreeListPorcelain,
+  pruneGitWorktrees,
+  removeGitWorktree,
   stageGitPaths,
+  unlockGitWorktree,
   unstageGitPaths,
 } from './workspace-git.js';
 
@@ -211,5 +218,122 @@ describe('workspace-git', () => {
       branch: 'main',
       changedCount: 1,
     });
+  });
+
+  it('parses git worktree list --porcelain output accurately', () => {
+    const sample = [
+      'worktree F:/Eigen/Kubernetes/k8s-kustomize-erp',
+      'HEAD 1111111111111111111111111111111111111111',
+      'branch refs/heads/master',
+      '',
+      'worktree F:/Eigen/Kubernetes/k8s-kustomize-erp-wt',
+      'HEAD 2222222222222222222222222222222222222222',
+      'detached',
+      'locked holding for review',
+      'prunable gitdir file points to non-existent location',
+      '',
+    ].join('\n');
+
+    const parsed = parseWorktreeListPorcelain(
+      sample,
+      'F:/Eigen/Kubernetes/k8s-kustomize-erp',
+    );
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0]).toMatchObject({
+      path: 'F:/Eigen/Kubernetes/k8s-kustomize-erp',
+      name: 'k8s-kustomize-erp',
+      branch: 'master',
+      isMain: true,
+      current: true,
+      locked: false,
+      prunable: false,
+      detached: false,
+    });
+    expect(parsed[1]).toMatchObject({
+      path: 'F:/Eigen/Kubernetes/k8s-kustomize-erp-wt',
+      name: 'k8s-kustomize-erp-wt',
+      detached: true,
+      locked: true,
+      lockReason: 'holding for review',
+      prunable: true,
+      pruneReason: 'gitdir file points to non-existent location',
+      isMain: false,
+      current: false,
+    });
+  });
+
+  it('adds, lists, locks, unlocks, removes, and prunes git worktrees', async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'morse-wt-parent-'));
+    tempDirs.push(parent);
+
+    const repo = join(parent, 'main-repo');
+    await mkdir(repo, { recursive: true });
+    const init = await gitExec(['init', '-b', 'main'], repo);
+    if (!init.ok) {
+      await gitExec(['init'], repo);
+      await gitExec(['checkout', '-b', 'main'], repo);
+    }
+    await gitExec(['config', 'user.name', 'Morse Test'], repo);
+    await gitExec(['config', 'user.email', 'morse@example.com'], repo);
+    await gitExec(['config', 'commit.gpgsign', 'false'], repo);
+    await writeFile(join(repo, 'README.md'), 'init\n', 'utf8');
+    await stageGitPaths(repo, ['README.md']);
+    await commitGit(repo, 'initial');
+
+    const initial = await getGitWorktrees(repo);
+    expect(initial.isRepo).toBe(true);
+    expect(initial.worktrees).toHaveLength(1);
+    expect(initial.worktrees[0]).toMatchObject({
+      branch: 'main',
+      isMain: true,
+      current: true,
+    });
+
+    const wtPath = join(parent, 'feature-wt');
+    const added = await addGitWorktree(repo, {
+      path: wtPath,
+      branch: 'feat/wt-test',
+      createBranch: true,
+    });
+    expect(added.ok).toBe(true);
+
+    const afterAdd = await getGitWorktrees(repo);
+    expect(afterAdd.worktrees).toHaveLength(2);
+    expect(afterAdd.worktrees[1]).toMatchObject({
+      name: 'feature-wt',
+      branch: 'feat/wt-test',
+      isMain: false,
+      current: false,
+      locked: false,
+    });
+
+    // Lock and unlock the linked worktree
+    const locked = await lockGitWorktree(repo, wtPath, 'in use');
+    expect(locked.ok).toBe(true);
+    const whileLocked = await getGitWorktrees(repo);
+    expect(whileLocked.worktrees[1]?.locked).toBe(true);
+    expect(whileLocked.worktrees[1]?.lockReason).toBe('in use');
+
+    // Main worktree cannot be locked or removed
+    const lockMain = await lockGitWorktree(repo, repo);
+    expect(lockMain.ok).toBe(false);
+    const removeMain = await removeGitWorktree(repo, repo, true);
+    expect(removeMain.ok).toBe(false);
+
+    const unlocked = await unlockGitWorktree(repo, wtPath);
+    expect(unlocked.ok).toBe(true);
+
+    // Dirty removal requires force
+    await writeFile(join(wtPath, 'README.md'), 'dirty\n', 'utf8');
+    const removeFail = await removeGitWorktree(repo, wtPath, false);
+    expect(removeFail.ok).toBe(false);
+    const removeOk = await removeGitWorktree(repo, wtPath, true);
+    expect(removeOk.ok).toBe(true);
+
+    const pruned = await pruneGitWorktrees(repo);
+    expect(pruned.ok).toBe(true);
+
+    const final = await getGitWorktrees(repo);
+    expect(final.worktrees).toHaveLength(1);
   });
 });

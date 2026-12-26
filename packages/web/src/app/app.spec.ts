@@ -272,6 +272,22 @@ describe('App', () => {
               files: [],
             }),
             gitDiff: async (_cwd: string, path: string) => ({ path, diff: '' }),
+            gitWorktrees: async (cwd: string) => ({
+              isRepo: true,
+              worktrees: [
+                {
+                  path: cwd,
+                  name: 'morse',
+                  branch: 'main',
+                  bare: false,
+                  detached: false,
+                  locked: false,
+                  prunable: false,
+                  isMain: true,
+                  current: true,
+                },
+              ],
+            }),
           },
         },
         {

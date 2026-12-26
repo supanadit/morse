@@ -941,19 +941,38 @@
         ></div>
       }
       <header class="bottom-drawer-bar">
-        <div class="bottom-drawer-tabs">
-          <span class="bottom-drawer-tab active">
+        <div class="bottom-drawer-tabs" role="tablist" aria-label="Git drawer views">
+          <span class="bottom-drawer-tab">
             <span aria-hidden="true">⎇</span>
             <span>Git</span>
-            <span class="bottom-drawer-subtab">Log</span>
           </span>
+          <button
+            type="button"
+            role="tab"
+            class="bottom-drawer-subtab"
+            [class.active]="gitDrawerTab() === 'log'"
+            [attr.aria-selected]="gitDrawerTab() === 'log'"
+            (click)="setGitDrawerTab('log')"
+          >
+            Log
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="bottom-drawer-subtab"
+            [class.active]="gitDrawerTab() === 'worktrees'"
+            [attr.aria-selected]="gitDrawerTab() === 'worktrees'"
+            (click)="setGitDrawerTab('worktrees')"
+          >
+            Worktrees
+          </button>
         </div>
         <div class="bottom-drawer-actions">
           <button
             type="button"
             class="bottom-drawer-btn"
-            [title]="gitLogMaximized() ? 'Restore panel height' : 'Maximize Git Log'"
-            [attr.aria-label]="gitLogMaximized() ? 'Restore panel height' : 'Maximize Git Log'"
+            [title]="gitLogMaximized() ? 'Restore panel height' : 'Maximize Git panel'"
+            [attr.aria-label]="gitLogMaximized() ? 'Restore panel height' : 'Maximize Git panel'"
             (click)="toggleGitLogMaximized()"
           >
             {{ gitLogMaximized() ? '⤡' : '⤢' }}
@@ -970,13 +989,24 @@
         </div>
       </header>
       <div class="bottom-drawer-body">
-        @defer (when gitLogOpen()) {
-          <app-git-log
-            [cwd]="activeGitCwd()"
-            (openCommitFile)="onOpenCommitFile($event)"
-          />
-        } @placeholder {
-          <div class="bottom-drawer-loading">Loading Git Log…</div>
+        @if (gitDrawerTab() === 'worktrees') {
+          @defer (when gitLogOpen() && gitDrawerTab() === 'worktrees') {
+            <app-git-worktrees
+              [cwd]="activeGitCwd()"
+              (openWorktree)="onOpenWorktree($event)"
+            />
+          } @placeholder {
+            <div class="bottom-drawer-loading">Loading Worktrees…</div>
+          }
+        } @else {
+          @defer (when gitLogOpen() && gitDrawerTab() === 'log') {
+            <app-git-log
+              [cwd]="activeGitCwd()"
+              (openCommitFile)="onOpenCommitFile($event)"
+            />
+          } @placeholder {
+            <div class="bottom-drawer-loading">Loading Git Log…</div>
+          }
         }
       </div>
     </section>

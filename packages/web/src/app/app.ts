@@ -55,6 +55,7 @@ import {
   type OpenCommitFileEvent,
 } from './components/git-log/git-log';
 import { GitPanel } from './components/git-panel/git-panel';
+import { GitWorktrees } from './components/git-worktrees/git-worktrees';
 import {
   PinAnnotation,
   type AnnotationTarget,
@@ -166,6 +167,8 @@ const MAX_RIGHT_PANEL_WIDTH = 520;
 type RightPanelMode = 'files' | 'git' | null;
 const STORAGE_GIT_LOG_OPEN_KEY = 'morse.v2.gitLogOpen';
 const STORAGE_GIT_LOG_HEIGHT_KEY = 'morse.v2.gitLogHeight';
+const STORAGE_GIT_DRAWER_TAB_KEY = 'morse.v2.gitDrawerTab';
+type GitDrawerTab = 'log' | 'worktrees';
 const DEFAULT_GIT_LOG_HEIGHT = 310;
 const MIN_GIT_LOG_HEIGHT = 170;
 const MAX_GIT_LOG_HEIGHT = 680;
@@ -198,6 +201,7 @@ export type OpenTab = SessionTabItem;
     FilePreview,
     GitLog,
     GitPanel,
+    GitWorktrees,
     SessionTabs,
     ChatComposer,
     CodeEditorModal,
@@ -518,6 +522,9 @@ export class App implements OnInit, OnDestroy {
   private rightPanelResizeStartX = 0;
   private rightPanelResizeStartWidth = DEFAULT_RIGHT_PANEL_WIDTH;
   protected readonly gitLogOpen = signal(this.loadGitLogOpen());
+  protected readonly gitDrawerTab = signal<GitDrawerTab>(
+    this.loadGitDrawerTab(),
+  );
   protected readonly gitLogHeight = signal(this.loadGitLogHeight());
   protected readonly gitLogMaximized = signal(false);
   protected readonly resizingGitLog = signal(false);
@@ -1096,6 +1103,16 @@ export class App implements OnInit, OnDestroy {
         icon: '⎇',
         keywords: 'git log history graph commits branches bottom panel',
         run: () => this.toggleGitLog(),
+      });
+      items.push({
+        id: 'command:git-worktrees.open',
+        kind: 'command',
+        label: 'Show Git Worktrees',
+        description: 'List, add, lock, prune, or open linked git worktrees',
+        badge: 'git',
+        icon: '⎇',
+        keywords: 'git worktree worktrees branch checkout folder bottom panel',
+        run: () => this.openGitDrawerTab('worktrees'),
       });
     }
     if (!this.reconciling()) {
@@ -1677,6 +1694,28 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
+  protected setGitDrawerTab(tab: GitDrawerTab): void {
+    this.gitDrawerTab.set(tab);
+    try {
+      globalThis.localStorage?.setItem(STORAGE_GIT_DRAWER_TAB_KEY, tab);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  protected openGitDrawerTab(tab: GitDrawerTab): void {
+    if (!this.showWebChrome() || !this.hasWorkspaceContext()) return;
+    this.setGitDrawerTab(tab);
+    if (!this.gitLogOpen()) {
+      this.gitLogOpen.set(true);
+      try {
+        globalThis.localStorage?.setItem(STORAGE_GIT_LOG_OPEN_KEY, 'true');
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
+
   protected closeGitLog(): void {
     this.gitLogOpen.set(false);
     this.gitLogMaximized.set(false);
@@ -1801,6 +1840,17 @@ export class App implements OnInit, OnDestroy {
       return globalThis.localStorage?.getItem(STORAGE_GIT_LOG_OPEN_KEY) === 'true';
     } catch {
       return false;
+    }
+  }
+
+  private loadGitDrawerTab(): GitDrawerTab {
+    try {
+      return globalThis.localStorage?.getItem(STORAGE_GIT_DRAWER_TAB_KEY) ===
+        'worktrees'
+        ? 'worktrees'
+        : 'log';
+    } catch {
+      return 'log';
     }
   }
 
@@ -2005,6 +2055,10 @@ export class App implements OnInit, OnDestroy {
       'unified',
       event.commitHash,
     );
+  }
+
+  protected onOpenWorktree(path: string): void {
+    this.onNewSession(path);
   }
 
   protected onSelectEngine(engineId: string): void {
