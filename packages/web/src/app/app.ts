@@ -144,6 +144,7 @@ import {
   type CodePin,
 } from './utils/pin';
 import {
+  hasWorkspaceDragItem,
   resolveWorkspaceRelativePath,
   type WorkspaceDragItem,
 } from './utils/workspace-drag';
@@ -439,6 +440,7 @@ export class App implements OnInit, OnDestroy {
   protected readonly useRightPanelDrawer = computed(() =>
     this.isCompactViewport(),
   );
+  protected readonly rightPanelDrawerDragging = signal(false);
 
   protected readonly sidebarOpen = signal(
     !this.vscode.isVsCode && !this.isCompactViewport(),
@@ -1617,11 +1619,24 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected closeRightPanel(): void {
+    this.rightPanelDrawerDragging.set(false);
     if (this.useRightPanelDrawer()) {
       this.rightPanel.set(null);
     } else {
       this.setRightPanel(null);
     }
+  }
+
+  protected onRightPanelDragStart(event: DragEvent): void {
+    if (!this.useRightPanelDrawer()) return;
+    if (!hasWorkspaceDragItem(event.dataTransfer)) return;
+    this.rightPanelDrawerDragging.set(true);
+  }
+
+  protected onRightPanelDragEnd(): void {
+    if (!this.rightPanelDrawerDragging()) return;
+    this.rightPanelDrawerDragging.set(false);
+    this.closeRightPanel();
   }
 
   private setRightPanel(panel: RightPanelMode): void {

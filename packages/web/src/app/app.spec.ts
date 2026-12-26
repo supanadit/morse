@@ -13,6 +13,7 @@ import {
 } from './services/morse-api.service';
 import { WorkspaceApiService } from './services/workspace-api.service';
 import { CODE_VIEWER_LOADER } from './components/code-viewer/code-viewer-loader';
+import { WORKSPACE_ITEM_MIME } from './utils/workspace-drag';
 
 describe('App', () => {
   const mockEngines: EngineInfo[] = [
@@ -1453,6 +1454,67 @@ describe('App', () => {
       el.querySelector('.right-sidebar-pane app-file-explorer'),
     ).not.toBeNull();
     filesBtn.click();
+    fixture.detectChanges();
+    expect(el.querySelector('.right-sidebar-pane')).toBeNull();
+  });
+
+  it('auto-hides and closes the right panel drawer on mobile workspace drag, but not on desktop', async () => {
+    const fixture = TestBed.createComponent(App);
+    const comp = fixture.componentInstance as unknown as {
+      isCompactViewport: { set(v: boolean): void };
+      rightPanel: { set(v: 'files' | 'git' | null): void };
+    };
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el: HTMLElement = fixture.nativeElement;
+    (el.querySelector('.session-item') as HTMLElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const makeDragEvent = (type: 'dragstart' | 'dragend') => {
+      const event = new Event(type, { bubbles: true, cancelable: true }) as DragEvent;
+      if (type === 'dragstart') {
+        Object.defineProperty(event, 'dataTransfer', {
+          value: { types: [WORKSPACE_ITEM_MIME] },
+        });
+      }
+      return event;
+    };
+
+    // Desktop: docked sidebar stays open during and after drag
+    comp.isCompactViewport.set(false);
+    comp.rightPanel.set('files');
+    fixture.detectChanges();
+    const desktopPane = el.querySelector('.right-sidebar-pane') as HTMLElement;
+    expect(desktopPane).not.toBeNull();
+    expect(desktopPane.classList.contains('drawer')).toBe(false);
+
+    desktopPane.dispatchEvent(makeDragEvent('dragstart'));
+    fixture.detectChanges();
+    expect(desktopPane.classList.contains('dragging-out')).toBe(false);
+
+    desktopPane.dispatchEvent(makeDragEvent('dragend'));
+    fixture.detectChanges();
+    expect(el.querySelector('.right-sidebar-pane')).not.toBeNull();
+
+    // Mobile: drawer hides (remains mounted) on dragstart and closes on dragend
+    comp.isCompactViewport.set(true);
+    comp.rightPanel.set('files');
+    fixture.detectChanges();
+    const mobilePane = el.querySelector('.right-sidebar-pane') as HTMLElement;
+    const scrims = el.querySelectorAll('.sidebar-scrim');
+    const scrim = scrims[scrims.length - 1] as HTMLElement;
+    expect(mobilePane.classList.contains('drawer')).toBe(true);
+
+    mobilePane.dispatchEvent(makeDragEvent('dragstart'));
+    fixture.detectChanges();
+    expect(mobilePane.classList.contains('dragging-out')).toBe(true);
+    expect(scrim.classList.contains('dragging-out')).toBe(true);
+    expect(el.querySelector('.right-sidebar-pane')).not.toBeNull();
+
+    mobilePane.dispatchEvent(makeDragEvent('dragend'));
     fixture.detectChanges();
     expect(el.querySelector('.right-sidebar-pane')).toBeNull();
   });

@@ -682,6 +682,19 @@ app-root .workbench .right-sidebar-pane.drawer {
   min-width: 0;
   max-width: 340px;
   box-shadow: -8px 0 28px rgb(0 0 0 / 45%);
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 160ms ease;
+}
+
+app-root .workbench .right-sidebar-pane.drawer.dragging-out {
+  transform: translateX(100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+app-root .workbench .sidebar-scrim.dragging-out {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
 }
 
 @media (max-width: 680px) {

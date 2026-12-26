@@ -879,6 +879,7 @@
         <button
           type="button"
           class="sidebar-scrim"
+          [class.dragging-out]="rightPanelDrawerDragging()"
           [attr.aria-label]="panel === 'git' ? 'Close Git drawer' : 'Close Files drawer'"
           (click)="closeRightPanel()"
         ></button>
@@ -886,8 +887,11 @@
       <div
         class="right-sidebar-pane"
         [class.drawer]="useRightPanelDrawer()"
+        [class.dragging-out]="rightPanelDrawerDragging()"
         [class.resizing]="resizingRightPanel()"
         [style.width.px]="useRightPanelDrawer() ? null : rightPanelWidth()"
+        (dragstart)="onRightPanelDragStart($event)"
+        (dragend)="onRightPanelDragEnd()"
       >
         @if (!useRightPanelDrawer()) {
           <div
