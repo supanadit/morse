@@ -6,15 +6,15 @@ import type {
   SessionSummary,
 } from '@morse/protocol';
 import { App } from './app';
-import { EngineApiService } from './services/engine-api.service';
+import { EngineApiService } from '@core/api/engine-api.service';
 import {
   SessionApiService,
   type GlobalSessionEvent,
   type SessionStreamEvent,
-} from './services/session-api.service';
-import { WorkspaceApiService } from './services/workspace-api.service';
-import { CODE_VIEWER_LOADER } from './components/code-viewer/code-viewer-loader';
-import { WORKSPACE_ITEM_MIME } from './utils/workspace-drag';
+} from '@core/api/session-api.service';
+import { WorkspaceApiService } from '@core/api/workspace-api.service';
+import { CODE_VIEWER_LOADER } from '@features/workspace/components/code-viewer/code-viewer-loader';
+import { WORKSPACE_ITEM_MIME } from '@features/workspace/utils/workspace-drag';
 
 describe('App', () => {
   const mockEngines: EngineInfo[] = [

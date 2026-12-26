@@ -15,20 +15,11 @@ import {
 import type {
   DiffViewMode,
   EditorSelectionPayload,
-  EngineInfo,
   EngineQuota,
   EngineTuiAction,
   HostSurface,
-  PrepareSwitchEngineResponse,
   PromptAttachment,
-  QueuePauseReason,
-  QueuedPromptItem,
-  SessionActivity,
-  SessionDetail,
-  SessionHandoffTier,
   SessionMessage,
-  SessionQueueState,
-  SessionSummary,
   SlashCommandOption,
   SwitchEngineContextMode,
 } from '@morse/protocol';
@@ -37,150 +28,121 @@ import {
   type ComposerSubmitEvent,
   type ModelOption,
   type PinNoteEditRequest,
-} from './components/chat-composer/chat-composer';
-import { CodeEditorModal } from './components/code-editor-modal/code-editor-modal';
-import { CommandPalette } from './components/command-palette/command-palette';
+} from '@features/composer/components/chat-composer/chat-composer';
+import { CodeEditorModal } from '@features/workspace/components/code-editor-modal/code-editor-modal';
+import { CommandPalette } from '@shared/ui/command-palette/command-palette';
 import {
   FindInFilesModal,
   type OpenSearchMatchEvent,
-} from './components/find-in-files-modal/find-in-files-modal';
-import { FileExplorer } from './components/file-explorer/file-explorer';
-import { FileIcon } from './components/file-icon/file-icon';
-import { FilePreview } from './components/file-preview/file-preview';
+} from '@features/search/components/find-in-files-modal/find-in-files-modal';
+import { FileExplorer } from '@features/workspace/components/file-explorer/file-explorer';
+import { FilePreview } from '@features/workspace/components/file-preview/file-preview';
 import {
   GitLog,
   type OpenCommitFileEvent,
-} from './components/git-log/git-log';
-import { GitPanel } from './components/git-panel/git-panel';
-import { GitWorktrees } from './components/git-worktrees/git-worktrees';
+} from '@features/git/components/git-log/git-log';
+import { GitPanel } from '@features/git/components/git-panel/git-panel';
+import { GitWorktrees } from '@features/git/components/git-worktrees/git-worktrees';
 import {
   PinAnnotation,
   type AnnotationTarget,
-} from './components/pin-annotation/pin-annotation';
-import { TuiModal } from './components/tui-modal/tui-modal';
+} from '@features/workspace/components/pin-annotation/pin-annotation';
+import { TuiModal } from '@features/terminal/components/tui-modal/tui-modal';
 import {
   InteractionCard,
   type InteractionSubmitEvent,
-} from './components/interaction-card/interaction-card';
+} from '@features/transcript/components/interaction-card/interaction-card';
 import {
   ProjectPicker,
-  type ProjectPickerOption,
-} from './components/project-picker/project-picker';
-import { SessionSidebar } from './components/session-sidebar/session-sidebar';
+} from '@features/sessions/components/project-picker/project-picker';
+import { SessionSidebar } from '@features/sessions/components/session-sidebar/session-sidebar';
 import {
   SessionTabs,
   type SessionFileChipItem,
   type SessionTabItem,
   type TabReorderEvent,
-} from './components/session-tabs/session-tabs';
-import {
-  TurnMinimap,
-  type TurnMinimapItem,
-} from './components/turn-minimap/turn-minimap';
-import { TurnTrace } from './components/turn-trace/turn-trace';
+} from '@features/sessions/components/session-tabs/session-tabs';
 import {
   TranscriptView,
   type TranscriptFileOpenEvent,
-} from './components/transcript-view/transcript-view';
-import { NotificationToast } from './components/notification-toast/notification-toast';
-import type { MorseToast } from './services/notification.service';
-import { NotificationService } from './services/notification.service';
-import { CodeBlockModalService } from './services/code-block-modal.service';
-import { CodePinsService } from './services/code-pins.service';
-import { DiagramCanvasService } from './services/diagram-canvas.service';
-import {
-  ComposerStateService,
-  type SessionComposerControls,
-} from './services/composer-state.service';
-import { EngineCatalogService } from './services/engine-catalog.service';
-import { GitPanelService } from './services/git-panel.service';
-import { GitReposService } from './services/git-repos.service';
-import {
-  SessionApiService,
-  type GlobalSessionEvent,
-  type SessionStreamEvent,
-} from './services/session-api.service';
-import { TerminalApiService } from './services/terminal-api.service';
-import { SessionStreamService } from './services/session-stream.service';
+} from '@features/transcript/components/transcript-view/transcript-view';
+import { NotificationToast } from '@shared/ui/notification-toast/notification-toast';
+import { NotificationService } from '@core/notifications/notification.service';
+import { CodeBlockModalService } from '@features/workspace/services/code-block-modal.service';
+import { CodePinsService } from '@features/workspace/services/code-pins.service';
+import { ComposerStateService } from '@features/composer/services/composer-state.service';
+import { EngineCatalogService } from '@features/sessions/services/engine-catalog.service';
+import { GitPanelService } from '@features/git/services/git-panel.service';
+import { GitReposService } from '@features/git/services/git-repos.service';
+import { TerminalApiService } from '@core/api/terminal-api.service';
+import { SessionStreamService } from '@features/sessions/services/session-stream.service';
 import {
   DRAFT_TAB_PREFIX,
   SessionTabsService,
   type DraftTabMeta,
-} from './services/session-tabs.service';
+} from '@features/sessions/services/session-tabs.service';
 import {
-  FILE_TAB_PREFIX,
   WorkspaceTabsService,
   duplicateBasenames,
   isFileTabId,
-  isMentionTabId,
   relativePathWithinWorkspace,
-} from './services/workspace-tabs.service';
-import { ShortcutService } from './services/shortcut.service';
-import { ShortcutKeys } from './services/shortcut-keys';
+} from '@features/workspace/services/workspace-tabs.service';
+import { ShortcutService } from '@core/shortcuts/shortcut.service';
+import { ShortcutKeys } from '@core/shortcuts/shortcut-keys';
 import {
   SHORTCUTS,
   bindingLabel,
   isManagedShortcut,
   type ShortcutGroup,
-  type ShortcutId,
-} from './services/shortcuts.catalog';
-import { VsCodeBridgeService } from './services/vscode-bridge.service';
+} from '@core/shortcuts/shortcuts.catalog';
+import { VsCodeBridgeService } from '@core/host/vscode-bridge.service';
 import {
   WorkbenchLayoutService,
   type GitDrawerTab,
-} from './services/workbench-layout.service';
-import { extractApiErrorMessage } from './utils/api-error';
+} from '@core/layout/workbench-layout.service';
 import {
-  formatTurnPreview,
-  type ParsedPinChip,
-} from './utils/attached-files';
+  MESSAGE_PAGE_SIZE,
+  PENDING_SESSION_PREFIX,
+  SessionStore,
+} from '@features/sessions/services/session.store';
+import { extractApiErrorMessage } from '@core/utils/api-error';
+import { type ParsedPinChip } from '@features/transcript/utils/attached-files';
 import {
   formatCompactTokenCount,
   type PaletteItem,
-} from './utils/command-palette';
-import {
-  canonicalCwdKey,
-  normalizeDisplayCwd,
-  projectBaseName,
-} from './utils/cwd';
-import {
-  fileBaseName,
-  fileDirName,
-  fileIconKind,
-  type FileIconKind,
-} from './utils/file-tree';
+} from '@shared/utils/command-palette';
+import { fileDirName } from '@shared/utils/file-tree';
 import {
   parseLineRangeFragment,
   pinRangeLabel,
   type CodePin,
-} from './utils/pin';
+} from '@features/workspace/utils/pin';
 import {
   hasWorkspaceDragItem,
   resolveWorkspaceRelativePath,
   type WorkspaceDragItem,
-} from './utils/workspace-drag';
-import { NoteHoverDirective } from './components/pin-annotation/note-hover.directive';
-import { PinDetailModal } from './components/pin-detail-modal/pin-detail-modal';
+} from '@features/workspace/utils/workspace-drag';
+import { PinDetailModal } from '@features/transcript/components/pin-detail-modal/pin-detail-modal';
 import {
   CompactConfirmModal,
   type CompactConfirmRequest,
-} from './components/compact-confirm-modal/compact-confirm-modal';
+} from '@shared/ui/compact-confirm-modal/compact-confirm-modal';
 import {
   ImageLightboxModal,
   type ImagePreviewItem,
-} from './components/image-lightbox-modal/image-lightbox-modal';
+} from '@shared/ui/image-lightbox-modal/image-lightbox-modal';
 import {
   ShortcutsHelpModal,
   type ShortcutHelpGroup,
   type ShortcutHelpRow,
-} from './components/shortcuts-help-modal/shortcuts-help-modal';
-import { SwitchEngineModal } from './components/switch-engine-modal/switch-engine-modal';
-import { SwitchEngineFlowService } from './services/switch-engine-flow.service';
-import { buildPaletteItems } from './utils/command-palette-items';
-
-const MESSAGE_PAGE_SIZE = 30;
-const PENDING_SESSION_PREFIX = 'pending:';
-const OPTIMISTIC_USER_PREFIX = 'optimistic-user-';
+} from '@shared/ui/shortcuts-help-modal/shortcuts-help-modal';
+import { SwitchEngineModal } from '@features/sessions/components/switch-engine-modal/switch-engine-modal';
+import { SwitchEngineFlowService } from '@features/sessions/services/switch-engine-flow.service';
+import { buildPaletteItems } from '@shared/utils/command-palette-items';
+import {
+  PaneResizeDirective,
+  type PaneResizeDelta,
+} from '@shared/directives/pane-resize.directive';
 
 interface SessionScrollSnapshot {
   scrollTop: number;
@@ -193,7 +155,6 @@ export type OpenTab = SessionTabItem;
 
 @Component({
   selector: 'app-root',
-  standalone: true,
   imports: [
     SessionSidebar,
     FileExplorer,
@@ -217,18 +178,17 @@ export type OpenTab = SessionTabItem;
     InteractionCard,
     ProjectPicker,
     NotificationToast,
+    PaneResizeDirective,
   ],
   templateUrl: './app.html',
   styleUrl: './app.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '(window:keydown)': 'onGlobalKeydown($event)',
-    '(window:pointermove)': 'onSidebarResizeMove($event)',
-    '(window:pointerup)': 'onSidebarResizeEnd()',
   },
 })
 export class App implements OnInit, OnDestroy {
-  private readonly api = inject(SessionApiService);
+  private readonly sessionStore = inject(SessionStore);
   private readonly engineCatalog = inject(EngineCatalogService);
   private readonly terminalApi = inject(TerminalApiService);
   private readonly vscode = inject(VsCodeBridgeService);
@@ -244,9 +204,7 @@ export class App implements OnInit, OnDestroy {
   private readonly switchEngineFlow = inject(SwitchEngineFlowService);
   protected readonly gitRepos = inject(GitReposService);
   private readonly composerState = inject(ComposerStateService);
-  private selectSessionSeq = 0;
   private readonly vscodeDisposables: Array<() => void> = [];
-  private readonly pendingPromptStarts = new Set<string>();
   private readonly sessionScrollPositions = new Map<
     string,
     SessionScrollSnapshot
@@ -266,6 +224,32 @@ export class App implements OnInit, OnDestroy {
   protected readonly transcriptBottomPad = signal(216);
 
   constructor() {
+    this.sessionStore.configure({
+      saveScroll: (sessionId) => this.saveTranscriptScroll(sessionId),
+      restoreScroll: (sessionId) => this.restoreTranscriptScroll(sessionId),
+      scrollToBottom: (force) => this.scrollTranscriptToBottom(force),
+      isUserScrolledAway: () => this.userScrolledAway,
+      cancelEdit: () => this.cancelEditUserMessage(),
+      onDeleteScrollPosition: (sessionId) =>
+        this.sessionScrollPositions.delete(sessionId),
+      onCloseSidebarDrawer: () => {
+        if (this.useSidebarDrawer()) {
+          this.sidebarOpen.set(false);
+        }
+      },
+      onCloseTab: (id) => this.onCloseTab(id),
+      onSelectTabFallback: (id) => this.onSelectTab(id),
+      onClearActiveView: () => this.clearActiveView(),
+      onNewSessionFallback: () => this.onNewSession(),
+      onSeedDraft: (text, attachments, sessionId) =>
+        this.composerRef()?.seedDraft(text, attachments, sessionId),
+      getContextSessionId: () => this.contextSessionId(),
+      getActiveEngineCapabilities: () => this.activeEngineCapabilities(),
+      getModes: () => this.modes(),
+      getThinkingLevels: () => this.thinkingLevels(),
+      getComposerCommands: () => this.composerCommands(),
+    });
+
     inject(ShortcutKeys).setModalState({
       modalOpen: () => this.anyModalOpen(),
       shortcutsOpen: () => this.keysModalOpen(),
@@ -286,14 +270,8 @@ export class App implements OnInit, OnDestroy {
             : this.openFindInFiles(),
         () => this.showWebChrome() && Boolean(this.activeWorkspaceCwd()),
       ),
-      this.shortcuts.bind(
-        'session.new',
-        () => this.openProjectPicker(),
-      ),
-      this.shortcuts.bind(
-        'session.search',
-        () => this.focusSearch(),
-      ),
+      this.shortcuts.bind('session.new', () => this.openProjectPicker()),
+      this.shortcuts.bind('session.search', () => this.focusSearch()),
       this.shortcuts.bind(
         'model.pick',
         () => this.composerRef()?.openModelPicker(),
@@ -316,9 +294,7 @@ export class App implements OnInit, OnDestroy {
         () => this.activeSession() !== null,
       ),
       this.shortcuts.bind('help.shortcuts', () =>
-        this.keysModalOpen()
-          ? this.closeKeysModal()
-          : this.openKeysModal(),
+        this.keysModalOpen() ? this.closeKeysModal() : this.openKeysModal(),
       ),
     ];
     inject(DestroyRef).onDestroy(() => {
@@ -355,14 +331,15 @@ export class App implements OnInit, OnDestroy {
       onCleanup(() => observer.disconnect());
     });
 
-    this.notifications.setTitleResolver((id) =>
-      this.sessions().find((s) => s.id === id)?.title,
+    this.notifications.setTitleResolver(
+      (id) => this.sessions().find((s) => s.id === id)?.title,
     );
     this.notifications.onOpenSession = (sessionId) =>
       this.openNotificationSession(sessionId);
 
     effect(() => {
-      const engineId = this.activeSession()?.engineId ?? this.selectedEngineId();
+      const engineId =
+        this.activeSession()?.engineId ?? this.selectedEngineId();
       if (!engineId || this.activeEngineCapabilities()?.tui !== true) {
         return;
       }
@@ -518,73 +495,50 @@ export class App implements OnInit, OnDestroy {
     const req = this.editingComposerPin();
     if (!req) return undefined;
     const range = pinRangeLabel(req.pin);
-    const path =
-      req.pin.kind === 'dir' ? `${req.pin.path}/` : req.pin.path;
+    const path = req.pin.kind === 'dir' ? `${req.pin.path}/` : req.pin.path;
     return range ? { path, range } : { path };
   });
 
-  protected readonly sessions = signal<SessionSummary[]>([]);
+  // Session state aliases backed by SessionStore
+  protected readonly sessions = this.sessionStore.sessions;
   protected readonly openTabIds = this.sessionTabs.openTabIds;
   protected readonly draftTabs = this.sessionTabs.draftTabs;
   protected readonly activeTabId = this.sessionTabs.activeTabId;
-  protected readonly activeSession = signal<SessionDetail | null>(null);
-  protected readonly selectedCwd = signal<string | undefined>(undefined);
-  protected readonly loadingSession = signal(false);
-  protected readonly loadingOlderMessages = signal(false);
-  protected readonly reconciling = signal(false);
-  protected readonly streaming = signal(false);
-  protected readonly activity = signal<SessionActivity | null>(null);
-  protected readonly queuesBySession = signal<
-    ReadonlyMap<string, SessionQueueState>
-  >(new Map());
-  protected readonly activeQueueState = computed<SessionQueueState | null>(
-    () => {
-      const active = this.activeSession();
-      if (!active) return null;
-      const stored = this.queuesBySession().get(active.id);
-      if (stored) return stored;
-      if (active.queue?.length || active.queuePaused) {
-        return {
-          sessionId: active.id,
-          queue: active.queue ?? [],
-          ...(active.queuePaused ? { paused: active.queuePaused } : {}),
-        };
-      }
-      return null;
-    },
-  );
-  protected readonly activeQueue = computed<QueuedPromptItem[]>(
-    () => this.activeQueueState()?.queue ?? [],
-  );
-  protected readonly activeQueuePaused = computed<QueuePauseReason | null>(
-    () => this.activeQueueState()?.paused ?? null,
-  );
-  protected readonly errorMessage = signal<string | null>(null);
-  protected readonly activeTurnId = signal<string | null>(null);
-  protected readonly messageActionBusyId = signal<string | null>(null);
-
-  protected readonly userTurns = computed<TurnMinimapItem[]>(() => {
-    const session = this.activeSession();
-    if (!session) return [];
-    if (session.turns && session.turns.length > 0) {
-      const msgById = new Map(session.messages.map((m) => [m.id, m]));
-      return session.turns.map((t) => {
-        const msg = msgById.get(t.id);
-        return {
-          id: t.id,
-          text: msg
-            ? formatTurnPreview(msg.text, msg.attachments)
-            : formatTurnPreview(t.text),
-        };
-      });
-    }
-    return session.messages
-      .filter((m) => m.role === 'user')
-      .map((m) => ({
-        id: m.id,
-        text: formatTurnPreview(m.text, m.attachments),
-      }));
-  });
+  protected readonly activeSession = this.sessionStore.activeSession;
+  protected readonly selectedCwd = this.sessionStore.selectedCwd;
+  protected readonly loadingSession = this.sessionStore.loadingSession;
+  protected readonly loadingOlderMessages =
+    this.sessionStore.loadingOlderMessages;
+  protected readonly reconciling = this.sessionStore.reconciling;
+  protected readonly streaming = this.sessionStore.streaming;
+  protected readonly activity = this.sessionStore.activity;
+  protected readonly activeQueue = this.sessionStore.activeQueue;
+  protected readonly activeQueuePaused = this.sessionStore.activeQueuePaused;
+  protected readonly errorMessage = this.sessionStore.errorMessage;
+  protected readonly activeTurnId = this.sessionStore.activeTurnId;
+  protected readonly messageActionBusyId =
+    this.sessionStore.messageActionBusyId;
+  protected readonly userTurns = this.sessionStore.userTurns;
+  protected readonly selectedModel = this.sessionStore.selectedModel;
+  protected readonly selectedMode = this.sessionStore.selectedMode;
+  protected readonly selectedThinking = this.sessionStore.selectedThinking;
+  protected readonly deletingSessionIds = this.sessionStore.deletingSessionIds;
+  protected readonly deletingProjectCwds =
+    this.sessionStore.deletingProjectCwds;
+  protected readonly resolvingInteractionId =
+    this.sessionStore.resolvingInteractionId;
+  protected readonly activePendingInteractions =
+    this.sessionStore.activePendingInteractions;
+  protected readonly projectPickerOptions =
+    this.sessionStore.projectPickerOptions;
+  protected readonly activeDisplaySessionId =
+    this.sessionStore.activeDisplaySessionId;
+  protected readonly activeWorkingStartedAt =
+    this.sessionStore.activeWorkingStartedAt;
+  protected readonly activeOutputChars = this.sessionStore.activeOutputChars;
+  protected readonly activeBaselineChars =
+    this.sessionStore.activeBaselineChars;
+  protected readonly isFreshSession = this.sessionStore.isFreshSession;
 
   protected readonly availableEngineCount = computed(
     () => this.engines().filter((e) => e.available).length,
@@ -686,11 +640,8 @@ export class App implements OnInit, OnDestroy {
     }
     return [];
   });
-  protected readonly selectedModel = signal('default');
   protected readonly initializing = signal(true);
   protected readonly initStatus = signal('Starting Morse...');
-  protected readonly deletingSessionIds = signal<ReadonlySet<string>>(new Set());
-  protected readonly deletingProjectCwds = signal<ReadonlySet<string>>(new Set());
   protected readonly previewingImage = signal<ImagePreviewItem | null>(null);
   protected readonly previewingPin = signal<ParsedPinChip | null>(null);
   protected readonly compactConfirm = signal<CompactConfirmRequest | null>(null);
@@ -718,54 +669,6 @@ export class App implements OnInit, OnDestroy {
   });
   protected readonly keysModalOpen = signal(false);
   protected readonly projectPickerOpen = signal(false);
-  protected readonly projectPickerOptions = computed<ProjectPickerOption[]>(
-    () => {
-      const all = this.sessions();
-      const ids = new Set(all.map((s) => s.id));
-      const byCwd = new Map<
-        string,
-        { displayPath: string; count: number; latestUpdatedAt: string }
-      >();
-      for (const s of all) {
-        if (!s.cwd || (s.parentId && ids.has(s.parentId))) {
-          continue;
-        }
-        const key = canonicalCwdKey(s.cwd);
-        if (!key) {
-          continue;
-        }
-        const displayPath = normalizeDisplayCwd(s.cwd);
-        const existing = byCwd.get(key);
-        if (existing) {
-          existing.count += 1;
-          if (s.updatedAt > existing.latestUpdatedAt) {
-            existing.latestUpdatedAt = s.updatedAt;
-          }
-        } else {
-          byCwd.set(key, {
-            displayPath,
-            count: 1,
-            latestUpdatedAt: s.updatedAt,
-          });
-        }
-      }
-      return Array.from(byCwd.values())
-        .sort((a, b) => b.latestUpdatedAt.localeCompare(a.latestUpdatedAt))
-        .map((info) => ({
-          name: projectBaseName(info.displayPath),
-          path: info.displayPath,
-          sessionCount: info.count,
-        }));
-    },
-  );
-  protected readonly resolvingInteractionId = signal<string | null>(null);
-  protected readonly activePendingInteractions = computed(
-    () => this.activeSession()?.pendingInteractions ?? [],
-  );
-  private readonly runStartedAtBySession = signal<Record<string, number>>({});
-  private readonly runBaselineCharsBySession = signal<Record<string, number>>(
-    {},
-  );
 
   protected readonly modes = computed<ModelOption[]>(() => {
     const active = this.activeSession();
@@ -781,7 +684,6 @@ export class App implements OnInit, OnDestroy {
       ? this.engineModes()
       : [];
   });
-  protected readonly selectedMode = signal<string | undefined>(undefined);
 
   protected readonly thinkingLevels = computed<ModelOption[]>(() => {
     const active = this.activeSession();
@@ -793,7 +695,6 @@ export class App implements OnInit, OnDestroy {
       ? this.engineThinkingLevels()
       : [];
   });
-  protected readonly selectedThinking = signal<string | undefined>(undefined);
 
   protected readonly activeEngineLabel = computed(() => {
     const id = this.activeSession()?.engineId ?? this.selectedEngineId();
@@ -828,35 +729,6 @@ export class App implements OnInit, OnDestroy {
     return parts.at(-1) ?? cwd;
   });
 
-  protected readonly activeDisplaySessionId = computed(() => {
-    const active = this.activeSession();
-    if (!active) return undefined;
-    if (
-      active.id.startsWith(DRAFT_TAB_PREFIX) ||
-      active.id.startsWith(PENDING_SESSION_PREFIX)
-    ) {
-      return undefined;
-    }
-    return active.engineSessionId || active.id;
-  });
-
-  protected readonly activeWorkingStartedAt = computed<number | undefined>(() => {
-    const id = this.activeSession()?.id;
-    return id ? this.runStartedAtBySession()[id] : undefined;
-  });
-
-  protected readonly activeOutputChars = computed<number>(() =>
-    countAssistantOutputChars(this.activeSession()?.messages ?? []),
-  );
-
-  protected readonly activeBaselineChars = computed<number>(() => {
-    const id = this.activeSession()?.id;
-    return id ? (this.runBaselineCharsBySession()[id] ?? 0) : 0;
-  });
-
-  protected readonly isFreshSession = computed(
-    () => this.activeSession() === null,
-  );
   protected readonly composerDisabled = computed(
     () => this.isFreshSession() && !this.selectedEngineId(),
   );
@@ -865,7 +737,6 @@ export class App implements OnInit, OnDestroy {
     if (event.key !== 'Escape') {
       return;
     }
-    // Let Escape pass straight through to the running TUI, Code Editor, or Pin Annotation modal.
     if (
       this.activeTuiModal() ||
       this.codeBlockModal.isOpen() ||
@@ -907,7 +778,6 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
-  /** Any modal up? The registry stands down while one is open. */
   protected anyModalOpen(): boolean {
     return (
       this.activeTuiModal() !== null ||
@@ -1000,7 +870,6 @@ export class App implements OnInit, OnDestroy {
     });
   });
 
-  /** The keys help, grouped and labelled from the same catalog the keys use. */
   protected readonly shortcutGroups = computed<ShortcutHelpGroup[]>(() => {
     const availability = this.shortcuts.available();
     const groups = new Map<ShortcutGroup, ShortcutHelpRow[]>();
@@ -1037,17 +906,19 @@ export class App implements OnInit, OnDestroy {
     this.sessionStream.start({
       getActiveSessionId: () => this.activeRealSessionId(),
       isStreaming: () => this.streaming(),
-      onGlobalEvent: (event) => this.handleGlobalSessionEvent(event),
+      onGlobalEvent: (event) => this.sessionStore.handleGlobalSessionEvent(event),
       onGlobalReconnect: () => {
-        void this.loadSessions();
+        void this.sessionStore.loadSessions();
         const activeId = this.activeRealSessionId();
         if (activeId) {
           void this.onSelectSession(activeId, true);
         }
       },
-      onReloadSessions: () => void this.loadSessions(),
-      onSessionEvent: (id, event) => this.handleSessionStreamEvent(id, event),
-      onRefreshActiveSession: (id) => void this.refreshActiveSessionQuietly(id),
+      onReloadSessions: () => void this.sessionStore.loadSessions(),
+      onSessionEvent: (id, event) =>
+        this.sessionStore.handleSessionStreamEvent(id, event),
+      onRefreshActiveSession: (id) =>
+        void this.sessionStore.refreshActiveSessionQuietly(id),
     });
     if (this.vscode.isVsCode) {
       const ctx = this.vscode.context;
@@ -1102,7 +973,10 @@ export class App implements OnInit, OnDestroy {
 
     try {
       this.initStatus.set('Loading engines and sessions...');
-      await Promise.all([this.loadEngines(), this.loadSessions()]);
+      await Promise.all([
+        this.loadEngines(),
+        this.sessionStore.loadSessions(),
+      ]);
       this.initStatus.set('Restoring workspace...');
       const pinnedSessionId =
         this.vscode.isVsCode && this.vscode.context.surface === 'tab'
@@ -1242,8 +1116,8 @@ export class App implements OnInit, OnDestroy {
     this.layout.resetGitLogHeight();
   }
 
-  protected onSidebarResizeMove(event: PointerEvent): void {
-    this.layout.handlePointerMove(event.clientX, event.clientY);
+  protected onSidebarResizeMove(delta: PaneResizeDelta): void {
+    this.layout.handlePointerMove(delta.clientX, delta.clientY);
   }
 
   protected onSidebarResizeEnd(): void {
@@ -1307,7 +1181,6 @@ export class App implements OnInit, OnDestroy {
       ...(commitHash ? { commitHash } : {}),
     });
     if (!tab.mention) {
-      // Standalone file (no owning session) sits on the main tab row.
       this.ensureTabOpen(tab.id);
     }
     this.activeTabId.set(tab.id);
@@ -1473,7 +1346,7 @@ export class App implements OnInit, OnDestroy {
     } else if (!this.activeSession()) {
       this.composerState.replaceControls(undefined, { engineId });
     }
-    void this.loadEngineModels(engineId);
+    void this.sessionStore.loadEngineModels(engineId);
   }
 
   protected onSwitchEngineRequest(targetEngineId?: string): void {
@@ -1548,134 +1421,25 @@ export class App implements OnInit, OnDestroy {
       this.selectedModel.set(session.currentModelId ?? 'default');
       this.selectedMode.set(session.currentModeId);
       this.selectedThinking.set(session.currentThinkingLevel);
-      this.upsertSessionSummary(session);
-      void this.loadEngineModels(session.engineId);
+      this.sessionStore.upsertSessionSummary(session);
+      void this.sessionStore.loadEngineModels(session.engineId);
       this.scrollTranscriptToBottom();
     });
   }
 
-  protected async onReconcileSessions(): Promise<void> {
-    if (this.reconciling()) {
-      return;
-    }
-    this.reconciling.set(true);
-    this.errorMessage.set(null);
-    try {
-      await this.api.reconcileSessions();
-      await this.loadSessions();
-    } catch (error) {
-      this.errorMessage.set(
-        error instanceof Error ? error.message : 'Failed to reconcile sessions',
-      );
-    } finally {
-      this.reconciling.set(false);
-    }
+  protected onReconcileSessions(): Promise<void> {
+    return this.sessionStore.reconcileSessions();
   }
 
-  protected async onRenameSession(event: {
+  protected onRenameSession(event: {
     id: string;
     title: string;
   }): Promise<void> {
-    try {
-      const updated = await this.api.renameSession(event.id, {
-        title: event.title,
-      });
-      this.sessions.update((list) =>
-        list.map((item) => (item.id === updated.id ? updated : item)),
-      );
-      this.activeSession.update((current) =>
-        current && current.id === updated.id
-          ? { ...current, title: updated.title, titlePinned: true }
-          : current,
-      );
-    } catch (error) {
-      this.errorMessage.set(
-        error instanceof Error ? error.message : 'Failed to rename session',
-      );
-    }
+    return this.sessionStore.renameSession(event.id, event.title);
   }
 
-  protected async onSelectSession(id: string, force = false): Promise<void> {
-    if (this.useSidebarDrawer()) {
-      this.sidebarOpen.set(false);
-    }
-    const prevSessionId = this.activeSession()?.id;
-    if (prevSessionId && prevSessionId !== id) {
-      this.saveTranscriptScroll(prevSessionId);
-    }
-    if (!force && prevSessionId === id && !this.loadingSession()) {
-      const returningFromOtherTab = this.activeTabId() !== id;
-      if (returningFromOtherTab) {
-        this.ensureTabOpen(id);
-        this.activeTabId.set(id);
-        this.persistActiveTab(id);
-        this.restoreTranscriptScroll(id);
-        if (
-          !this.isVsCode &&
-          (this.sessionStream.isSessionStreamDisconnected ||
-            this.sessionStream.currentStreamSessionId !== id)
-        ) {
-          void this.subscribeToSession(id);
-        }
-        void this.refreshActiveSessionQuietly(id);
-      }
-      return;
-    }
-    const seq = ++this.selectSessionSeq;
-    this.cancelEditUserMessage();
-    this.errorMessage.set(null);
-    this.disconnectSessionStream();
-    this.streaming.set(false);
-    this.activity.set(null);
-    this.loadingSession.set(true);
-    this.ensureTabOpen(id);
-    this.activeTabId.set(id);
-    this.persistActiveTab(id);
-
-    try {
-      const detail = await this.api.getSession(id, {
-        limit: MESSAGE_PAGE_SIZE,
-      });
-      if (seq !== this.selectSessionSeq || this.activeTabId() !== id) {
-        return;
-      }
-      this.activeSession.set(detail);
-      this.applyQueueState({
-        sessionId: detail.id,
-        queue: detail.queue ?? [],
-        ...(detail.queuePaused ? { paused: detail.queuePaused } : {}),
-      });
-      const isStreaming = Boolean(detail.streaming);
-      this.streaming.set(isStreaming);
-      this.setSessionStreaming(id, isStreaming);
-      this.activity.set(isStreaming ? (detail.activity ?? null) : null);
-      if (isStreaming) {
-        this.startSessionRunClock(id, detail.messages);
-      } else {
-        this.stopSessionRunClock(id);
-      }
-      this.selectedCwd.set(detail.cwd);
-      this.syncSelectedModel(detail);
-      this.selectedEngineId.set(detail.engineId);
-      if (
-        !detail.models?.length ||
-        (!detail.commands?.length &&
-          this.engineCatalog.engineCatalogForId() !== detail.engineId)
-      ) {
-        void this.loadEngineModels(detail.engineId);
-      }
-      void this.subscribeToSession(id);
-      this.loadingSession.set(false);
-      this.restoreTranscriptScroll(id);
-    } catch (error) {
-      if (seq !== this.selectSessionSeq || this.activeTabId() !== id) {
-        return;
-      }
-      this.loadingSession.set(false);
-      this.errorMessage.set(
-        error instanceof Error ? error.message : 'Failed to load session',
-      );
-    }
+  protected onSelectSession(id: string, force = false): Promise<void> {
+    return this.sessionStore.selectSession(id, force);
   }
 
   protected onCloseTab(id: string): void {
@@ -1713,460 +1477,39 @@ export class App implements OnInit, OnDestroy {
     this.sessionTabs.reorderTabs(event.fromIndex, event.toIndex);
   }
 
-  protected async onDeleteSession(id: string): Promise<void> {
-    if (this.deletingSessionIds().has(id)) {
-      return;
-    }
-    const removedIds = this.collectSessionTreeIds(id);
-    this.deletingSessionIds.update((prev) => {
-      const next = new Set(prev);
-      for (const targetId of removedIds) {
-        next.add(targetId);
-      }
-      return next;
-    });
-    try {
-      await this.api.deleteSession(id);
-      this.sessions.update((list) =>
-        list.filter((item) => !removedIds.has(item.id)),
-      );
-      for (const removedId of removedIds) {
-        this.composerState.deleteSession(removedId);
-        this.sessionScrollPositions.delete(removedId);
-      }
-      const nextTabs = this.openTabIds().filter(
-        (tabId) => !removedIds.has(tabId),
-      );
-      this.setOpenTabIds(nextTabs);
-      const activeId = this.activeSession()?.id;
-      if (activeId && removedIds.has(activeId)) {
-        const fallbackId = nextTabs[0];
-        if (fallbackId) {
-          void this.onSelectSession(fallbackId);
-        } else {
-          this.onNewSession();
-        }
-      }
-    } catch (error) {
-      this.errorMessage.set(
-        extractApiErrorMessage(error, 'Failed to delete session'),
-      );
-    } finally {
-      this.deletingSessionIds.update((prev) => {
-        const next = new Set(prev);
-        for (const targetId of removedIds) {
-          next.delete(targetId);
-        }
-        return next;
-      });
-    }
+  protected onDeleteSession(id: string): Promise<void> {
+    return this.sessionStore.deleteSession(id);
   }
 
-  private collectSessionTreeIds(rootId: string): Set<string> {
-    const childrenByParent = new Map<string, string[]>();
-    for (const item of this.sessions()) {
-      if (!item.parentId) continue;
-      const bucket = childrenByParent.get(item.parentId);
-      if (bucket) bucket.push(item.id);
-      else childrenByParent.set(item.parentId, [item.id]);
-    }
-    const visited = new Set<string>([rootId]);
-    const queue: string[] = [rootId];
-    for (let i = 0; i < queue.length; i += 1) {
-      const currentId = queue[i]!;
-      for (const childId of childrenByParent.get(currentId) ?? []) {
-        if (!visited.has(childId)) {
-          visited.add(childId);
-          queue.push(childId);
-        }
-      }
-    }
-    return visited;
+  protected onDeleteProject(cwd: string): Promise<void> {
+    return this.sessionStore.deleteProject(cwd);
   }
 
-  protected async onDeleteProject(cwd: string): Promise<void> {
-    if (this.deletingProjectCwds().has(cwd)) {
-      return;
-    }
-    this.deletingProjectCwds.update((prev) => {
-      const next = new Set(prev);
-      next.add(cwd);
-      return next;
-    });
-    try {
-      const { deletedIds } = await this.api.deleteProject(cwd);
-      const removed = new Set(deletedIds);
-      this.sessions.update((list) =>
-        list.filter((item) => !removed.has(item.id) && item.cwd !== cwd),
-      );
-      for (const removedId of removed) {
-        this.composerState.deleteSession(removedId);
-        this.sessionScrollPositions.delete(removedId);
-      }
-      const nextTabs = this.openTabIds().filter((tabId) => !removed.has(tabId));
-      this.setOpenTabIds(nextTabs);
-      const activeId = this.activeSession()?.id;
-      if (activeId && removed.has(activeId)) {
-        const fallbackId = nextTabs[0];
-        if (fallbackId) {
-          this.onSelectTab(fallbackId);
-        } else {
-          this.clearActiveView();
-        }
-      }
-    } catch (error) {
-      this.errorMessage.set(
-        extractApiErrorMessage(error, 'Failed to delete project'),
-      );
-    } finally {
-      this.deletingProjectCwds.update((prev) => {
-        const next = new Set(prev);
-        next.delete(cwd);
-        return next;
-      });
-    }
+  protected onSubmitPrompt(rawPayload: ComposerSubmitEvent): Promise<void> {
+    const payload = this.applyPinsToPayload(rawPayload);
+    return this.sessionStore.submitPrompt(payload);
   }
 
-  protected async onSubmitPrompt(rawPayload: ComposerSubmitEvent): Promise<void> {
-    const scopeId = this.contextSessionId();
-    const pinContext = this.codePins.formatForPrompt(scopeId);
-    const payload: ComposerSubmitEvent = pinContext
-      ? {
-          ...rawPayload,
-          text: rawPayload.text.trim()
-            ? `${pinContext}\n\n${rawPayload.text}`
-            : pinContext,
-        }
-      : rawPayload;
-    if (pinContext) {
-      this.codePins.clearSession(scopeId);
-    }
-    this.errorMessage.set(null);
-    const chosenModel = this.selectedModel();
-    const chosenMode = this.selectedMode();
-    const chosenThinking = this.selectedThinking();
-    const nowIso = new Date().toISOString();
-    const optimisticText = formatOptimisticPromptText(payload);
-    const imageAttachments = payload.attachments.filter(
-      (a) => a.mimeType.startsWith('image/') && Boolean(a.dataUrl),
-    );
-    const optimisticUserMessage: SessionMessage = {
-      id: `${OPTIMISTIC_USER_PREFIX}${Date.now()}`,
-      role: 'user',
-      text: optimisticText,
-      ...(imageAttachments.length > 0 ? { attachments: imageAttachments } : {}),
-      createdAt: nowIso,
-    };
-
-    let current = this.activeSession();
-    const creatingNew = !current;
-    const activeDraftId = this.activeTabId();
-    const pendingId = activeDraftId ?? `${PENDING_SESSION_PREFIX}${Date.now()}`;
-    let createdSessionId: string | null = null;
-
-    try {
-      if (!current) {
-        const engineId = this.selectedEngineId();
-        if (!engineId) {
-          return;
-        }
-        const optimisticTitle = (
-          payload.text.trim() ||
-          payload.attachments[0]?.name ||
-          'New session'
-        ).slice(0, 64);
-
-        // Show the user's message and live status immediately instead of leaving
-        // the welcome screen blank while the backend starts the engine session.
-        this.activeSession.set({
-          id: pendingId,
-          engineId,
-          cwd: this.selectedCwd() ?? '',
-          title: optimisticTitle,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-          messageCount: 1,
-          streaming: true,
-          messages: [optimisticUserMessage],
-          totalMessages: 1,
-          hasMoreMessages: false,
-          firstMessageIndex: 0,
-          turns: [
-            {
-              id: optimisticUserMessage.id,
-              text: formatTurnPreview(optimisticText, payload.attachments),
-              messageIndex: 0,
-            },
-          ],
-        });
-        this.streaming.set(true);
-        this.activity.set({
-          sessionId: pendingId,
-          status: 'thinking',
-          detail: 'Starting session...',
-        });
-        this.scrollTranscriptToBottom(true);
-
-        current = await this.api.createSession({
-          engineId,
-          ...(this.selectedCwd() ? { cwd: this.selectedCwd() } : {}),
-        });
-        createdSessionId = current.id;
-        this.pendingPromptStarts.add(current.id);
-
-        const stillOnPending = this.activeSession()?.id === pendingId;
-        if (activeDraftId?.startsWith(DRAFT_TAB_PREFIX)) {
-          this.promoteDraftTab(activeDraftId, current.id);
-        } else {
-          this.ensureTabOpen(current.id);
-        }
-        this.composerState.patchControls(current.id, {
-          engineId: current.engineId,
-          ...(chosenModel && chosenModel !== 'default'
-            ? { modelId: chosenModel }
-            : {}),
-          ...(chosenMode ? { modeId: chosenMode } : {}),
-          ...(chosenThinking ? { thinkingLevel: chosenThinking } : {}),
-        });
-
-        const initialTitle =
-          !current.titlePinned &&
-          (current.title === 'Untitled session' ||
-            current.title === 'New Session')
-            ? optimisticTitle
-            : current.title;
-
-        const hydratedSession: SessionDetail = {
-          ...current,
-          title: initialTitle,
-          streaming: true,
-          messages: [optimisticUserMessage],
-          totalMessages: 1,
-          hasMoreMessages: false,
-          firstMessageIndex: 0,
-          turns: [
-            {
-              id: optimisticUserMessage.id,
-              text: formatTurnPreview(optimisticText, payload.attachments),
-              messageIndex: 0,
-            },
-          ],
-        };
-
-        this.sessions.update((list) => [
-          { ...current!, title: initialTitle, streaming: true },
-          ...list.filter((s) => s.id !== current!.id),
-        ]);
-
-        if (stillOnPending) {
-          this.activeSession.set(hydratedSession);
-          this.activeTabId.set(current.id);
-          this.persistActiveTab(current.id);
-          this.startSessionRunClock(current.id, hydratedSession.messages);
-          this.syncControlsForScope(current.id, current.engineId, current);
-          this.activity.set({
-            sessionId: current.id,
-            status: 'thinking',
-            detail: 'Sending prompt...',
-          });
-          await this.subscribeToSession(current.id);
-        }
-      } else {
-        this.upsertMessage(optimisticUserMessage);
-        this.streaming.set(true);
-        this.setSessionStreaming(current.id, true);
-        this.startSessionRunClock(
-          current.id,
-          this.activeSession()?.messages ?? [],
-        );
-        this.activity.set({
-          sessionId: current.id,
-          status: 'thinking',
-          detail: 'Sending prompt...',
-        });
-        this.scrollTranscriptToBottom(true);
-      }
-
-      this.pendingPromptStarts.add(current.id);
-      try {
-        await this.api.sendPrompt(current.id, {
-          text: payload.text,
-          ...(payload.attachments.length > 0
-            ? { attachments: payload.attachments }
-            : {}),
-          model: this.selectedModel(),
-          ...(this.modes().length > 0 && this.selectedMode()
-            ? { mode: this.selectedMode() }
-            : {}),
-          ...(this.thinkingLevels().length > 0 && this.selectedThinking()
-            ? { thinkingLevel: this.selectedThinking() }
-            : {}),
-        });
-      } finally {
-        this.pendingPromptStarts.delete(current.id);
-      }
-    } catch (error) {
-      if (createdSessionId) {
-        this.pendingPromptStarts.delete(createdSessionId);
-      }
-      if (creatingNew && !createdSessionId && this.activeSession()?.id === pendingId) {
-        this.activeSession.set(null);
-      } else {
-        this.removeOptimisticMessage(optimisticUserMessage.id);
-        const failedId = createdSessionId ?? current?.id;
-        if (failedId) {
-          this.setSessionStreaming(failedId, false);
-        }
-      }
-      this.streaming.set(false);
-      this.activity.set(null);
-      this.errorMessage.set(
-        extractApiErrorMessage(error, 'Failed to send prompt'),
-      );
-    }
-  }
-
-  protected async onResolveInteraction(
+  protected onResolveInteraction(
     event: InteractionSubmitEvent,
   ): Promise<void> {
-    const sessionId = this.activeSession()?.id;
-    if (!sessionId) {
-      return;
-    }
-    this.resolvingInteractionId.set(event.interactionId);
-    try {
-      await this.api.resolveInteraction(
-        sessionId,
-        event.interactionId,
-        event.resolution,
-      );
-      this.activeSession.update((current) => {
-        if (!current || current.id !== sessionId) return current;
-        const existing = current.pendingInteractions;
-        if (!existing?.length) return current;
-        return {
-          ...current,
-          pendingInteractions: existing.filter(
-            (item) => item.id !== event.interactionId,
-          ),
-        };
-      });
-    } catch (error) {
-      this.errorMessage.set(
-        extractApiErrorMessage(error, 'Failed to submit response'),
-      );
-    } finally {
-      if (this.resolvingInteractionId() === event.interactionId) {
-        this.resolvingInteractionId.set(null);
-      }
-    }
+    return this.sessionStore.resolveInteraction(event);
   }
 
-  protected async onAbortTurn(): Promise<void> {
-    const current = this.activeSession();
-    if (!current) {
-      return;
-    }
-    if (
-      current.id.startsWith(DRAFT_TAB_PREFIX) ||
-      current.id.startsWith(PENDING_SESSION_PREFIX)
-    ) {
-      this.streaming.set(false);
-      this.activity.set(null);
-      return;
-    }
-    try {
-      await this.api.abortSession(current.id);
-    } catch (error) {
-      this.errorMessage.set(
-        error instanceof Error ? error.message : 'Failed to abort session',
-      );
-    } finally {
-      this.streaming.set(false);
-      this.activity.set(null);
-      this.setSessionStreaming(current.id, false);
-      this.stopSessionRunClock(current.id);
-    }
+  protected onAbortTurn(): Promise<void> {
+    return this.sessionStore.abortTurn();
   }
 
-  protected async onModelChange(modelId: string): Promise<void> {
-    const current = this.activeSession();
-    const targetScopeId = current?.id ?? this.contextSessionId();
-    this.selectedModel.set(modelId);
-    if (modelId !== 'default') {
-      this.composerState.patchControls(targetScopeId, { modelId });
-    }
-    if (!current || modelId === 'default') {
-      return;
-    }
-
-    try {
-      const updated = await this.api.setSessionModel(current.id, { modelId });
-      this.mergeSessionControls(current.id, updated);
-    } catch (error) {
-      this.errorMessage.set(
-        error instanceof Error ? error.message : 'Failed to change model',
-      );
-    }
+  protected onModelChange(modelId: string): Promise<void> {
+    return this.sessionStore.setModel(modelId);
   }
 
-  protected async onModeChange(modeId: string): Promise<void> {
-    const current = this.activeSession();
-    const targetScopeId = current?.id ?? this.contextSessionId();
-    this.selectedMode.set(modeId);
-    this.composerState.patchControls(targetScopeId, { modeId });
-    if (!current) {
-      return;
-    }
-
-    try {
-      const updated = await this.api.setSessionMode(current.id, { modeId });
-      this.mergeSessionControls(current.id, updated);
-    } catch (error) {
-      this.errorMessage.set(
-        error instanceof Error ? error.message : 'Failed to change mode',
-      );
-    }
+  protected onModeChange(modeId: string): Promise<void> {
+    return this.sessionStore.setMode(modeId);
   }
 
-  protected async onThinkingChange(level: string): Promise<void> {
-    const current = this.activeSession();
-    const targetScopeId = current?.id ?? this.contextSessionId();
-    this.selectedThinking.set(level);
-    this.composerState.patchControls(targetScopeId, { thinkingLevel: level });
-    if (!current) {
-      return;
-    }
-
-    try {
-      const updated = await this.api.setSessionThinking(current.id, { level });
-      this.mergeSessionControls(current.id, updated);
-    } catch (error) {
-      this.errorMessage.set(
-        error instanceof Error
-          ? error.message
-          : 'Failed to change thinking level',
-      );
-    }
-  }
-
-  private mergeSessionControls(id: string, updated: SessionDetail): void {
-    this.activeSession.update((session) =>
-      session && session.id === id
-        ? {
-            ...session,
-            currentModelId: updated.currentModelId ?? session.currentModelId,
-            currentModeId: updated.currentModeId ?? session.currentModeId,
-            currentThinkingLevel:
-              updated.currentThinkingLevel ?? session.currentThinkingLevel,
-            ...(updated.models?.length ? { models: updated.models } : {}),
-            ...(updated.modes?.length ? { modes: updated.modes } : {}),
-            ...(updated.thinkingLevels?.length
-              ? { thinkingLevels: updated.thinkingLevels }
-              : {}),
-          }
-        : session,
-    );
+  protected onThinkingChange(level: string): Promise<void> {
+    return this.sessionStore.setThinking(level);
   }
 
   protected openImagePreview(image: { src: string; name: string }): void {
@@ -2246,201 +1589,35 @@ export class App implements OnInit, OnDestroy {
     const pending = this.compactConfirm();
     this.compactConfirm.set(null);
     if (!pending) return;
-    const active = this.activeSession();
-    if (!active) return;
-    if (this.streaming()) {
-      try {
-        const state = await this.api.enqueuePrompt(active.id, {
-          text: 'Compact context',
-          compaction: pending.instructions
-            ? { instructions: pending.instructions }
-            : {},
-        });
-        this.applyQueueState(state);
-      } catch (error) {
-        this.errorMessage.set(
-          extractApiErrorMessage(error, 'Failed to queue compaction'),
-        );
-      }
-      return;
-    }
-    this.errorMessage.set(null);
-    this.streaming.set(true);
-    this.setSessionStreaming(active.id, true);
-    this.startSessionRunClock(active.id, active.messages);
-    this.activity.set({
-      sessionId: active.id,
-      status: 'thinking',
-      detail: 'Compacting context',
-    });
-    this.pendingPromptStarts.add(active.id);
-    try {
-      await this.api.compactSession(active.id, pending.instructions);
-    } catch (error) {
-      this.streaming.set(false);
-      this.activity.set(null);
-      this.setSessionStreaming(active.id, false);
-      this.stopSessionRunClock(active.id);
-      this.errorMessage.set(
-        extractApiErrorMessage(error, 'Failed to compact session'),
-      );
-    } finally {
-      this.pendingPromptStarts.delete(active.id);
-    }
+    await this.sessionStore.compactSession(pending.instructions);
   }
 
-  private applyQueueState(state: SessionQueueState): void {
-    this.queuesBySession.update((current) => {
-      const next = new Map(current);
-      if (state.queue.length === 0 && !state.paused) {
-        next.delete(state.sessionId);
-      } else {
-        next.set(state.sessionId, state);
-      }
-      return next;
-    });
-    this.activeSession.update((cur) =>
-      cur && cur.id === state.sessionId
-        ? {
-            ...cur,
-            queue: state.queue,
-            queuePaused: state.paused,
-          }
-        : cur,
-    );
+  protected onQueuePrompt(rawPayload: ComposerSubmitEvent): Promise<void> {
+    const payload = this.applyPinsToPayload(rawPayload);
+    return this.sessionStore.queuePrompt(payload);
   }
 
-  protected async onQueuePrompt(rawPayload: ComposerSubmitEvent): Promise<void> {
-    const scopeId = this.contextSessionId();
-    const pinContext = this.codePins.formatForPrompt(scopeId);
-    const payload: ComposerSubmitEvent = pinContext
-      ? {
-          ...rawPayload,
-          text: rawPayload.text.trim()
-            ? `${pinContext}\n\n${rawPayload.text}`
-            : pinContext,
-        }
-      : rawPayload;
-    if (pinContext) {
-      this.codePins.clearSession(scopeId);
-    }
-    const active = this.activeSession();
-    if (
-      !active ||
-      active.id.startsWith(DRAFT_TAB_PREFIX) ||
-      active.id.startsWith(PENDING_SESSION_PREFIX)
-    ) {
-      return;
-    }
-    this.errorMessage.set(null);
-    const chosenModel = this.selectedModel();
-    const chosenMode = this.selectedMode();
-    const chosenThinking = this.selectedThinking();
-    try {
-      const state = await this.api.enqueuePrompt(active.id, {
-        text: payload.text,
-        ...(payload.attachments.length > 0
-          ? { attachments: payload.attachments }
-          : {}),
-        ...(chosenModel && chosenModel !== 'default'
-          ? { model: chosenModel }
-          : {}),
-        ...(this.modes().length > 0 && chosenMode ? { mode: chosenMode } : {}),
-        ...(this.thinkingLevels().length > 0 && chosenThinking
-          ? { thinkingLevel: chosenThinking }
-          : {}),
-      });
-      this.applyQueueState(state);
-    } catch (error) {
-      this.errorMessage.set(
-        extractApiErrorMessage(error, 'Failed to queue prompt'),
-      );
-    }
+  protected onRemoveQueued(itemId: string): Promise<void> {
+    return this.sessionStore.removeQueued(itemId);
   }
 
-  protected async onRemoveQueued(itemId: string): Promise<void> {
-    const active = this.activeSession();
-    if (!active) return;
-    const previous = this.activeQueueState();
-    if (previous) {
-      const remaining = previous.queue.filter((item) => item.id !== itemId);
-      this.applyQueueState({
-        sessionId: active.id,
-        queue: remaining,
-        ...(remaining.length > 0 && previous.paused
-          ? { paused: previous.paused }
-          : {}),
-      });
-    }
-    try {
-      const state = await this.api.removeQueuedPrompt(active.id, itemId);
-      this.applyQueueState(state);
-    } catch (error) {
-      if (previous) {
-        this.applyQueueState(previous);
-      }
-      this.errorMessage.set(
-        extractApiErrorMessage(error, 'Failed to remove queued item'),
-      );
-    }
-  }
-
-  protected async onReorderQueue(event: {
+  protected onReorderQueue(event: {
     itemId: string;
     targetId: string;
   }): Promise<void> {
-    const active = this.activeSession();
-    if (!active) return;
-    try {
-      const state = await this.api.reorderQueue(active.id, event);
-      this.applyQueueState(state);
-    } catch (error) {
-      this.errorMessage.set(
-        extractApiErrorMessage(error, 'Failed to reorder queue'),
-      );
-    }
+    return this.sessionStore.reorderQueue(event);
   }
 
-  protected async onSendQueuedNow(itemId: string): Promise<void> {
-    const active = this.activeSession();
-    if (!active) return;
-    this.errorMessage.set(null);
-    try {
-      const state = await this.api.sendQueuedNow(active.id, itemId);
-      this.applyQueueState(state);
-    } catch (error) {
-      this.errorMessage.set(
-        extractApiErrorMessage(error, 'Failed to send queued item'),
-      );
-    }
+  protected onSendQueuedNow(itemId: string): Promise<void> {
+    return this.sessionStore.sendQueuedNow(itemId);
   }
 
-  protected async onContinueQueue(): Promise<void> {
-    const active = this.activeSession();
-    if (!active) return;
-    this.errorMessage.set(null);
-    try {
-      const state = await this.api.continueQueue(active.id);
-      this.applyQueueState(state);
-    } catch (error) {
-      this.errorMessage.set(
-        extractApiErrorMessage(error, 'Failed to continue queue'),
-      );
-    }
+  protected onContinueQueue(): Promise<void> {
+    return this.sessionStore.continueQueue();
   }
 
-  protected async onContinueInterruptedAnswer(): Promise<void> {
-    const active = this.activeSession();
-    if (!active) return;
-    this.errorMessage.set(null);
-    try {
-      const state = await this.api.continueInterruptedAnswer(active.id);
-      this.applyQueueState(state);
-    } catch (error) {
-      this.errorMessage.set(
-        extractApiErrorMessage(error, 'Failed to continue answer'),
-      );
-    }
+  protected onContinueInterruptedAnswer(): Promise<void> {
+    return this.sessionStore.continueInterruptedAnswer();
   }
 
   protected onRequestQuota(refresh: boolean): void {
@@ -2462,11 +1639,13 @@ export class App implements OnInit, OnDestroy {
     }
     const cwd = this.activeSession()?.cwd ?? this.selectedCwd();
     if (this.vscode.isVsCode) {
-      void this.terminalApi.openVsCodeTerminal(engineId, action.id, cwd).catch((err) => {
-        this.errorMessage.set(
-          extractApiErrorMessage(err, 'Failed to open terminal'),
-        );
-      });
+      void this.terminalApi
+        .openVsCodeTerminal(engineId, action.id, cwd)
+        .catch((err) => {
+          this.errorMessage.set(
+            extractApiErrorMessage(err, 'Failed to open terminal'),
+          );
+        });
       return;
     }
     this.activeTuiModal.set({
@@ -2518,7 +1697,6 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected onSelectPaletteItem(item: PaletteItem): void {
-    // Close first so commands that open another modal never stack behind it.
     this.closeCommandPalette();
     item.run();
   }
@@ -2614,7 +1792,6 @@ export class App implements OnInit, OnDestroy {
       const container = this.transcriptRef()?.nativeElement;
       if (!container) return;
 
-      // Lazy-load older messages when scrolled near the top
       if (
         container.scrollTop <= 120 &&
         this.activeSession()?.hasMoreMessages &&
@@ -2659,59 +1836,17 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected async loadOlderMessages(limit = MESSAGE_PAGE_SIZE): Promise<void> {
-    const session = this.activeSession();
-    if (
-      !session ||
-      !session.hasMoreMessages ||
-      this.loadingOlderMessages()
-    ) {
-      return;
-    }
-    const before = session.firstMessageIndex ?? 0;
-    if (before <= 0) {
-      return;
-    }
-
-    this.loadingOlderMessages.set(true);
     const container = this.transcriptRef()?.nativeElement;
     const prevScrollHeight = container?.scrollHeight ?? 0;
     const prevScrollTop = container?.scrollTop ?? 0;
-
-    try {
-      const page = await this.api.getSessionMessages(session.id, {
-        limit,
-        before,
-        ...(session.messages[0]?.id
-          ? { beforeId: session.messages[0].id }
-          : {}),
-      });
-      if (this.activeSession()?.id !== session.id) {
-        return;
+    const loaded = await this.sessionStore.loadOlderMessages(limit);
+    if (!loaded) return;
+    requestAnimationFrame(() => {
+      const el = this.transcriptRef()?.nativeElement;
+      if (el) {
+        el.scrollTop = prevScrollTop + (el.scrollHeight - prevScrollHeight);
       }
-      this.activeSession.update((current) => {
-        if (!current || current.id !== session.id) {
-          return current;
-        }
-        return {
-          ...current,
-          messages: [...page.messages, ...current.messages],
-          totalMessages: page.totalMessages,
-          hasMoreMessages: page.hasMoreMessages,
-          firstMessageIndex: page.firstMessageIndex,
-        };
-      });
-
-      requestAnimationFrame(() => {
-        const el = this.transcriptRef()?.nativeElement;
-        if (el) {
-          el.scrollTop = prevScrollTop + (el.scrollHeight - prevScrollHeight);
-        }
-      });
-    } catch {
-      // Ignore transient load-older errors
-    } finally {
-      this.loadingOlderMessages.set(false);
-    }
+    });
   }
 
   protected async scrollToTurn(id: string): Promise<void> {
@@ -2722,7 +1857,6 @@ export class App implements OnInit, OnDestroy {
       `[data-user-turn-id="${id}"]`,
     );
 
-    // If the turn is earlier than the currently loaded window, load up to it first
     if (!target) {
       const session = this.activeSession();
       const turnMeta = session?.turns?.find((t) => t.id === id);
@@ -2779,130 +1913,58 @@ export class App implements OnInit, OnDestroy {
     this.transcriptView()?.cancelEdit();
   }
 
-  protected async submitEditUserMessage(
+  protected submitEditUserMessage(
     message: SessionMessage,
     rawText: string,
   ): Promise<void> {
-    const session = this.activeSession();
-    if (!session || this.messageActionBusyId() !== null) return;
-    const text = rawText.trim();
-    if (!text && !(message.attachments?.length)) {
+    return this.sessionStore.editUserMessage(message, rawText);
+  }
+
+  protected forkUserMessage(message: SessionMessage): Promise<void> {
+    return this.sessionStore.forkUserMessage(message);
+  }
+
+  protected openNotificationSession(sessionId: string): void {
+    if (this.vscode.isVsCode) {
+      const title = this.sessions().find((s) => s.id === sessionId)?.title;
+      this.vscode.requestOpenSessionInTab(sessionId, title);
       return;
     }
+    void this.onSelectSession(sessionId);
+  }
 
-    const editIndex = session.messages.findIndex((m) => m.id === message.id);
-    const previousSession = session;
-    const optimisticUserMessage: SessionMessage = {
-      id: `${OPTIMISTIC_USER_PREFIX}${Date.now()}`,
-      role: 'user',
-      text,
-      createdAt: new Date().toISOString(),
-      ...(message.attachments?.length
-        ? { attachments: structuredClone(message.attachments) }
-        : {}),
+  private applyPinsToPayload(
+    rawPayload: ComposerSubmitEvent,
+  ): ComposerSubmitEvent {
+    const scopeId = this.contextSessionId();
+    const pinContext = this.codePins.formatForPrompt(scopeId);
+    if (!pinContext) return rawPayload;
+    this.codePins.clearSession(scopeId);
+    return {
+      ...rawPayload,
+      text: rawPayload.text.trim()
+        ? `${pinContext}\n\n${rawPayload.text}`
+        : pinContext,
     };
-    const nextMessages =
-      editIndex >= 0
-        ? [...session.messages.slice(0, editIndex), optimisticUserMessage]
-        : [...session.messages, optimisticUserMessage];
-
-    this.errorMessage.set(null);
-    this.messageActionBusyId.set(message.id);
-    this.cancelEditUserMessage();
-    this.activeSession.set({
-      ...session,
-      messages: nextMessages,
-      streaming: true,
-    });
-    this.streaming.set(true);
-    this.setSessionStreaming(session.id, true);
-    this.startSessionRunClock(session.id, nextMessages);
-    this.activity.set({
-      sessionId: session.id,
-      status: 'thinking',
-      detail: 'Sending prompt...',
-    });
-    this.scrollTranscriptToBottom(true);
-
-    this.pendingPromptStarts.add(session.id);
-    try {
-      const result = await this.api.editSessionMessage(session.id, {
-        messageId: message.id,
-        text,
-      });
-      this.upsertSessionSummary(result.session);
-    } catch (error) {
-      this.activeSession.set(previousSession);
-      this.setSessionStreaming(session.id, false);
-      this.streaming.set(false);
-      this.activity.set(null);
-      this.errorMessage.set(
-        extractApiErrorMessage(error, 'Failed to edit message'),
-      );
-    } finally {
-      this.pendingPromptStarts.delete(session.id);
-      this.messageActionBusyId.set(null);
-    }
-  }
-
-  protected async forkUserMessage(message: SessionMessage): Promise<void> {
-    const session = this.activeSession();
-    if (!session || !this.canForkUserMessage()) return;
-
-    this.cancelEditUserMessage();
-    this.errorMessage.set(null);
-    this.messageActionBusyId.set(message.id);
-    try {
-      const result = await this.api.forkSessionMessage(session.id, {
-        messageId: message.id,
-      });
-      this.upsertSessionSummary(result.session);
-      await this.onSelectSession(result.session.id, true);
-      this.composerRef()?.seedDraft(
-        result.seedText,
-        result.seedAttachments,
-        result.session.id,
-      );
-    } catch (error) {
-      this.errorMessage.set(
-        extractApiErrorMessage(error, 'Failed to fork from message'),
-      );
-    } finally {
-      this.messageActionBusyId.set(null);
-    }
-  }
-
-  private upsertSessionSummary(session: SessionSummary): void {
-    this.sessions.update((list) => {
-      const exists = list.some((s) => s.id === session.id);
-      const next = exists
-        ? list.map((s) => (s.id === session.id ? session : s))
-        : [session, ...list];
-      return [...next].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    });
   }
 
   private activateDraftTab(draftId: string): void {
     this.cancelEditUserMessage();
     const meta = this.draftTabs()[draftId];
-    this.disconnectSessionStream();
-    this.activeSession.set(null);
+    this.sessionStream.disconnectSession();
+    this.sessionStore.clearActiveState();
     this.activeTabId.set(draftId);
-    this.persistActiveTab(draftId);
+    this.sessionTabs.persistActiveTab(draftId);
     this.selectedCwd.set(meta?.cwd);
     const saved = this.composerState.getControls(draftId);
     const draftEngineId = saved?.engineId ?? meta?.engineId;
     if (draftEngineId) {
       this.selectedEngineId.set(draftEngineId);
     }
-    this.loadingSession.set(false);
-    this.streaming.set(false);
-    this.activity.set(null);
-    this.errorMessage.set(null);
     const engineId = this.selectedEngineId();
     if (engineId) {
-      this.syncControlsForScope(draftId, engineId, null);
-      void this.loadEngineModels(engineId);
+      this.sessionStore.syncControlsForScope(draftId, engineId, null);
+      void this.sessionStore.loadEngineModels(engineId);
     } else {
       this.selectedModel.set('default');
       this.selectedMode.set(undefined);
@@ -2911,19 +1973,15 @@ export class App implements OnInit, OnDestroy {
   }
 
   private clearActiveView(): void {
-    this.disconnectSessionStream();
-    this.activeSession.set(null);
+    this.sessionStream.disconnectSession();
+    this.sessionStore.clearActiveState();
     this.activeTabId.set(null);
-    this.persistActiveTab(null);
-    this.loadingSession.set(false);
-    this.streaming.set(false);
-    this.activity.set(null);
-    this.errorMessage.set(null);
-    this.syncControlsForScope(undefined, this.selectedEngineId(), null);
-  }
-
-  private promoteDraftTab(draftId: string, sessionId: string): void {
-    this.sessionTabs.promoteDraftTab(draftId, sessionId);
+    this.sessionTabs.persistActiveTab(null);
+    this.sessionStore.syncControlsForScope(
+      undefined,
+      this.selectedEngineId(),
+      null,
+    );
   }
 
   private setDraftTabs(drafts: Record<string, DraftTabMeta>): void {
@@ -2938,10 +1996,6 @@ export class App implements OnInit, OnDestroy {
     this.sessionTabs.setOpenTabIds(ids);
   }
 
-  private persistActiveTab(id: string | null): void {
-    this.sessionTabs.persistActiveTab(id);
-  }
-
   private async restorePersistedTabs(): Promise<void> {
     const knownIds = new Set(this.sessions().map((s) => s.id));
     const targetId = this.sessionTabs.restorePersistedTabs(knownIds);
@@ -2954,357 +2008,13 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
-  private syncSelectedModel(detail: SessionDetail): void {
-    this.syncControlsForScope(detail.id, detail.engineId, detail);
-  }
-
-  private syncControlsForScope(
-    scopeId: string | undefined,
-    engineId: string | null,
-    detail: SessionDetail | null | undefined,
-  ): void {
-    const saved = this.composerState.getControls(scopeId);
-    const resolved = this.engineCatalog.resolveControlsForScope(
-      engineId,
-      detail,
-      saved,
-    );
-    this.selectedModel.set(resolved.modelId);
-    this.selectedMode.set(resolved.modeId);
-    this.selectedThinking.set(resolved.thinkingLevel);
-  }
-
   private loadEngines(): Promise<string | undefined> {
     return this.engineCatalog.loadEngines(
       this.vscode.context.defaultEngine,
       (chosen) => {
-        void this.loadEngineModels(chosen);
+        void this.sessionStore.loadEngineModels(chosen);
       },
     );
-  }
-
-  private loadEngineModels(engineId: string): Promise<void> {
-    return this.engineCatalog.loadEngineModels(engineId, {
-      onLoaded: () => {
-        const active = this.activeSession();
-        const targetEngine = active?.engineId ?? this.selectedEngineId();
-        if (targetEngine === engineId) {
-          this.syncControlsForScope(this.contextSessionId(), engineId, active);
-        }
-      },
-      onError: (message) => {
-        this.errorMessage.set(message);
-      },
-    });
-  }
-
-  protected openNotificationSession(sessionId: string): void {
-    if (this.vscode.isVsCode) {
-      const title = this.sessions().find((s) => s.id === sessionId)?.title;
-      this.vscode.requestOpenSessionInTab(sessionId, title);
-      return;
-    }
-    void this.onSelectSession(sessionId);
-  }
-
-  private handleGlobalSessionEvent(event: GlobalSessionEvent): void {
-    if (!this.vscode.isVsCode) {
-      this.notifications.handleEvent(event);
-    }
-    if (event.type === 'session/upsert') {
-      if (!this.matchesWorkspaceScope(event.session.cwd)) {
-        return;
-      }
-      const incoming =
-        this.pendingPromptStarts.has(event.session.id) && !event.session.streaming
-          ? { ...event.session, streaming: true }
-          : event.session;
-      this.sessions.update((list) => {
-        const exists = list.some((s) => s.id === incoming.id);
-        const next = exists
-          ? list.map((s) => (s.id === incoming.id ? incoming : s))
-          : [incoming, ...list];
-        return [...next].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-      });
-      const isIncomingStreaming = Boolean(incoming.streaming);
-      if (isIncomingStreaming) {
-        const activeMessages =
-          this.activeSession()?.id === incoming.id
-            ? this.activeSession()!.messages
-            : [];
-        this.startSessionRunClock(incoming.id, activeMessages);
-      } else {
-        this.stopSessionRunClock(incoming.id);
-      }
-      const active = this.activeSession();
-      if (active && active.id === incoming.id) {
-        const isStreaming = Boolean(incoming.streaming);
-        if (Boolean(active.streaming) !== isStreaming || active.title !== incoming.title) {
-          this.activeSession.set({
-            ...active,
-            title: incoming.title,
-            streaming: isStreaming,
-          });
-        }
-        if (isStreaming && !this.streaming()) {
-          this.streaming.set(true);
-          if (
-            !this.isVsCode &&
-            (this.sessionStream.isSessionStreamDisconnected ||
-              this.sessionStream.currentStreamSessionId !== incoming.id)
-          ) {
-            void this.subscribeToSession(incoming.id);
-          }
-        } else if (!isStreaming && this.streaming()) {
-          this.streaming.set(false);
-          this.activity.set(null);
-        }
-      }
-    } else if (event.type === 'session/queue') {
-      this.applyQueueState(event.state);
-    } else if (event.type === 'session/deleted') {
-      this.sessions.update((list) => list.filter((s) => s.id !== event.id));
-      if (this.openTabIds().includes(event.id)) {
-        this.onCloseTab(event.id);
-      }
-    } else if (event.type === 'sessions/reconciled') {
-      void this.loadSessions();
-      const active = this.activeSession();
-      if (
-        active &&
-        !this.streaming() &&
-        !active.id.startsWith(DRAFT_TAB_PREFIX) &&
-        !active.id.startsWith(PENDING_SESSION_PREFIX)
-      ) {
-        void this.api
-          .getSession(active.id, { limit: MESSAGE_PAGE_SIZE })
-          .then((detail) => {
-            if (this.activeSession()?.id === active.id && !this.streaming()) {
-              this.activeSession.set(detail);
-              this.syncSelectedModel(detail);
-              const isStreaming = Boolean(detail.streaming);
-              this.streaming.set(isStreaming);
-              this.setSessionStreaming(detail.id, isStreaming);
-              this.activity.set(isStreaming ? (detail.activity ?? null) : null);
-              if (isStreaming) {
-                this.startSessionRunClock(detail.id, detail.messages);
-              } else {
-                this.stopSessionRunClock(detail.id);
-              }
-            }
-          })
-          .catch(() => {
-            // Ignore transient refresh errors during reconcile
-          });
-      }
-    }
-  }
-
-  private setSessionStreaming(id: string, streaming: boolean): void {
-    this.sessions.update((list) => {
-      let changed = false;
-      const next = list.map((item) => {
-        if (item.id !== id || Boolean(item.streaming) === streaming) {
-          return item;
-        }
-        changed = true;
-        return { ...item, streaming };
-      });
-      return changed ? next : list;
-    });
-    this.activeSession.update((current) =>
-      current && current.id === id && Boolean(current.streaming) !== streaming
-        ? { ...current, streaming }
-        : current,
-    );
-  }
-
-  private async loadSessions(): Promise<void> {
-    try {
-      const list = await this.api.listSessions({ includeSubagents: true });
-      this.sessions.set(
-        list.filter((s) => this.matchesWorkspaceScope(s.cwd)),
-      );
-    } catch {
-      this.sessions.set([]);
-    }
-  }
-
-  private matchesWorkspaceScope(cwd: string | undefined): boolean {
-    if (!this.isVsCode) {
-      return true;
-    }
-    const roots = this.vscode.context.workspaceRoots?.length
-      ? this.vscode.context.workspaceRoots
-      : this.vscode.context.workspaceCwd
-        ? [this.vscode.context.workspaceCwd]
-        : [];
-    if (roots.length === 0) {
-      return true;
-    }
-    if (!cwd) {
-      return false;
-    }
-    const normCwd = canonicalCwdKey(cwd);
-    return roots.some((root) => {
-      const normRoot = canonicalCwdKey(root);
-      return normCwd === normRoot || normCwd.startsWith(`${normRoot}/`);
-    });
-  }
-
-  private disconnectSessionStream(): void {
-    this.sessionStream.disconnectSession();
-  }
-
-  private subscribeToSession(id: string): Promise<void> {
-    return this.sessionStream.connectSession(id);
-  }
-
-  private handleSessionStreamEvent(
-    id: string,
-    event: SessionStreamEvent,
-  ): void {
-    if (event.type === 'session/message') {
-      this.upsertMessage(event.message);
-      if (
-        event.message.role === 'assistant' &&
-        event.message.steps?.some((s) => s.status === 'running') &&
-        !this.streaming()
-      ) {
-        this.streaming.set(true);
-        this.setSessionStreaming(id, true);
-        this.startSessionRunClock(
-          id,
-          this.activeSession()?.messages ?? [],
-        );
-      }
-      if (!this.userScrolledAway) {
-        this.scrollTranscriptToBottom();
-      }
-    } else if (event.type === 'session/sync') {
-      void this.refreshActiveSessionQuietly(id);
-    } else if (event.type === 'session/activity') {
-      if (event.activity.status === 'idle') {
-        this.activity.set(null);
-      } else {
-        this.activity.set(event.activity);
-        if (!this.streaming()) {
-          this.streaming.set(true);
-          this.setSessionStreaming(id, true);
-          this.startSessionRunClock(
-            id,
-            this.activeSession()?.messages ?? [],
-          );
-        }
-      }
-      if (!this.userScrolledAway) {
-        this.scrollTranscriptToBottom();
-      }
-    } else if (event.type === 'session/usage') {
-      this.activeSession.update((current) =>
-        current && current.id === id
-          ? { ...current, usage: event.usage }
-          : current,
-      );
-    } else if (event.type === 'session/queue') {
-      this.applyQueueState(event.state);
-    } else if (event.type === 'commands') {
-      this.activeSession.update((current) =>
-        current && current.id === id
-          ? { ...current, commands: event.commands }
-          : current,
-      );
-    } else if (event.type === 'interaction/requested') {
-      this.activeSession.update((current) => {
-        if (!current || current.id !== id) return current;
-        const existing = current.pendingInteractions ?? [];
-        if (existing.some((item) => item.id === event.interaction.id)) {
-          return current;
-        }
-        return {
-          ...current,
-          pendingInteractions: [...existing, event.interaction],
-        };
-      });
-    } else if (event.type === 'interaction/resolved') {
-      this.activeSession.update((current) => {
-        if (!current || current.id !== id) return current;
-        const existing = current.pendingInteractions;
-        if (!existing?.length) return current;
-        const next = existing.filter(
-          (item) => item.id !== event.interactionId,
-        );
-        return { ...current, pendingInteractions: next };
-      });
-      if (this.resolvingInteractionId() === event.interactionId) {
-        this.resolvingInteractionId.set(null);
-      }
-    } else if (event.type === 'turn/done') {
-      this.streaming.set(false);
-      this.activity.set(null);
-      this.setSessionStreaming(id, false);
-      this.stopSessionRunClock(id);
-      void this.loadSessions();
-    } else if (event.type === 'turn/error') {
-      this.streaming.set(false);
-      this.activity.set(null);
-      this.setSessionStreaming(id, false);
-      this.stopSessionRunClock(id);
-      this.errorMessage.set(event.message);
-    }
-  }
-
-  private async refreshActiveSessionQuietly(id: string): Promise<void> {
-    try {
-      const detail = await this.api.getSession(id, {
-        limit: MESSAGE_PAGE_SIZE,
-      });
-      if (this.activeSession()?.id !== id) {
-        return;
-      }
-      const prevCount = this.activeSession()?.messages.length ?? 0;
-      const prevLastText = this.activeSession()?.messages.at(-1)?.text;
-      const prevEngineId = this.activeSession()?.engineId;
-      this.activeSession.set(detail);
-      if (detail.engineId && detail.engineId !== prevEngineId) {
-        this.selectedEngineId.set(detail.engineId);
-        this.selectedModel.set(detail.currentModelId ?? 'default');
-        this.selectedMode.set(detail.currentModeId);
-        this.selectedThinking.set(detail.currentThinkingLevel);
-        void this.loadEngineModels(detail.engineId);
-      }
-      this.applyQueueState({
-        sessionId: detail.id,
-        queue: detail.queue ?? [],
-        ...(detail.queuePaused ? { paused: detail.queuePaused } : {}),
-      });
-      const isStreaming = Boolean(detail.streaming);
-      this.streaming.set(isStreaming);
-      this.setSessionStreaming(id, isStreaming);
-      if (isStreaming) {
-        this.activity.set(detail.activity ?? this.activity());
-        this.startSessionRunClock(id, detail.messages);
-      } else {
-        this.activity.set(null);
-        this.stopSessionRunClock(id);
-      }
-      if (
-        !this.isVsCode &&
-        (this.sessionStream.isSessionStreamDisconnected ||
-          this.sessionStream.currentStreamSessionId !== id)
-      ) {
-        void this.subscribeToSession(id);
-      }
-      if (
-        !this.userScrolledAway &&
-        (detail.messages.length !== prevCount ||
-          detail.messages.at(-1)?.text !== prevLastText)
-      ) {
-        this.scrollTranscriptToBottom();
-      }
-    } catch {
-      // Best-effort quiet refresh
-    }
   }
 
   private saveTranscriptScroll(
@@ -3381,151 +2091,6 @@ export class App implements OnInit, OnDestroy {
       requestAnimationFrame(snap);
     });
   }
-
-  private removeOptimisticMessage(optimisticId: string): void {
-    this.activeSession.update((session) => {
-      if (!session) return session;
-      if (!session.messages.some((m) => m.id === optimisticId)) {
-        return session;
-      }
-      const messages = session.messages.filter((m) => m.id !== optimisticId);
-      const turns = session.turns?.filter((t) => t.id !== optimisticId);
-      const totalMessages =
-        session.totalMessages !== undefined
-          ? Math.max(0, session.totalMessages - 1)
-          : messages.length;
-      return {
-        ...session,
-        messages,
-        totalMessages,
-        turns,
-      };
-    });
-  }
-
-  private startSessionRunClock(
-    id: string,
-    messages: readonly SessionMessage[],
-  ): void {
-    this.runStartedAtBySession.update((prev) =>
-      prev[id] !== undefined ? prev : { ...prev, [id]: Date.now() },
-    );
-    this.runBaselineCharsBySession.update((prev) =>
-      prev[id] !== undefined
-        ? prev
-        : { ...prev, [id]: countAssistantOutputChars(messages) },
-    );
-  }
-
-  private stopSessionRunClock(id: string): void {
-    if (
-      this.runStartedAtBySession()[id] === undefined &&
-      this.runBaselineCharsBySession()[id] === undefined
-    ) {
-      return;
-    }
-    this.runStartedAtBySession.update((prev) => {
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-    this.runBaselineCharsBySession.update((prev) => {
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-  }
-
-  private upsertMessage(message: SessionMessage): void {
-    this.activeSession.update((session) => {
-      if (!session) {
-        return session;
-      }
-      let existingIndex = session.messages.findIndex(
-        (m) => m.id === message.id,
-      );
-      let replacedOptimisticId: string | null = null;
-      if (
-        existingIndex < 0 &&
-        message.role === 'user' &&
-        !message.id.startsWith(OPTIMISTIC_USER_PREFIX)
-      ) {
-        for (let i = session.messages.length - 1; i >= 0; i -= 1) {
-          const candidate = session.messages[i];
-          if (
-            candidate &&
-            candidate.role === 'user' &&
-            candidate.id.startsWith(OPTIMISTIC_USER_PREFIX)
-          ) {
-            existingIndex = i;
-            replacedOptimisticId = candidate.id;
-            break;
-          }
-        }
-      }
-
-      const messages =
-        existingIndex >= 0
-          ? session.messages.map((m, idx) =>
-              idx === existingIndex ? message : m,
-            )
-          : [...session.messages, message];
-
-      const totalMessages =
-        existingIndex >= 0
-          ? session.totalMessages
-          : (session.totalMessages ?? session.messages.length) + 1;
-
-      let turns = session.turns;
-      const turnPreview =
-        message.role === 'user'
-          ? formatTurnPreview(message.text, message.attachments)
-          : '';
-      if (replacedOptimisticId && turns) {
-        turns = turns.map((t) =>
-          t.id === replacedOptimisticId
-            ? { ...t, id: message.id, text: turnPreview }
-            : t,
-        );
-      } else if (existingIndex < 0 && message.role === 'user') {
-        const nextTurn = {
-          id: message.id,
-          text: turnPreview,
-          messageIndex: (totalMessages ?? messages.length) - 1,
-        };
-        turns = turns ? [...turns, nextTurn] : [nextTurn];
-      }
-
-      return {
-        ...session,
-        title:
-          !session.titlePinned &&
-          (session.title === 'Untitled session' ||
-            session.title === 'New Session') &&
-          message.role === 'user'
-            ? turnPreview.slice(0, 64) || session.title
-            : session.title,
-        messages,
-        totalMessages,
-        turns,
-      };
-    });
-  }
-}
-
-function countAssistantOutputChars(
-  messages: readonly SessionMessage[],
-): number {
-  let total = 0;
-  for (const msg of messages) {
-    if (msg.role !== 'assistant') continue;
-    total += msg.text.length + (msg.thinking?.length ?? 0);
-  }
-  return total;
-}
-
-function formatOptimisticPromptText(payload: ComposerSubmitEvent): string {
-  return payload.text.trim();
 }
 
 function selectionKeyOf(selection: EditorSelectionPayload): string {

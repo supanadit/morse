@@ -239,8 +239,11 @@
           <div
             class="sidebar-resize-handle"
             title="Drag to resize sidebar · Double-click to reset"
-            (pointerdown)="onSidebarResizeStart($event)"
-            (dblclick)="resetSidebarWidth()"
+            appPaneResize
+            (resizeStart)="onSidebarResizeStart($event)"
+            (resizeDelta)="onSidebarResizeMove($event)"
+            (resizeEnd)="onSidebarResizeEnd()"
+            (resizeReset)="resetSidebarWidth()"
           ></div>
         }
       </div>
@@ -479,8 +482,11 @@
                 ? 'Drag to resize Git sidebar · Double-click to reset'
                 : 'Drag to resize Files sidebar · Double-click to reset'
             "
-            (pointerdown)="onRightPanelResizeStart($event)"
-            (dblclick)="resetRightPanelWidth()"
+            appPaneResize
+            (resizeStart)="onRightPanelResizeStart($event)"
+            (resizeDelta)="onSidebarResizeMove($event)"
+            (resizeEnd)="onSidebarResizeEnd()"
+            (resizeReset)="resetRightPanelWidth()"
           ></div>
         }
         @if (panel === 'files') {
@@ -518,8 +524,11 @@
         <div
           class="bottom-resize-handle"
           title="Drag to resize Git Log · Double-click to reset"
-          (pointerdown)="onGitLogResizeStart($event)"
-          (dblclick)="resetGitLogHeight()"
+          appPaneResize
+          (resizeStart)="onGitLogResizeStart($event)"
+          (resizeDelta)="onSidebarResizeMove($event)"
+          (resizeEnd)="onSidebarResizeEnd()"
+          (resizeReset)="resetGitLogHeight()"
         ></div>
       }
       <header class="bottom-drawer-bar">
