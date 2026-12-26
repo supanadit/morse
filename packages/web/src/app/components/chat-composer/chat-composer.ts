@@ -244,6 +244,9 @@ export class ChatComposer {
   protected readonly maximized = signal(false);
   protected readonly controlsSheetOpen = signal(false);
   protected readonly sheetModelFilter = signal('');
+  protected readonly sheetHeight = signal<number | null>(null);
+  protected readonly sheetTranslateY = signal(0);
+  protected readonly sheetDragging = signal(false);
   protected readonly composing = signal(false);
   protected readonly draggingOver = signal(false);
   protected readonly dragMode = signal<'none' | 'files' | 'pin' | 'mention'>(
@@ -274,6 +277,12 @@ export class ChatComposer {
 
   private resizeStartY = 0;
   private resizeStartHeight = MIN_EDITOR_HEIGHT;
+  private sheetDragPointerId: number | null = null;
+  private sheetDragStartY = 0;
+  private sheetDragStartHeight = 0;
+  private sheetDragLastY = 0;
+  private sheetDragLastTime = 0;
+  private sheetDragVelocityY = 0;
 
   protected readonly editorHeightPx = computed<number | null>(() => {
     if (this.maximized()) return null;
@@ -891,11 +900,110 @@ export class ChatComposer {
 
   protected openControlsSheet(): void {
     this.sheetModelFilter.set('');
+    this.resetSheetDrag();
     this.controlsSheetOpen.set(true);
   }
 
   protected closeControlsSheet(): void {
+    this.resetSheetDrag();
     this.controlsSheetOpen.set(false);
+  }
+
+  private resetSheetDrag(): void {
+    this.sheetHeight.set(null);
+    this.sheetTranslateY.set(0);
+    this.sheetDragging.set(false);
+    this.sheetDragPointerId = null;
+    this.sheetDragVelocityY = 0;
+  }
+
+  protected onSheetDragStart(event: PointerEvent): void {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('button')) return;
+
+    const currentTarget = event.currentTarget as HTMLElement | null;
+    const sheetEl = currentTarget?.closest('.controls-sheet') as HTMLElement | null;
+    const vh = typeof window !== 'undefined' ? window.innerHeight || 800 : 800;
+    const measured = sheetEl?.getBoundingClientRect().height ?? 0;
+    const startHeight =
+      measured > 0 ? measured : (this.sheetHeight() ?? Math.min(Math.round(vh * 0.72), 600));
+
+    event.preventDefault();
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.sheetDragging.set(true);
+    this.sheetDragPointerId = event.pointerId;
+    this.sheetDragStartY = event.clientY;
+    this.sheetDragStartHeight = startHeight;
+    this.sheetDragLastY = event.clientY;
+    this.sheetDragLastTime = now;
+    this.sheetDragVelocityY = 0;
+
+    if (currentTarget && typeof currentTarget.setPointerCapture === 'function') {
+      try {
+        currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // Ignore browsers/tests that reject synthetic pointer IDs
+      }
+    }
+  }
+
+  protected onSheetDragMove(event: PointerEvent): void {
+    if (!this.sheetDragging()) return;
+    if (this.sheetDragPointerId !== null && event.pointerId !== this.sheetDragPointerId) return;
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const dt = now - this.sheetDragLastTime;
+    if (dt > 0) {
+      this.sheetDragVelocityY = (event.clientY - this.sheetDragLastY) / dt;
+    }
+    this.sheetDragLastY = event.clientY;
+    this.sheetDragLastTime = now;
+
+    const deltaY = event.clientY - this.sheetDragStartY;
+    const vh = typeof window !== 'undefined' ? window.innerHeight || 800 : 800;
+    const minHeight = Math.round(Math.min(300, vh * 0.42));
+    const maxHeight = Math.round(vh * 0.94);
+    const rawHeight = this.sheetDragStartHeight - deltaY;
+
+    if (rawHeight >= minHeight) {
+      this.sheetHeight.set(Math.min(maxHeight, Math.round(rawHeight)));
+      this.sheetTranslateY.set(0);
+    } else {
+      this.sheetHeight.set(minHeight);
+      this.sheetTranslateY.set(Math.round(minHeight - rawHeight));
+    }
+  }
+
+  protected onSheetDragEnd(event: PointerEvent): void {
+    if (!this.sheetDragging()) return;
+    if (this.sheetDragPointerId !== null && event.pointerId !== this.sheetDragPointerId) return;
+
+    const deltaY = event.clientY - this.sheetDragStartY;
+    const vh = typeof window !== 'undefined' ? window.innerHeight || 800 : 800;
+    const minHeight = Math.round(Math.min(300, vh * 0.42));
+    const fastFlickDown = this.sheetDragVelocityY > 0.6 && deltaY > 40;
+    const draggedPastClose =
+      this.sheetTranslateY() > Math.min(100, minHeight * 0.35) ||
+      deltaY > Math.min(200, this.sheetDragStartHeight * 0.4);
+
+    this.sheetDragging.set(false);
+    this.sheetDragPointerId = null;
+
+    if (fastFlickDown || draggedPastClose) {
+      this.closeControlsSheet();
+    } else {
+      this.sheetTranslateY.set(0);
+    }
+  }
+
+  @HostListener('window:pointercancel', ['$event'])
+  protected onSheetDragCancel(event: PointerEvent): void {
+    if (!this.sheetDragging()) return;
+    if (this.sheetDragPointerId !== null && event.pointerId !== this.sheetDragPointerId) return;
+    this.sheetDragging.set(false);
+    this.sheetDragPointerId = null;
+    this.sheetTranslateY.set(0);
   }
 
   protected onSheetModelFilterInput(event: Event): void {
@@ -906,14 +1014,14 @@ export class ChatComposer {
   protected selectSheetModel(option: DropdownOption): void {
     if (option.disabled) return;
     this.modelChange.emit(option.id);
-    this.controlsSheetOpen.set(false);
+    this.closeControlsSheet();
   }
 
   @HostListener('document:keydown.escape', ['$event'])
   protected onSheetEscape(event: Event): void {
     if (!this.controlsSheetOpen()) return;
     event.stopPropagation();
-    this.controlsSheetOpen.set(false);
+    this.closeControlsSheet();
   }
 
   protected toggleMaximized(): void {
@@ -1061,6 +1169,7 @@ export class ChatComposer {
 
   @HostListener('window:pointermove', ['$event'])
   protected onResizeMove(event: PointerEvent): void {
+    this.onSheetDragMove(event);
     if (!this.resizing()) return;
     const deltaY = this.resizeStartY - event.clientY;
     const maxHeight = Math.max(240, Math.round(window.innerHeight * 0.65));
@@ -1082,8 +1191,9 @@ export class ChatComposer {
     }
   }
 
-  @HostListener('window:pointerup')
-  protected onResizeEnd(): void {
+  @HostListener('window:pointerup', ['$event'])
+  protected onResizeEnd(event: PointerEvent): void {
+    this.onSheetDragEnd(event);
     if (this.resizing()) {
       this.resizing.set(false);
     }

@@ -114,4 +114,78 @@ describe('ChatComposer mobile controls sheet loading state', () => {
     expect(el.querySelector('.sheet-label-status')?.textContent).toContain('Loading…');
     expect(el.querySelector('.sheet-model-item')?.hasAttribute('disabled')).toBe(true);
   });
+
+  function dispatchPointer(
+    target: EventTarget,
+    type: 'pointerdown' | 'pointermove' | 'pointerup',
+    clientY: number,
+    pointerId = 1,
+  ) {
+    const event = new Event(type, { bubbles: true, cancelable: true }) as PointerEvent;
+    Object.defineProperty(event, 'clientY', { value: clientY });
+    Object.defineProperty(event, 'pointerId', { value: pointerId });
+    Object.defineProperty(event, 'pointerType', { value: 'touch' });
+    Object.defineProperty(event, 'button', { value: 0 });
+    target.dispatchEvent(event);
+  }
+
+  it('resizes the sheet when dragging the handle upward', async () => {
+    const { fixture } = await setup();
+    const el: HTMLElement = fixture.nativeElement;
+    const sheet = el.querySelector('.controls-sheet') as HTMLElement;
+    const handle = el.querySelector('.controls-sheet-handle-area') as HTMLElement;
+
+    sheet.getBoundingClientRect = () =>
+      ({ height: 500, top: 0, left: 0, right: 0, bottom: 500, width: 400, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+
+    dispatchPointer(handle, 'pointerdown', 300);
+    fixture.detectChanges();
+    expect(sheet.classList.contains('dragging')).toBe(true);
+
+    dispatchPointer(window, 'pointermove', 200);
+    fixture.detectChanges();
+    expect(sheet.style.height).toBe('600px');
+
+    dispatchPointer(window, 'pointerup', 200);
+    fixture.detectChanges();
+    expect(sheet.classList.contains('dragging')).toBe(false);
+    expect(el.querySelector('.controls-sheet')).not.toBeNull();
+    expect(sheet.style.height).toBe('600px');
+  });
+
+  it('closes the sheet when dragged down past the close threshold', async () => {
+    const { fixture, comp } = await setup();
+    const el: HTMLElement = fixture.nativeElement;
+    const sheet = el.querySelector('.controls-sheet') as HTMLElement;
+    const handle = el.querySelector('.controls-sheet-handle-area') as HTMLElement;
+
+    sheet.getBoundingClientRect = () =>
+      ({ height: 500, top: 0, left: 0, right: 0, bottom: 500, width: 400, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+
+    dispatchPointer(handle, 'pointerdown', 200);
+    dispatchPointer(window, 'pointermove', 520);
+    fixture.detectChanges();
+    expect(sheet.style.transform).toContain('translateY(');
+
+    dispatchPointer(window, 'pointerup', 520);
+    fixture.detectChanges();
+    expect(el.querySelector('.controls-sheet')).toBeNull();
+
+    comp.openControlsSheet();
+    fixture.detectChanges();
+    const reopened = el.querySelector('.controls-sheet') as HTMLElement;
+    expect(reopened.style.height).toBe('');
+    expect(reopened.style.transform).toBe('');
+  });
+
+  it('does not start dragging when pressing the close button', async () => {
+    const { fixture } = await setup();
+    const el: HTMLElement = fixture.nativeElement;
+    const sheet = el.querySelector('.controls-sheet') as HTMLElement;
+    const closeBtn = el.querySelector('.controls-sheet-close') as HTMLElement;
+
+    dispatchPointer(closeBtn, 'pointerdown', 200);
+    fixture.detectChanges();
+    expect(sheet.classList.contains('dragging')).toBe(false);
+  });
 });

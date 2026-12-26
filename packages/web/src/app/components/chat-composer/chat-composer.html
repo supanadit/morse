@@ -666,9 +666,21 @@
       aria-label="Composer settings"
       (click)="closeControlsSheet()"
     >
-      <div class="controls-sheet" (click)="$event.stopPropagation()">
-        <div class="controls-sheet-handle" aria-hidden="true"></div>
-        <div class="controls-sheet-head">
+      <div
+        class="controls-sheet"
+        [class.dragging]="sheetDragging()"
+        [style.height.px]="sheetHeight()"
+        [style.transform]="sheetTranslateY() ? 'translateY(' + sheetTranslateY() + 'px)' : null"
+        (click)="$event.stopPropagation()"
+      >
+        <div
+          class="controls-sheet-handle-area"
+          aria-hidden="true"
+          (pointerdown)="onSheetDragStart($event)"
+        >
+          <div class="controls-sheet-handle"></div>
+        </div>
+        <div class="controls-sheet-head" (pointerdown)="onSheetDragStart($event)">
           <span class="controls-sheet-title">Model &amp; settings</span>
           <button
             type="button"
