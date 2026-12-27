@@ -20,6 +20,7 @@ app-code-viewer {
 
 app-code-viewer .cv-area {
   position: relative;
+  display: flex;
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -27,6 +28,7 @@ app-code-viewer .cv-area {
 
 app-code-viewer .cv-panes {
   display: flex;
+  flex: 1;
   height: 100%;
   min-width: 0;
 }
@@ -64,6 +66,92 @@ app-code-viewer .cv-host .cm-scroller {
   overflow: auto;
 }
 
+/* Hide redundant vertical native scrollbar when the interactive overview ruler is mounted */
+app-code-viewer .cv-area.has-overview .cv-host:last-child .cm-scroller::-webkit-scrollbar {
+  width: 0;
+  height: 5px;
+}
+
+/* VS Code-style scrollbar overview ruler */
+app-code-viewer .cv-overview {
+  position: relative;
+  flex: 0 0 12px;
+  width: 12px;
+  height: 100%;
+  border-left: 1px solid var(--border-subtle);
+  background: var(--surface-sidebar);
+  user-select: none;
+  touch-action: none;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+app-code-viewer .cv-overview.dragging {
+  cursor: grabbing;
+}
+
+app-code-viewer .cv-overview-viewport {
+  position: absolute;
+  left: 0;
+  right: 0;
+  min-height: 18px;
+  background: color-mix(in srgb, var(--text-primary) 11%, transparent);
+  transition: background-color 120ms ease;
+  pointer-events: none;
+}
+
+app-code-viewer .cv-overview:hover .cv-overview-viewport,
+app-code-viewer .cv-overview.dragging .cv-overview-viewport {
+  background: color-mix(in srgb, var(--text-primary) 22%, transparent);
+}
+
+app-code-viewer .cv-overview-mark {
+  position: absolute;
+  min-height: 2px;
+  border-radius: 1px;
+  pointer-events: auto;
+}
+
+app-code-viewer .cv-overview-mark.lane-git {
+  left: 2px;
+  width: 4px;
+}
+
+app-code-viewer .cv-overview-mark.lane-meta {
+  right: 2px;
+  width: 3px;
+}
+
+app-code-viewer .cv-overview-mark.kind-added {
+  background: var(--success);
+}
+
+app-code-viewer .cv-overview-mark.kind-modified {
+  background: var(--accent);
+}
+
+app-code-viewer .cv-overview-mark.kind-deleted {
+  background: var(--danger);
+}
+
+app-code-viewer .cv-overview-mark.kind-pin {
+  background: var(--syntax-keyword);
+}
+
+app-code-viewer .cv-overview-mark.kind-jump {
+  background: var(--warning);
+}
+
+app-code-viewer .cv-overview-caret {
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  height: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--text-primary) 85%, transparent);
+  pointer-events: none;
+}
+
 app-code-viewer .cv-host .cm-content {
   padding: 6px 0 40px;
 }
@@ -83,6 +171,99 @@ app-code-viewer .cv-host .cm-lineNumbers .cm-gutterElement {
   min-width: var(--cv-number-width);
   padding: 0 8px 0 6px;
   cursor: pointer;
+}
+
+/* VS Code-style git diff gutter indicators in File preview mode */
+app-code-viewer .cv-host .cv-git-gutter {
+  width: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+app-code-viewer .cv-host .cm-editor.cv-has-git-gutter .cv-git-gutter {
+  width: 6px;
+  min-width: 6px;
+  overflow: visible;
+}
+
+app-code-viewer .cv-host .cv-git-gutter .cm-gutterElement {
+  position: relative;
+  padding: 0;
+}
+
+app-code-viewer .cv-host .cv-git-gutter .cm-gutterElement:hover {
+  z-index: 2;
+}
+
+app-code-viewer .cv-host .cv-git-marker {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+app-code-viewer .cv-host .cv-git-marker.cv-git-added::before,
+app-code-viewer .cv-host .cv-git-marker.cv-git-modified::before {
+  content: '';
+  position: absolute;
+  left: 1px;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  transition: width 100ms ease, left 100ms ease;
+}
+
+app-code-viewer .cv-host .cv-git-marker.cv-git-added::before {
+  background: var(--success);
+}
+
+app-code-viewer .cv-host .cv-git-marker.cv-git-modified::before {
+  background: var(--accent);
+}
+
+app-code-viewer .cv-host .cv-git-marker.cv-git-added:hover::before,
+app-code-viewer .cv-host .cv-git-marker.cv-git-modified:hover::before {
+  left: 0;
+  width: 5px;
+}
+
+app-code-viewer .cv-host .cv-git-marker.cv-git-del-below::after,
+app-code-viewer .cv-host .cv-git-marker.cv-git-del-above::after {
+  content: '';
+  position: absolute;
+  left: 1px;
+  width: 0;
+  height: 0;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 5px solid var(--danger);
+  transition: transform 100ms ease;
+}
+
+app-code-viewer .cv-host .cv-git-marker.cv-git-del-below::after {
+  bottom: -4px;
+}
+
+app-code-viewer .cv-host .cv-git-marker.cv-git-del-above::after {
+  top: -4px;
+}
+
+app-code-viewer .cv-host .cv-git-marker.cv-git-del-below:hover::after,
+app-code-viewer .cv-host .cv-git-marker.cv-git-del-above:hover::after {
+  left: 0;
+  width: 5px;
+  height: 10px;
+  border: 0;
+  border-radius: 1px;
+  background: var(--danger);
+}
+
+app-code-viewer .cv-host .cv-git-marker.cv-git-del-below:hover::after {
+  bottom: -5px;
+}
+
+app-code-viewer .cv-host .cv-git-marker.cv-git-del-above:hover::after {
+  top: -5px;
 }
 
 app-code-viewer .cv-host .cm-foldGutter .cm-gutterElement {
@@ -199,7 +380,9 @@ app-code-viewer .cv-sticky-number {
 }
 
 app-code-viewer .cv-sticky-text {
-  padding-left: calc(var(--cv-fold-width) + var(--cv-line-pad));
+  padding-left: calc(
+    var(--cv-git-width, 0px) + var(--cv-fold-width) + var(--cv-line-pad)
+  );
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -295,6 +478,10 @@ app-code-viewer .cv-band-actions {
   transition: opacity 100ms ease;
 }
 
+app-code-viewer .cv-area.has-overview .cv-band-actions:not(.pane-left) {
+  right: 22px;
+}
+
 app-code-viewer .cv-band-actions[data-offscreen] {
   opacity: 0 !important;
   pointer-events: none !important;
@@ -347,6 +534,21 @@ app-code-viewer .cv-band-actions.pane-left {
     flex-wrap: wrap;
     gap: 4px;
     padding: 6px 8px;
+  }
+}
+
+@container codeviewer (max-width: 520px) {
+  app-code-viewer .cv-overview {
+    display: none;
+  }
+
+  app-code-viewer .cv-area.has-overview .cv-host:last-child .cm-scroller::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+
+  app-code-viewer .cv-area.has-overview .cv-band-actions:not(.pane-left) {
+    right: 12px;
   }
 }
 

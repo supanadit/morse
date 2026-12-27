@@ -114,6 +114,7 @@ export class FilePreview {
   });
 
   protected readonly diffText = computed(() => {
+    if (!this.diffable()) return '';
     const tab = this.tab();
     if (tab.diff && tab.diff.trim().length > 0) {
       return tab.diff;
@@ -213,6 +214,21 @@ export class FilePreview {
       this.pins();
       this.wordWrap();
       untracked(() => this.syncInputs());
+    });
+
+    effect(() => {
+      const tab = this.tab();
+      const badge = this.gitBadge();
+      if (
+        badge &&
+        badge !== 'U' &&
+        !tab.binary &&
+        tab.diff === undefined &&
+        !tab.diffLoading &&
+        !tab.diffError
+      ) {
+        untracked(() => this.workspaceTabs.ensureDiff(tab.id));
+      }
     });
   }
 

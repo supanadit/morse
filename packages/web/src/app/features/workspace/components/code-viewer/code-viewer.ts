@@ -24,7 +24,11 @@ import {
 import { Decoration, EditorView } from '@codemirror/view';
 import type { LanguageSupport } from '@codemirror/language';
 import type { DiffViewMode } from '@morse/protocol';
-import { parseUnifiedDiff } from '@features/workspace/utils/diff-parser';
+import {
+  computeFileDiffGutter,
+  parseUnifiedDiff,
+  type FileDiffGutterEntry,
+} from '@features/workspace/utils/diff-parser';
 import {
   pinRangeLabel,
   type CodeRangePin,
@@ -54,10 +58,17 @@ import {
   pinMarkDeco,
   pinTintField,
   revealAndHighlightRange,
+  setGitGutterEffect,
   setJumpHighlightEffect,
   setPinTintsEffect,
 } from './code-viewer-extensions';
 import { loadLanguage } from './code-viewer-languages';
+import {
+  buildDiffOverviewSegments,
+  buildFileOverviewSegments,
+  computeOverviewViewport,
+  type OverviewSegment,
+} from './code-viewer-overview';
 import {
   computeStickyBandPosition,
   pinAtLine,
@@ -123,9 +134,13 @@ export class CodeViewer {
   readonly selectionChanged = output<PinRangeRequest | null>();
   readonly scrollTopChanged = output<number>();
 
+  private readonly areaRef = viewChild<ElementRef<HTMLElement>>('area');
   private readonly hostRef = viewChild<ElementRef<HTMLElement>>('host');
   private readonly rightHostRef = viewChild<ElementRef<HTMLElement>>('rightHost');
   private readonly bandTrackRef = viewChild<ElementRef<HTMLElement>>('bandTrack');
+  private readonly overviewRef = viewChild<ElementRef<HTMLElement>>('overview');
+  private readonly overviewThumbRef =
+    viewChild<ElementRef<HTMLElement>>('overviewThumb');
 
   private readonly languageCompartment = new Compartment();
   private readonly wrapCompartment = new Compartment();
@@ -144,11 +159,25 @@ export class CodeViewer {
   private lastAppliedFocusNonce = -1;
   private restoringScroll = false;
   private gutterDragCleanup?: () => void;
+  private gitGutterMap: ReadonlyMap<number, FileDiffGutterEntry> = new Map();
+  private overviewDocRatio = 1;
+  private overviewDragPointerId: number | null = null;
+  private overviewThumbGrabOffset = 0;
+  private areaResizeObserver?: ResizeObserver;
 
   protected readonly bandActions = signal<readonly BandAction[]>([]);
   protected readonly hoveredPinId = signal<string | undefined>(undefined);
   protected readonly dismissed = signal(false);
   protected readonly noteEditing = signal<NoteEditorState | undefined>(undefined);
+  protected readonly overviewSegments = signal<readonly OverviewSegment[]>([]);
+  protected readonly overviewScrollable = signal(false);
+  protected readonly overviewCaretPct = signal<number | null>(null);
+  protected readonly overviewScrollPercent = signal(0);
+  protected readonly draggingOverview = signal(false);
+  protected readonly showOverview = computed(
+    () =>
+      this.overviewScrollable() || this.overviewSegments().length > 0,
+  );
   protected readonly pinRangeLabel = pinRangeLabel;
 
   protected readonly noteTarget = computed<AnnotationTarget | undefined>(() => {
@@ -159,6 +188,7 @@ export class CodeViewer {
 
   private readonly onScroll = () => {
     this.syncBandPositions();
+    this.syncOverviewViewport();
     this.syncHoveredFromLastPointer();
     if (!this.restoringScroll && this.mainView) {
       this.scrollTopChanged.emit(this.mainView.scrollDOM.scrollTop);
@@ -170,7 +200,21 @@ export class CodeViewer {
     this.syncPairedScroll(this.mainView, this.leftView);
 
   constructor() {
-    afterNextRender(() => this.rebuild());
+    afterNextRender(() => {
+      this.rebuild();
+      const areaEl = this.areaRef()?.nativeElement;
+      if (areaEl && typeof ResizeObserver !== 'undefined') {
+        this.areaResizeObserver = new ResizeObserver(() => {
+          this.refreshOverview();
+        });
+        this.areaResizeObserver.observe(areaEl);
+      }
+    });
+
+    effect(() => {
+      this.overviewThumbRef();
+      untracked(() => this.syncOverviewViewport());
+    });
 
     effect(() => {
       this.mode();
@@ -193,6 +237,12 @@ export class CodeViewer {
     effect(() => {
       this.pins();
       untracked(() => this.applyPins());
+    });
+
+    effect(() => {
+      this.diff();
+      this.mode();
+      untracked(() => this.applyGitGutter());
     });
 
     effect(() => {
@@ -222,6 +272,7 @@ export class CodeViewer {
       if (this.flashTimer !== undefined) {
         clearTimeout(this.flashTimer);
       }
+      this.areaResizeObserver?.disconnect();
       this.gutterDragCleanup?.();
       this.destroyViews();
     });
@@ -297,6 +348,78 @@ export class CodeViewer {
       this.noteEditing.set(undefined);
     }
     this.unpinned.emit({ id: pin.id });
+  }
+
+  protected onOverviewPointerDown(event: PointerEvent): void {
+    if (event.button !== 0) return;
+    const overviewEl = this.overviewRef()?.nativeElement;
+    const view = this.mainView;
+    if (!overviewEl || !view) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    const thumbEl = this.overviewThumbRef()?.nativeElement;
+    const trackRect = overviewEl.getBoundingClientRect();
+    const thumbRect = thumbEl?.getBoundingClientRect();
+    if (
+      thumbRect &&
+      event.clientY >= thumbRect.top &&
+      event.clientY <= thumbRect.bottom
+    ) {
+      this.overviewThumbGrabOffset = event.clientY - thumbRect.top;
+    } else {
+      const halfThumb = thumbRect ? thumbRect.height / 2 : 0;
+      this.overviewThumbGrabOffset = halfThumb;
+      this.scrubOverviewTo(event.clientY, trackRect);
+    }
+
+    this.overviewDragPointerId = event.pointerId;
+    this.draggingOverview.set(true);
+    try {
+      overviewEl.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic events or unsupported environments may reject capture.
+    }
+  }
+
+  protected onOverviewPointerMove(event: PointerEvent): void {
+    if (this.overviewDragPointerId !== event.pointerId) return;
+    const overviewEl = this.overviewRef()?.nativeElement;
+    if (!overviewEl) return;
+    event.preventDefault();
+    this.scrubOverviewTo(event.clientY, overviewEl.getBoundingClientRect());
+  }
+
+  protected onOverviewPointerUp(event: PointerEvent): void {
+    if (this.overviewDragPointerId !== event.pointerId) return;
+    this.overviewDragPointerId = null;
+    this.draggingOverview.set(false);
+    const overviewEl = this.overviewRef()?.nativeElement;
+    try {
+      overviewEl?.releasePointerCapture(event.pointerId);
+    } catch {
+      // Ignore if pointer capture was already released.
+    }
+  }
+
+  private scrubOverviewTo(clientY: number, trackRect: DOMRect): void {
+    const view = this.mainView;
+    if (!view || trackRect.height <= 0) return;
+    const scroller = view.scrollDOM;
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (maxScroll <= 0) return;
+    const topPx = clientY - trackRect.top - this.overviewThumbGrabOffset;
+    const ratio = topPx / trackRect.height;
+    const nextScrollTop = Math.max(
+      0,
+      Math.min(maxScroll, ratio * scroller.scrollHeight),
+    );
+    scroller.scrollTop = nextScrollTop;
+    if (this.leftView) {
+      this.leftView.scrollDOM.scrollTop = nextScrollTop;
+    }
+    this.syncOverviewViewport();
   }
 
   private rebuild(): void {
@@ -375,7 +498,9 @@ export class CodeViewer {
     }
 
     this.applyGrammar();
+    this.applyGitGutter();
     this.applyPins();
+    this.refreshOverview();
     const restoredScroll = this.initialScrollTop();
     const targetLine = this.line();
     if (restoredScroll !== undefined) {
@@ -395,6 +520,7 @@ export class CodeViewer {
         this.leftView.scrollDOM.scrollTop = scrollTop;
       }
       this.syncBandPositions();
+      this.syncOverviewViewport();
     };
     requestAnimationFrame(() => {
       apply();
@@ -434,12 +560,16 @@ export class CodeViewer {
             ) {
               this.reportSelection(update.view);
             }
+            if (update.selectionSet || update.docChanged || update.geometryChanged) {
+              this.syncOverviewCaret();
+            }
             if (
               update.docChanged ||
               update.viewportChanged ||
               update.geometryChanged
             ) {
               this.refreshBands();
+              this.refreshOverview();
             }
           }),
           ...(isFile
@@ -612,6 +742,25 @@ export class CodeViewer {
     return true;
   }
 
+  private applyGitGutter(): void {
+    const view = this.mainView;
+    if (this.mode() !== 'file' || !view) {
+      this.gitGutterMap = new Map();
+      this.refreshOverview();
+      return;
+    }
+    const raw = this.diff();
+    const markers =
+      raw && raw.trim().length > 0
+        ? computeFileDiffGutter(parseUnifiedDiff(raw), view.state.doc.lines)
+        : new Map<number, FileDiffGutterEntry>();
+    this.gitGutterMap = markers;
+    view.dispatch({
+      effects: setGitGutterEffect.of(markers),
+    });
+    this.refreshOverview();
+  }
+
   private applyPins(): void {
     const pins = this.pins();
     const nextIds = new Set(pins.map((pin) => pin.id));
@@ -660,6 +809,93 @@ export class CodeViewer {
       }
     }
     this.refreshBands();
+    this.refreshOverview();
+  }
+
+  private refreshOverview(): void {
+    const view = this.mainView;
+    if (!view) {
+      this.overviewSegments.set([]);
+      this.overviewScrollable.set(false);
+      this.overviewCaretPct.set(null);
+      return;
+    }
+
+    const scroller = view.scrollDOM;
+    const scrollHeight = Math.max(scroller.scrollHeight, scroller.clientHeight, 1);
+    const docBottom =
+      view.state.doc.length > 0
+        ? view.lineBlockAt(view.state.doc.length).bottom
+        : view.defaultLineHeight;
+    const docRatio = Math.max(0.05, Math.min(1, docBottom / scrollHeight));
+    this.overviewDocRatio = docRatio;
+
+    const segments =
+      this.mode() === 'file'
+        ? buildFileOverviewSegments(
+            this.gitGutterMap,
+            this.pins(),
+            this.activeJumpRange,
+            view.state.doc.lines,
+            docRatio,
+          )
+        : this.mainDiffDoc
+          ? buildDiffOverviewSegments(
+              this.mainDiffDoc,
+              this.leftDiffDoc,
+              this.pins(),
+              this.activeJumpRange,
+              docRatio,
+            )
+          : [];
+
+    this.overviewSegments.set(segments);
+    this.syncOverviewViewport();
+    this.syncOverviewCaret();
+  }
+
+  private syncOverviewViewport(): void {
+    const view = this.mainView;
+    if (!view) return;
+    const scroller = view.scrollDOM;
+    const vp = computeOverviewViewport(
+      scroller.scrollTop,
+      scroller.scrollHeight,
+      scroller.clientHeight,
+    );
+    if (this.overviewScrollable() !== vp.scrollable) {
+      this.overviewScrollable.set(vp.scrollable);
+    }
+    const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
+    const pct = Math.round((scroller.scrollTop / maxScroll) * 100);
+    if (this.overviewScrollPercent() !== pct) {
+      this.overviewScrollPercent.set(pct);
+    }
+    const thumb = this.overviewThumbRef()?.nativeElement;
+    if (thumb) {
+      thumb.style.top = `${vp.topPct}%`;
+      thumb.style.height = `${vp.heightPct}%`;
+    }
+  }
+
+  private syncOverviewCaret(): void {
+    const view = this.mainView;
+    if (!view || view.state.doc.lines === 0) {
+      this.overviewCaretPct.set(null);
+      return;
+    }
+    const head = view.state.selection.main.head;
+    const lineNum = view.state.doc.lineAt(head).number;
+    const pct = Math.max(
+      0,
+      Math.min(
+        99.5,
+        ((lineNum - 1) / Math.max(1, view.state.doc.lines)) *
+          this.overviewDocRatio *
+          100,
+      ),
+    );
+    this.overviewCaretPct.set(pct);
   }
 
   private refreshBands(): void {
@@ -728,6 +964,7 @@ export class CodeViewer {
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: text },
     });
+    this.applyGitGutter();
     const restoredScroll = this.initialScrollTop();
     const targetLine = this.line();
     if (restoredScroll !== undefined) {
@@ -798,6 +1035,7 @@ export class CodeViewer {
     if (this.mainView) {
       this.highlightJump(this.mainView, startLine, endLine);
     }
+    this.refreshOverview();
   }
 
   private clearJumpHighlight(): void {
@@ -808,6 +1046,7 @@ export class CodeViewer {
     }
     this.mainView?.dispatch({ effects: setJumpHighlightEffect.of(null) });
     this.leftView?.dispatch({ effects: setJumpHighlightEffect.of(null) });
+    this.refreshOverview();
   }
 
   private highlightJump(

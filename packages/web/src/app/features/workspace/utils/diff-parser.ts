@@ -44,6 +44,14 @@ export interface SplitRow {
   readonly right?: DiffRow;
 }
 
+export type FileDiffChangeKind = 'added' | 'modified';
+
+export interface FileDiffGutterEntry {
+  readonly change?: FileDiffChangeKind;
+  readonly deletedAbove?: number;
+  readonly deletedBelow?: number;
+}
+
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
 export function parseUnifiedDiff(text: string): ParsedDiff {
@@ -189,4 +197,82 @@ export function addedFileDiff(content: string): string {
     `@@ -0,0 +1,${lines.length} @@`,
     ...lines.map((line) => `+${line}`),
   ].join('\n');
+}
+
+/**
+ * Map a parsed unified diff onto 1-based new-file line numbers for VS Code-style
+ * gutter indicators (added = green bar, modified = blue bar, pure deletions =
+ * red marker above line 1 or below the preceding surviving line).
+ */
+export function computeFileDiffGutter(
+  parsed: ParsedDiff,
+  totalLines?: number,
+): Map<number, FileDiffGutterEntry> {
+  const out = new Map<number, FileDiffGutterEntry>();
+  if (
+    parsed.binary ||
+    parsed.hunks.length === 0 ||
+    (totalLines !== undefined && totalLines <= 0)
+  ) {
+    return out;
+  }
+
+  const merge = (line: number, patch: Partial<FileDiffGutterEntry>): void => {
+    const prev = out.get(line);
+    out.set(line, {
+      ...prev,
+      ...patch,
+      ...(prev?.deletedAbove !== undefined || patch.deletedAbove !== undefined
+        ? { deletedAbove: (prev?.deletedAbove ?? 0) + (patch.deletedAbove ?? 0) }
+        : {}),
+      ...(prev?.deletedBelow !== undefined || patch.deletedBelow !== undefined
+        ? { deletedBelow: (prev?.deletedBelow ?? 0) + (patch.deletedBelow ?? 0) }
+        : {}),
+    });
+  };
+
+  for (const hunk of parsed.hunks) {
+    let i = 0;
+    while (i < hunk.rows.length) {
+      if (hunk.rows[i]!.kind === 'context') {
+        i += 1;
+        continue;
+      }
+      const dels: DiffRow[] = [];
+      const adds: DiffRow[] = [];
+      while (i < hunk.rows.length && hunk.rows[i]!.kind !== 'context') {
+        const row = hunk.rows[i]!;
+        if (row.kind === 'del') dels.push(row);
+        else adds.push(row);
+        i += 1;
+      }
+
+      if (adds.length > 0) {
+        const change: FileDiffChangeKind = dels.length > 0 ? 'modified' : 'added';
+        for (const row of adds) {
+          const line = row.newLine;
+          if (
+            line !== undefined &&
+            line >= 1 &&
+            (totalLines === undefined || line <= totalLines)
+          ) {
+            merge(line, { change });
+          }
+        }
+      } else if (dels.length > 0) {
+        const anchor = dels[0]!.newAnchor;
+        if (anchor === undefined) continue;
+        if (anchor <= 1) {
+          merge(1, { deletedAbove: dels.length });
+        } else {
+          const target = anchor - 1;
+          if (target >= 1 && (totalLines === undefined || target <= totalLines)) {
+            merge(target, { deletedBelow: dels.length });
+          }
+        }
+      }
+    }
+  }
+
+  return out;
 }

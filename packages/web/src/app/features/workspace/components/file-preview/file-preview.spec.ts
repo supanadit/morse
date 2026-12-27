@@ -390,4 +390,33 @@ describe('FilePreview', () => {
     fixture.detectChanges();
     expect(head.classList.contains('has-controls')).toBe(true);
   });
+
+  it('lazily loads diff in file mode for git-modified files so gutter markers can render', async () => {
+    await TestBed.configureTestingModule({
+      imports: [FilePreview],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: CODE_VIEWER_LOADER,
+          useValue: () => Promise.resolve(FakeCodeViewer),
+        },
+      ],
+    }).compileComponents();
+
+    const tabsService = TestBed.inject(WorkspaceTabsService);
+    const ensureSpy = vi.spyOn(tabsService, 'ensureDiff').mockImplementation(() => {});
+    tabsService.setGitStatus('/repo', {
+      isRepo: true,
+      branch: 'main',
+      files: [{ path: 'src/index.ts', status: ' M' }],
+    });
+
+    const fixture = TestBed.createComponent(FilePreview);
+    fixture.componentRef.setInput('tab', makeTab());
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(ensureSpy).toHaveBeenCalledWith('file:/repo::src/index.ts');
+  });
 });

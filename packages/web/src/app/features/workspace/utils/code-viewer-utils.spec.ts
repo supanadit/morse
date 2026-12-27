@@ -11,6 +11,11 @@ import {
   revealDiffLine,
 } from '@features/workspace/components/code-viewer/code-viewer-diff';
 import { enclosingDeclarations } from '@features/workspace/components/code-viewer/code-viewer-extensions';
+import {
+  buildDiffOverviewSegments,
+  buildFileOverviewSegments,
+  computeOverviewViewport,
+} from '@features/workspace/components/code-viewer/code-viewer-overview';
 import { grammarForPath } from '@features/workspace/components/code-viewer/code-viewer-languages';
 import {
   clampLine,
@@ -21,6 +26,7 @@ import {
 import { relativePathWithinWorkspace } from '@features/workspace/services/workspace-tabs.service';
 import {
   addedFileDiff,
+  computeFileDiffGutter,
   parseUnifiedDiff,
   splitRows,
   unifiedRows,
@@ -87,6 +93,133 @@ describe('code-viewer utils', () => {
 
     const untracked = addedFileDiff('alpha\nbeta\n');
     expect(untracked).toBe('@@ -0,0 +1,2 @@\n+alpha\n+beta');
+  });
+
+  it('maps unified diff hunks onto file-mode git gutter markers (added, modified, deleted)', () => {
+    const diff = [
+      'diff --git a/a.ts b/a.ts',
+      '@@ -1,4 +1,2 @@',
+      '-removedTop1',
+      '-removedTop2',
+      ' line1',
+      ' line2',
+      '@@ -10,4 +8,6 @@',
+      ' line8',
+      '+added9',
+      '+added10',
+      ' line11',
+      '@@ -20,4 +20,4 @@',
+      ' line20',
+      '-old21',
+      '+mod21',
+      '+mod22',
+      ' line23',
+      '@@ -30,5 +31,3 @@',
+      ' line31',
+      '-delAfter31a',
+      '-delAfter31b',
+      ' line32',
+    ].join('\n');
+
+    const markers = computeFileDiffGutter(parseUnifiedDiff(diff), 40);
+    // Deletion before line 1 anchors above line 1
+    expect(markers.get(1)).toEqual({ deletedAbove: 2 });
+    // Pure additions mark added (green)
+    expect(markers.get(9)).toEqual({ change: 'added' });
+    expect(markers.get(10)).toEqual({ change: 'added' });
+    // Replace hunk marks all replacement lines as modified (blue)
+    expect(markers.get(21)).toEqual({ change: 'modified' });
+    expect(markers.get(22)).toEqual({ change: 'modified' });
+    // Pure deletion between lines 31 and 32 anchors below line 31
+    expect(markers.get(31)).toEqual({ deletedBelow: 2 });
+    // Unchanged context lines have no marker
+    expect(markers.has(8)).toBe(false);
+    expect(markers.has(32)).toBe(false);
+
+    // Untracked file marks every line as added
+    const untrackedMarkers = computeFileDiffGutter(
+      parseUnifiedDiff(addedFileDiff('a\nb\nc\n')),
+      3,
+    );
+    expect(untrackedMarkers.get(1)).toEqual({ change: 'added' });
+    expect(untrackedMarkers.get(2)).toEqual({ change: 'added' });
+    expect(untrackedMarkers.get(3)).toEqual({ change: 'added' });
+    expect(untrackedMarkers.size).toBe(3);
+
+    // Truncated file skips out-of-range markers instead of misplacing them
+    const clamped = computeFileDiffGutter(parseUnifiedDiff(diff), 10);
+    expect(clamped.has(21)).toBe(false);
+    expect(clamped.get(10)).toEqual({ change: 'added' });
+  });
+
+  it('merges contiguous git/pin/jump lines into overview ruler segments and viewport metrics', () => {
+    const gutter = new Map([
+      [2, { change: 'added' as const }],
+      [3, { change: 'added' as const }],
+      [4, { change: 'added' as const }],
+      [10, { change: 'modified' as const }],
+      [11, { change: 'modified' as const }],
+      [20, { deletedBelow: 3 }],
+    ]);
+    const pins = [
+      { id: 'p1', sessionId: 's1', cwd: '/repo', path: 'a.ts', startLine: 5, endLine: 8 },
+    ];
+    const segs = buildFileOverviewSegments(
+      gutter,
+      pins,
+      { startLine: 15, endLine: 16 },
+      40,
+      1,
+    );
+
+    expect(segs.find((s) => s.kind === 'added')).toMatchObject({
+      startLine: 2,
+      endLine: 4,
+      lane: 'git',
+      label: 'Added L2-4',
+    });
+    expect(segs.find((s) => s.kind === 'modified')).toMatchObject({
+      startLine: 10,
+      endLine: 11,
+      lane: 'git',
+      label: 'Changed L10-11',
+    });
+    expect(segs.find((s) => s.kind === 'deleted')).toMatchObject({
+      startLine: 20,
+      lane: 'git',
+      label: '3 removed lines after L20',
+    });
+    expect(segs.find((s) => s.kind === 'pin')).toMatchObject({
+      startLine: 5,
+      endLine: 8,
+      lane: 'meta',
+    });
+    expect(segs.find((s) => s.kind === 'jump')).toMatchObject({
+      startLine: 15,
+      endLine: 16,
+      lane: 'meta',
+    });
+
+    // Split diff marks paired del+add as modified, pure add as added, pure del as deleted
+    const parsed = parseUnifiedDiff(
+      [
+        '@@ -1,4 +1,4 @@',
+        ' ctx',
+        '-oldMod',
+        '+newMod',
+        '+pureAdd',
+        ' ctx2',
+        '-pureDel',
+      ].join('\n'),
+    );
+    const split = buildSplitDocuments(parsed);
+    const splitSegs = buildDiffOverviewSegments(split.right, split.left, [], null, 1);
+    expect(splitSegs.map((s) => s.kind)).toEqual(['modified', 'added', 'deleted']);
+
+    // Viewport thumb calculation
+    const vp = computeOverviewViewport(500, 2000, 500);
+    expect(vp).toEqual({ topPct: 25, heightPct: 25, scrollable: true });
+    expect(computeOverviewViewport(0, 400, 400).scrollable).toBe(false);
   });
 
   it('converts document offsets into normalized pin ranges', () => {

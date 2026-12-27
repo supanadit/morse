@@ -29,9 +29,11 @@ import {
 import {
   Decoration,
   EditorView,
+  GutterMarker,
   ViewPlugin,
   crosshairCursor,
   drawSelection,
+  gutter,
   highlightActiveLineGutter,
   keymap,
   lineNumbers,
@@ -40,6 +42,7 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from '@codemirror/view';
+import type { FileDiffGutterEntry } from '@features/workspace/utils/diff-parser';
 import { clampLine } from './code-viewer-selection';
 import { morseHighlightStyle } from './code-viewer-theme';
 
@@ -397,6 +400,26 @@ const stickyScrollExtension = ViewPlugin.fromClass(
     }
 
     private paint(lines: readonly StickyLine[]) {
+      const numbers = this.dom.parentElement?.querySelector('.cm-lineNumbers');
+      if (numbers) {
+        this.dom.style.setProperty(
+          '--cv-number-width',
+          `${Math.round(numbers.getBoundingClientRect().width)}px`,
+        );
+      }
+      const gitGutter = this.dom.parentElement?.querySelector('.cv-git-gutter');
+      this.dom.style.setProperty(
+        '--cv-git-width',
+        gitGutter ? `${Math.round(gitGutter.getBoundingClientRect().width)}px` : '0px',
+      );
+      const fold = this.dom.parentElement?.querySelector('.cm-foldGutter');
+      if (fold) {
+        this.dom.style.setProperty(
+          '--cv-fold-width',
+          `${Math.round(fold.getBoundingClientRect().width)}px`,
+        );
+      }
+
       const tree = syntaxTree(this.view.state);
       const key = lines.map((line) => `${line.number}:${line.text}`).join('\n');
       if (key === this.lastKey && tree === this.lastTree) {
@@ -411,20 +434,6 @@ const stickyScrollExtension = ViewPlugin.fromClass(
         return;
       }
       this.dom.style.display = '';
-      const numbers = this.dom.parentElement?.querySelector('.cm-lineNumbers');
-      if (numbers) {
-        this.dom.style.setProperty(
-          '--cv-number-width',
-          `${Math.round(numbers.getBoundingClientRect().width)}px`,
-        );
-      }
-      const fold = this.dom.parentElement?.querySelector('.cm-foldGutter');
-      if (fold) {
-        this.dom.style.setProperty(
-          '--cv-fold-width',
-          `${Math.round(fold.getBoundingClientRect().width)}px`,
-        );
-      }
       this.dom.replaceChildren(
         ...lines.map((line) => {
           const row = document.createElement('button');
@@ -532,6 +541,99 @@ export function revealAndHighlightRange(
   return range;
 }
 
+// --- File-mode git diff gutter ----------------------------------------------
+
+export const setGitGutterEffect =
+  StateEffect.define<ReadonlyMap<number, FileDiffGutterEntry>>();
+
+const gitGutterField = StateField.define<ReadonlyMap<number, FileDiffGutterEntry>>({
+  create: () => new Map(),
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setGitGutterEffect)) {
+        return effect.value;
+      }
+    }
+    return value;
+  },
+});
+
+class GitGutterMarker extends GutterMarker {
+  constructor(readonly entry: FileDiffGutterEntry) {
+    super();
+  }
+
+  override eq(other: GitGutterMarker): boolean {
+    return (
+      other.entry.change === this.entry.change &&
+      other.entry.deletedAbove === this.entry.deletedAbove &&
+      other.entry.deletedBelow === this.entry.deletedBelow
+    );
+  }
+
+  override toDOM(): HTMLElement {
+    const el = document.createElement('span');
+    el.className = 'cv-git-marker';
+    const tips: string[] = [];
+
+    if (this.entry.change === 'added') {
+      el.classList.add('cv-git-added');
+      tips.push('Added lines');
+    } else if (this.entry.change === 'modified') {
+      el.classList.add('cv-git-modified');
+      tips.push('Changed lines');
+    }
+
+    if (this.entry.deletedAbove) {
+      el.classList.add('cv-git-del-above');
+      const count = this.entry.deletedAbove;
+      tips.push(count === 1 ? '1 removed line above' : `${count} removed lines above`);
+    }
+
+    if (this.entry.deletedBelow) {
+      el.classList.add('cv-git-del-below');
+      const count = this.entry.deletedBelow;
+      tips.push(count === 1 ? '1 removed line' : `${count} removed lines`);
+    }
+
+    if (tips.length > 0) {
+      el.title = tips.join(' · ');
+      el.setAttribute('aria-label', el.title);
+    }
+    return el;
+  }
+}
+
+const HAS_GIT_GUTTER_ATTRS: Record<string, string> = {
+  class: 'cv-has-git-gutter',
+};
+const NO_GIT_GUTTER_ATTRS: Record<string, string> = {};
+
+export const gitDiffGutterExtension: Extension = [
+  gitGutterField,
+  EditorView.editorAttributes.compute([gitGutterField], (state) =>
+    state.field(gitGutterField).size > 0
+      ? HAS_GIT_GUTTER_ATTRS
+      : NO_GIT_GUTTER_ATTRS,
+  ),
+  gutter({
+    class: 'cv-git-gutter',
+    renderEmptyElements: false,
+    lineMarker: (view, block) => {
+      const markers = view.state.field(gitGutterField);
+      if (markers.size === 0) return null;
+      const lineNum = view.state.doc.lineAt(block.from).number;
+      const entry = markers.get(lineNum);
+      return entry ? new GitGutterMarker(entry) : null;
+    },
+    lineMarkerChange: (update: ViewUpdate) =>
+      update.docChanged ||
+      update.transactions.some((tr) =>
+        tr.effects.some((effect) => effect.is(setGitGutterEffect)),
+      ),
+  }),
+];
+
 // --- Pin line tints ---------------------------------------------------------
 
 export const pinLineDeco = Decoration.line({ class: 'cv-pin-line' });
@@ -566,6 +668,7 @@ export function buildViewerExtensions(
     caretRowExtension,
     highlightActiveLineGutter(),
     options.gutters === false ? [] : lineNumbers(),
+    options.gutters === false ? [] : gitDiffGutterExtension,
     options.gutters === false ? [] : foldGutter(),
     keymap.of([...defaultKeymap, ...searchKeymap, ...foldKeymap]),
     search({ top: true }),

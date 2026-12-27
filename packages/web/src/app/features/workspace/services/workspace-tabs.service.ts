@@ -154,6 +154,23 @@ export class WorkspaceTabsService {
       next.set(cwd, status);
       return next;
     });
+    const dirty = statusByPath(status);
+    this.tabsMap.update((prev) => {
+      let changed = false;
+      const next = new Map(prev);
+      for (const [id, tab] of prev) {
+        if (
+          tab.cwd === cwd &&
+          !tab.commitHash &&
+          tab.diff !== undefined &&
+          !dirty.has(tab.path)
+        ) {
+          next.set(id, { ...tab, diff: undefined, diffError: undefined });
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
   }
 
   async refreshGitStatus(cwd: string): Promise<GitStatus | undefined> {
@@ -409,6 +426,20 @@ export class WorkspaceTabsService {
     }
   }
 
+  ensureDiff(id: string): void {
+    const tab = this.tabsMap().get(id);
+    if (
+      !tab ||
+      tab.binary ||
+      tab.diff !== undefined ||
+      tab.diffLoading ||
+      tab.diffError
+    ) {
+      return;
+    }
+    void this.loadDiff(id);
+  }
+
   jumpToLine(id: string, line: number, endLine?: number): void {
     this.patchTab(id, {
       focusLine: line,
@@ -424,7 +455,11 @@ export class WorkspaceTabsService {
       this.loadFile(id),
       this.refreshGitStatus(tab.cwd),
     ];
-    if (tab.mode !== 'file' || tab.diff !== undefined) {
+    if (
+      tab.mode !== 'file' ||
+      tab.diff !== undefined ||
+      this.statusMapFor(tab.cwd).has(tab.path)
+    ) {
       tasks.push(this.loadDiff(id));
     }
     await Promise.all(tasks);

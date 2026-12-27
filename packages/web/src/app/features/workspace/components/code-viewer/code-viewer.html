@@ -1,5 +1,7 @@
 <div
   class="cv-area"
+  #area
+  [class.has-overview]="showOverview()"
   (pointermove)="trackPointer($event)"
   (pointerleave)="clearPointer()"
 >
@@ -9,6 +11,50 @@
       <div class="cv-host" #rightHost></div>
     }
   </div>
+
+  @if (showOverview()) {
+    <div
+      class="cv-overview"
+      #overview
+      [class.dragging]="draggingOverview()"
+      role="scrollbar"
+      aria-orientation="vertical"
+      aria-label="File overview"
+      [attr.aria-valuenow]="overviewScrollPercent()"
+      aria-valuemin="0"
+      aria-valuemax="100"
+      (pointerdown)="onOverviewPointerDown($event)"
+      (pointermove)="onOverviewPointerMove($event)"
+      (pointerup)="onOverviewPointerUp($event)"
+      (pointercancel)="onOverviewPointerUp($event)"
+    >
+      <div class="cv-overview-viewport" #overviewThumb></div>
+
+      @for (seg of overviewSegments(); track seg.key) {
+        <span
+          class="cv-overview-mark"
+          [class.lane-git]="seg.lane === 'git'"
+          [class.lane-meta]="seg.lane === 'meta'"
+          [class.kind-added]="seg.kind === 'added'"
+          [class.kind-modified]="seg.kind === 'modified'"
+          [class.kind-deleted]="seg.kind === 'deleted'"
+          [class.kind-pin]="seg.kind === 'pin'"
+          [class.kind-jump]="seg.kind === 'jump'"
+          [style.top.%]="seg.topPct"
+          [style.height.%]="seg.heightPct"
+          [title]="seg.label"
+        ></span>
+      }
+
+      @if (overviewCaretPct() !== null) {
+        <span
+          class="cv-overview-caret"
+          [style.top.%]="overviewCaretPct()!"
+          aria-hidden="true"
+        ></span>
+      }
+    </div>
+  }
 
   @if (bandActions().length > 0) {
     <div class="cv-band-track" #bandTrack>
