@@ -247,12 +247,13 @@
         </button>
       </div>
 
-      @if (attachments().length > 0 || liveSelection() || pinnedCodes().length > 0) {
+      @if (attachments().length > 0 || visibleLiveSelection() || pinnedCodes().length > 0) {
         <app-composer-attachments-bar
           [pinnedCodes]="pinnedCodes()"
-          [liveSelection]="liveSelection()"
+          [liveSelection]="visibleLiveSelection()"
+          [liveSelectionPlan]="liveSelectionPlan()"
           [attachments]="attachments()"
-          (pinLiveSelection)="pinLiveSelection()"
+          (pinLiveSelection)="onPinLiveSelection()"
           (dismissLiveSelection)="dismissLiveSelection.emit()"
           (removePin)="removePin.emit($event)"
           (openPinFile)="openPinFile.emit($event)"

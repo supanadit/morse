@@ -6,15 +6,25 @@ export function clampLine(line: number, totalLines: number): number {
   return Math.min(Math.max(1, Math.round(line)), Math.max(1, totalLines));
 }
 
-/** Find the first pin whose line span covers `line`. */
+/** Find the narrowest pin whose line span covers `line`. */
 export function pinAtLine(
   pins: readonly CodeRangePin[],
   line: number | undefined,
 ): CodeRangePin | undefined {
   if (line === undefined) return undefined;
-  return pins.find(
-    (pin) => line >= pin.startLine && line <= (pin.endLine ?? pin.startLine),
-  );
+  let best: CodeRangePin | undefined;
+  let bestSpan = Number.POSITIVE_INFINITY;
+  for (const pin of pins) {
+    const end = pin.endLine ?? pin.startLine;
+    if (line >= pin.startLine && line <= end) {
+      const span = end - pin.startLine;
+      if (span < bestSpan) {
+        best = pin;
+        bestSpan = span;
+      }
+    }
+  }
+  return best;
 }
 
 /**

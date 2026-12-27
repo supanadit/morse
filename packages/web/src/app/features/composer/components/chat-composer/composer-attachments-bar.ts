@@ -14,7 +14,12 @@ import {
   fileIconKind,
   type FileIconKind,
 } from '@shared/utils/file-tree';
-import { isPathPin, pinRangeLabel, type CodePin } from '@features/workspace/utils/pin';
+import {
+  isPathPin,
+  pinRangeLabel,
+  type CodePin,
+  type PinMergePlan,
+} from '@features/workspace/utils/pin';
 import { FileIcon } from '@shared/ui/file-icon/file-icon';
 import { NoteHoverDirective } from '@features/workspace/components/pin-annotation/note-hover.directive';
 import type { PinNoteEditRequest } from './chat-composer';
@@ -33,6 +38,7 @@ import type { PinNoteEditRequest } from './chat-composer';
 export class ComposerAttachmentsBar {
   readonly pinnedCodes = input<readonly CodePin[]>([]);
   readonly liveSelection = input<EditorSelectionPayload | null>(null);
+  readonly liveSelectionPlan = input<PinMergePlan | null>(null);
   readonly attachments = input<readonly PromptAttachment[]>([]);
 
   readonly pinLiveSelection = output<void>();
@@ -55,6 +61,29 @@ export class ComposerAttachmentsBar {
 
   protected formatSelectionSpan(selection: EditorSelectionPayload): string {
     return pinRangeLabel(selection);
+  }
+
+  protected isSelectionMerge(): boolean {
+    return this.liveSelectionPlan()?.kind === 'merge';
+  }
+
+  protected selectionActionLabel(selection: EditorSelectionPayload): string {
+    const plan = this.liveSelectionPlan();
+    if (plan?.kind === 'merge') {
+      return `Merge → ${pinRangeLabel(plan.merged)}`;
+    }
+    return this.formatSelectionSpan(selection);
+  }
+
+  protected selectionTooltip(selection: EditorSelectionPayload): string {
+    const plan = this.liveSelectionPlan();
+    if (plan?.kind === 'merge') {
+      const label = pinRangeLabel(plan.merged);
+      const count = plan.colliding.length;
+      const suffix = plan.note ? ' (existing notes preserved)' : '';
+      return `${selection.relativePath} — Click to merge with ${count} overlapping ${count === 1 ? 'pin' : 'pins'} into ${label}${suffix}, or send directly to merge & include`;
+    }
+    return `${selection.relativePath} (${this.formatSelectionSpan(selection)}) — Click to pin, or send directly to include`;
   }
 
   protected formatPinName(pin: CodePin): string {

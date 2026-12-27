@@ -18,7 +18,6 @@ import type {
   EngineQuota,
   EngineTuiAction,
   HostSurface,
-  PromptAttachment,
   SessionMessage,
   SlashCommandOption,
   SwitchEngineContextMode,
@@ -115,6 +114,7 @@ import { fileDirName } from '@shared/utils/file-tree';
 import {
   parseLineRangeFragment,
   pinRangeLabel,
+  selectionToPinRequest,
   type CodePin,
 } from '@features/workspace/utils/pin';
 import {
@@ -942,14 +942,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   private handleAttachSelection(selection: EditorSelectionPayload): void {
-    const span = pinRangeLabel(selection);
-    const attachment: PromptAttachment = {
-      id: `sel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      name: `${selection.relativePath}:${span}`,
-      mimeType: 'text/plain',
-      size: 0,
-    };
-    this.composerRef()?.appendAttachment(attachment);
+    this.pinLiveSelection(selection);
   }
 
   ngOnDestroy(): void {
@@ -1680,11 +1673,46 @@ export class App implements OnInit, OnDestroy {
     this.overlays.closeKeysModal();
   }
 
+  protected pinLiveSelection(selection?: EditorSelectionPayload): void {
+    const sel = selection ?? this.liveSelection();
+    if (!sel) return;
+    const workspaceCwd = this.activeWorkspaceCwd();
+    const cwd = workspaceCwd ?? '';
+    const path = (
+      relativePathWithinWorkspace(sel.filePath, workspaceCwd) ??
+      (sel.relativePath || sel.filePath)
+    ).replace(/\\/g, '/');
+    const openTab = this.workspaceTabs
+      .tabs()
+      .find(
+        (tab) =>
+          tab.cwd === cwd &&
+          tab.path === path &&
+          !tab.loading &&
+          !tab.binary &&
+          tab.content.length > 0,
+      );
+    this.codePins.addPin(
+      this.contextSessionId(),
+      cwd,
+      path,
+      selectionToPinRequest(sel),
+      openTab ? { sourceText: openTab.content } : undefined,
+    );
+    this.dismissSelection(sel);
+  }
+
   protected dismissLiveSelection(): void {
     const current = this.liveSelection();
     if (current) {
-      this.dismissedSelectionKey = selectionKeyOf(current);
+      this.dismissSelection(current);
+      return;
     }
+    this.liveSelection.set(null);
+  }
+
+  private dismissSelection(selection: EditorSelectionPayload): void {
+    this.dismissedSelectionKey = selectionKeyOf(selection);
     this.liveSelection.set(null);
   }
 

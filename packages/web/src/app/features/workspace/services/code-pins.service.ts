@@ -2,11 +2,17 @@ import { Injectable, signal } from '@angular/core';
 import {
   formatPinBlock,
   isCodeRangePin,
+  planPinMerge,
   sortPins,
   type CodePin,
   type CodeRangePin,
   type PinRangeRequest,
 } from '@features/workspace/utils/pin';
+
+export interface AddPinOptions {
+  /** Full file text used to re-slice exact, deduplicated content when merging. */
+  readonly sourceText?: string;
+}
 
 const STANDALONE_SCOPE = '__standalone__';
 
@@ -83,10 +89,66 @@ export class CodePinsService {
     cwd: string,
     path: string,
     request: PinRangeRequest,
+    options?: AddPinOptions,
   ): CodePin {
+    const key = scopeKey(sessionId);
+    const existing = this.items().filter(
+      (pin): pin is CodeRangePin =>
+        isCodeRangePin(pin) &&
+        pin.sessionId === key &&
+        pin.cwd === cwd &&
+        pin.path === path,
+    );
+    const plan = planPinMerge(existing, request, options?.sourceText);
+
+    if (plan.kind === 'covered') {
+      return plan.colliding[0]!;
+    }
+
+    if (plan.kind === 'merge') {
+      const removeIds = new Set(plan.colliding.map((pin) => pin.id));
+      const mergedPin: CodePin = {
+        id: plan.primaryId ?? `pin-${this.seq++}`,
+        sessionId: key,
+        cwd,
+        path,
+        startLine: plan.merged.startLine,
+        ...(plan.merged.endLine !== undefined
+          ? { endLine: plan.merged.endLine }
+          : {}),
+        ...(plan.merged.startColumn !== undefined
+          ? { startColumn: plan.merged.startColumn }
+          : {}),
+        ...(plan.merged.endColumn !== undefined
+          ? { endColumn: plan.merged.endColumn }
+          : {}),
+        ...(plan.merged.text !== undefined ? { text: plan.merged.text } : {}),
+        ...(plan.note !== undefined ? { note: plan.note } : {}),
+      };
+      this.items.update((prev) => {
+        const next: CodePin[] = [];
+        let inserted = false;
+        for (const pin of prev) {
+          if (removeIds.has(pin.id)) {
+            if (pin.id === mergedPin.id) {
+              next.push(mergedPin);
+              inserted = true;
+            }
+            continue;
+          }
+          next.push(pin);
+        }
+        if (!inserted) {
+          next.push(mergedPin);
+        }
+        return next;
+      });
+      return mergedPin;
+    }
+
     const pin: CodePin = {
       id: `pin-${this.seq++}`,
-      sessionId: scopeKey(sessionId),
+      sessionId: key,
       cwd,
       path,
       startLine: request.startLine,

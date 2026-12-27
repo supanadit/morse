@@ -80,6 +80,19 @@
   gap: 4px;
 }
 
+.chip-live-selection.merge {
+  border-color: color-mix(in srgb, var(--warning, #f59e0b) 65%, transparent);
+  background: color-mix(in srgb, var(--warning, #f59e0b) 11%, transparent);
+}
+
+.chip-live-selection.merge .chip-live-icon {
+  color: var(--warning, #f59e0b);
+}
+
+.chip-live-selection.merge .chip-live-span {
+  color: color-mix(in srgb, var(--warning, #f59e0b) 88%, var(--text-primary));
+}
+
 .chip-live-body {
   display: inline-flex;
   align-items: center;

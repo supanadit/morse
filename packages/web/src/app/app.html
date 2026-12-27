@@ -425,6 +425,7 @@
               [queuePaused]="activeQueuePaused()"
               [liveSelection]="liveSelection()"
               [pinnedCodes]="activeSessionPins()"
+              (pinLiveSelection)="pinLiveSelection($event)"
               (dismissLiveSelection)="dismissLiveSelection()"
               (removePin)="removeComposerPin($event)"
               (openPinFile)="onOpenPinFile($event)"

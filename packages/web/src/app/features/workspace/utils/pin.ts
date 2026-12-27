@@ -47,6 +47,310 @@ export interface PinRangeRequest {
   readonly text?: string;
 }
 
+export type PinCollisionKind = 'none' | 'covered' | 'merge';
+
+export interface PinMergePlan {
+  readonly kind: PinCollisionKind;
+  /** Colliding existing pins sorted in line order. */
+  readonly colliding: readonly CodeRangePin[];
+  /** Union range covering `request` and all `colliding` pins. */
+  readonly merged: PinRangeRequest;
+  /** Merged note text when combining colliding notes (if any). */
+  readonly note?: string;
+  /** Preferred pin id to preserve (first colliding pin with a note, else first colliding pin). */
+  readonly primaryId?: string;
+}
+
+type RangeLike = Pick<
+  CodePin,
+  'startLine' | 'endLine' | 'startColumn' | 'endColumn'
+> & { readonly startLine: number };
+
+function isLineOnlyRange(range: RangeLike): boolean {
+  return range.startColumn === undefined || range.endColumn === undefined;
+}
+
+/** True when two line ranges share at least one line (adjacent ranges do not collide). */
+export function rangesOverlapLines(a: RangeLike, b: RangeLike): boolean {
+  const aEnd = a.endLine ?? a.startLine;
+  const bEnd = b.endLine ?? b.startLine;
+  return a.startLine <= bEnd && b.startLine <= aEnd;
+}
+
+/** True when `outer` completely contains `inner` (line and column bounds). */
+export function rangeCovers(outer: RangeLike, inner: RangeLike): boolean {
+  const outerEnd = outer.endLine ?? outer.startLine;
+  const innerEnd = inner.endLine ?? inner.startLine;
+  if (outer.startLine > inner.startLine || outerEnd < innerEnd) {
+    return false;
+  }
+
+  const outerLineOnly = isLineOnlyRange(outer);
+  const innerLineOnly = isLineOnlyRange(inner);
+
+  if (outer.startLine === inner.startLine && !outerLineOnly) {
+    const innerStartCol = innerLineOnly ? 1 : inner.startColumn!;
+    if (outer.startColumn! > innerStartCol) {
+      return false;
+    }
+  }
+
+  if (outerEnd === innerEnd && !outerLineOnly) {
+    if (innerLineOnly) {
+      return false;
+    }
+    if (outer.endColumn! < inner.endColumn!) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/** Extract the exact substring of `content` covered by `range` (1-based lines/columns). */
+export function slicePinText(
+  content: string,
+  range: RangeLike,
+): string | undefined {
+  if (content.length === 0) return undefined;
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  if (lines.length === 0) return undefined;
+
+  const startLine = Math.min(Math.max(1, range.startLine), lines.length);
+  const endLine = Math.min(
+    Math.max(startLine, range.endLine ?? startLine),
+    lines.length,
+  );
+
+  if (isLineOnlyRange(range)) {
+    return lines
+      .slice(startLine - 1, endLine)
+      .join('\n')
+      .replace(/\r?\n$/, '');
+  }
+
+  const firstText = lines[startLine - 1] ?? '';
+  const lastText = lines[endLine - 1] ?? '';
+  const startIdx = Math.max(0, Math.min(range.startColumn! - 1, firstText.length));
+  const endIdx = Math.max(0, Math.min(range.endColumn!, lastText.length));
+
+  if (startLine === endLine) {
+    return firstText.slice(startIdx, Math.max(startIdx, endIdx));
+  }
+
+  return [
+    firstText.slice(startIdx),
+    ...lines.slice(startLine, endLine - 1),
+    lastText.slice(0, endIdx),
+  ]
+    .join('\n')
+    .replace(/\r?\n$/, '');
+}
+
+function lineLengthAt(content: string, lineNumber: number): number | undefined {
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const line = lines[lineNumber - 1];
+  return line !== undefined ? line.length : undefined;
+}
+
+function mergePinNotes(pins: readonly CodeRangePin[]): string | undefined {
+  const notes = pins
+    .map((pin) => pin.note)
+    .filter((note): note is string => note !== undefined && note.trim().length > 0);
+  if (notes.length === 0) return undefined;
+  if (notes.length === 1) return notes[0];
+  return notes.map((note) => note.trim()).join('\n\n---\n\n');
+}
+
+/**
+ * Best-effort line-indexed merge when full `sourceText` isn't available (e.g.
+ * merging two overlapping VS Code selections from an unopened file).
+ */
+function mergePinTextsByLine(
+  colliding: readonly CodeRangePin[],
+  request: PinRangeRequest,
+  mergedStartLine: number,
+  mergedEndLine: number,
+): string | undefined {
+  const lineMap = new Map<number, string>();
+  const items: Array<{ startLine: number; endLine?: number; text?: string }> = [
+    ...colliding,
+    request,
+  ];
+  for (const item of items) {
+    if (!item.text) continue;
+    const itemEnd = item.endLine ?? item.startLine;
+    const span = itemEnd - item.startLine + 1;
+    const lines = item.text.replace(/\r\n/g, '\n').split('\n');
+    if (lines.length !== span) {
+      return undefined;
+    }
+    for (let i = 0; i < span; i += 1) {
+      const lineNum = item.startLine + i;
+      const existing = lineMap.get(lineNum);
+      if (existing === undefined || lines[i]!.length > existing.length) {
+        lineMap.set(lineNum, lines[i]!);
+      }
+    }
+  }
+  const merged: string[] = [];
+  for (let lineNum = mergedStartLine; lineNum <= mergedEndLine; lineNum += 1) {
+    const line = lineMap.get(lineNum);
+    if (line === undefined) return undefined;
+    merged.push(line);
+  }
+  return merged.join('\n');
+}
+
+/** Normalize an editor selection payload into a `PinRangeRequest`. */
+export function selectionToPinRequest(selection: {
+  readonly startLine: number;
+  readonly endLine?: number;
+  readonly startColumn?: number;
+  readonly endColumn?: number;
+  readonly text?: string;
+}): PinRangeRequest {
+  const endLine = selection.endLine ?? selection.startLine;
+  const hasCols =
+    selection.startColumn !== undefined && selection.endColumn !== undefined;
+  return {
+    startLine: selection.startLine,
+    ...(endLine !== selection.startLine ? { endLine } : {}),
+    ...(hasCols
+      ? {
+          startColumn: selection.startColumn,
+          endColumn: selection.endColumn,
+        }
+      : {}),
+    ...(selection.text !== undefined ? { text: selection.text } : {}),
+  };
+}
+
+/**
+ * Determine how `request` interacts with existing range pins for the same file.
+ * Overlapping pins (including same-line partial spans) are merged into a single
+ * union pin, while adjacent non-overlapping ranges stay separate.
+ */
+export function planPinMerge(
+  existingPins: readonly CodeRangePin[],
+  request: PinRangeRequest,
+  sourceText?: string,
+): PinMergePlan {
+  const colliding = sortPins(
+    existingPins.filter((pin) => rangesOverlapLines(pin, request)),
+  );
+
+  if (colliding.length === 0) {
+    return {
+      kind: 'none',
+      colliding: [],
+      merged: request,
+    };
+  }
+
+  const primary = colliding.find((pin) => (pin.note?.trim().length ?? 0) > 0) ?? colliding[0]!;
+
+  if (colliding.length === 1 && rangeCovers(colliding[0]!, request)) {
+    const existing = colliding[0]!;
+    return {
+      kind: 'covered',
+      colliding,
+      merged: {
+        startLine: existing.startLine,
+        ...(existing.endLine !== undefined ? { endLine: existing.endLine } : {}),
+        ...(existing.startColumn !== undefined
+          ? { startColumn: existing.startColumn }
+          : {}),
+        ...(existing.endColumn !== undefined
+          ? { endColumn: existing.endColumn }
+          : {}),
+        ...(existing.text !== undefined ? { text: existing.text } : {}),
+      },
+      ...(existing.note !== undefined ? { note: existing.note } : {}),
+      primaryId: existing.id,
+    };
+  }
+
+  const all: RangeLike[] = [request, ...colliding];
+
+  let startLine = all[0]!.startLine;
+  let startLineOnly = isLineOnlyRange(all[0]!);
+  let startCol = startLineOnly ? 1 : all[0]!.startColumn!;
+
+  let endLine = all[0]!.endLine ?? all[0]!.startLine;
+  let endLineOnly = isLineOnlyRange(all[0]!);
+  let endCol = endLineOnly ? Number.POSITIVE_INFINITY : all[0]!.endColumn!;
+
+  for (const item of all.slice(1)) {
+    const itemLineOnly = isLineOnlyRange(item);
+    const itemStartCol = itemLineOnly ? 1 : item.startColumn!;
+    if (
+      item.startLine < startLine ||
+      (item.startLine === startLine &&
+        (itemStartCol < startCol || (itemStartCol === startCol && itemLineOnly)))
+    ) {
+      startLine = item.startLine;
+      startCol = itemStartCol;
+      startLineOnly = itemLineOnly;
+    }
+
+    const itemEndLine = item.endLine ?? item.startLine;
+    const itemEndCol = itemLineOnly ? Number.POSITIVE_INFINITY : item.endColumn!;
+    if (
+      itemEndLine > endLine ||
+      (itemEndLine === endLine &&
+        (itemEndCol > endCol || (itemEndCol === endCol && itemLineOnly)))
+    ) {
+      endLine = itemEndLine;
+      endCol = itemEndCol;
+      endLineOnly = itemLineOnly;
+    }
+  }
+
+  let finalStartCol: number | undefined;
+  let finalEndCol: number | undefined;
+  if (!startLineOnly && !endLineOnly) {
+    finalStartCol = startCol;
+    finalEndCol = endCol;
+  } else if (startLineOnly && !endLineOnly) {
+    finalStartCol = 1;
+    finalEndCol = endCol;
+  } else if (!startLineOnly && endLineOnly && sourceText !== undefined) {
+    const len = lineLengthAt(sourceText, endLine);
+    if (len !== undefined && (endLine > startLine || len >= startCol)) {
+      finalStartCol = startCol;
+      finalEndCol = len;
+    }
+  }
+
+  const rangeFields: RangeLike = {
+    startLine,
+    ...(endLine !== startLine ? { endLine } : {}),
+    ...(finalStartCol !== undefined && finalEndCol !== undefined
+      ? { startColumn: finalStartCol, endColumn: finalEndCol }
+      : {}),
+  };
+
+  const slicedText =
+    sourceText !== undefined
+      ? slicePinText(sourceText, rangeFields)
+      : mergePinTextsByLine(colliding, request, startLine, endLine);
+  const fallbackText = request.text ?? primary.text;
+  const mergedText = slicedText ?? fallbackText;
+  const note = mergePinNotes(colliding);
+
+  return {
+    kind: 'merge',
+    colliding,
+    merged: {
+      ...rangeFields,
+      ...(mergedText !== undefined ? { text: mergedText } : {}),
+    },
+    ...(note !== undefined ? { note } : {}),
+    primaryId: primary.id,
+  };
+}
+
 export function pinRangeLabel(
   pin: Pick<CodePin, 'startLine' | 'endLine' | 'startColumn' | 'endColumn'>,
 ): string {

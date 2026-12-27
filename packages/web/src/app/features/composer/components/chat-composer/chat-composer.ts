@@ -46,10 +46,8 @@ import {
   resolveBuiltinSlashCommand,
   type PaletteCommand,
 } from '@features/composer/utils/composer-slash';
-import {
-  readPromptAttachments,
-  selectionToAttachment,
-} from '@features/composer/utils/file-attachments';
+import { readPromptAttachments } from '@features/composer/utils/file-attachments';
+import { relativePathWithinWorkspace } from '@features/workspace/services/workspace-tabs.service';
 import {
   applyMentionSelection,
   detectMentionTrigger,
@@ -57,7 +55,13 @@ import {
   type MentionEntry,
   type MentionTrigger,
 } from '@features/composer/utils/mention-picker';
-import type { CodePin } from '@features/workspace/utils/pin';
+import {
+  isCodeRangePin,
+  planPinMerge,
+  selectionToPinRequest,
+  type CodePin,
+  type CodeRangePin,
+} from '@features/workspace/utils/pin';
 import type { PopoverAnchor } from '@shared/utils/popover-placement';
 import {
   formatWorkspaceMention,
@@ -205,6 +209,7 @@ export class ChatComposer {
   readonly newSessionRequest = output<void>();
   readonly compactRequest = output<string | undefined>();
   readonly keysRequest = output<void>();
+  readonly pinLiveSelection = output<EditorSelectionPayload>();
   readonly dismissLiveSelection = output<void>();
   readonly removePin = output<string>();
   readonly openPinFile = output<CodePin>();
@@ -265,6 +270,29 @@ export class ChatComposer {
       this.engineLabel(),
     ),
   );
+
+  protected readonly liveSelectionPlan = computed(() => {
+    const sel = this.liveSelection();
+    if (!sel) return null;
+    const workspaceCwd = this.workspaceCwd();
+    const targetPath = (
+      relativePathWithinWorkspace(sel.filePath, workspaceCwd) ??
+      (sel.relativePath || sel.filePath)
+    ).replace(/\\/g, '/');
+    const matching = this.pinnedCodes().filter(
+      (pin): pin is CodeRangePin =>
+        isCodeRangePin(pin) &&
+        pin.path.replace(/\\/g, '/') === targetPath &&
+        (!workspaceCwd || !pin.cwd || pin.cwd === workspaceCwd),
+    );
+    return planPinMerge(matching, selectionToPinRequest(sel));
+  });
+
+  protected readonly visibleLiveSelection = computed(() => {
+    const plan = this.liveSelectionPlan();
+    if (!plan || plan.kind === 'covered') return null;
+    return this.liveSelection();
+  });
 
   protected readonly canSend = computed(
     () =>
@@ -965,10 +993,8 @@ export class ChatComposer {
     const isStreaming = this.streaming();
     if (isStreaming ? !this.canQueue() : !this.canSend()) return;
     const text = this.draft().trim();
-    const live = this.liveSelection();
-    const files = live
-      ? [selectionToAttachment(live), ...this.attachments()]
-      : this.attachments();
+    const live = this.visibleLiveSelection();
+    const files = this.attachments();
     if (files.length === 0 && this.tryHandleBuiltinSubmit(text)) {
       return;
     }
@@ -976,7 +1002,7 @@ export class ChatComposer {
     this.attachments.set([]);
     this.composerState.clearDraft(this.activeScopeKey());
     if (live) {
-      this.dismissLiveSelection.emit();
+      this.pinLiveSelection.emit(live);
     }
     this.composerNotice.set(null);
     this.editorRef()?.resetAutoHeight();
@@ -990,11 +1016,10 @@ export class ChatComposer {
     }
   }
 
-  protected pinLiveSelection(): void {
-    const live = this.liveSelection();
+  protected onPinLiveSelection(): void {
+    const live = this.visibleLiveSelection();
     if (!live) return;
-    this.appendAttachment(selectionToAttachment(live));
-    this.dismissLiveSelection.emit();
+    this.pinLiveSelection.emit(live);
   }
 
   seedDraft(

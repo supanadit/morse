@@ -43,14 +43,25 @@
       }
 
       @if (pendingPin(); as pending) {
-        <button
-          type="button"
-          class="fp-pin-btn"
-          title="Highlight & attach selected lines to chat"
-          (click)="pinPending()"
-        >
-          ⧉ Pin {{ pinRangeLabel(pending) }}
-        </button>
+        @if (pendingMergePlan(); as plan) {
+          <button
+            type="button"
+            class="fp-pin-btn"
+            [class.merge]="plan.kind === 'merge'"
+            [class.covered]="plan.kind === 'covered'"
+            [disabled]="plan.kind === 'covered'"
+            [title]="pendingPinTooltip()"
+            (click)="pinPending()"
+          >
+            @if (plan.kind === 'covered') {
+              ✓ Already pinned
+            } @else if (plan.kind === 'merge') {
+              ⧉ Merge → {{ pinRangeLabel(plan.merged) }}
+            } @else {
+              ⧉ Pin {{ pinRangeLabel(pending) }}
+            }
+          </button>
+        }
       }
 
       @if (pins().length > 0) {

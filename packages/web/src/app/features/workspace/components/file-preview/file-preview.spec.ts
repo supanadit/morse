@@ -189,6 +189,83 @@ describe('FilePreview', () => {
     expect(tabsService).toBeDefined();
   });
 
+  it('telegraphs merge and already-pinned states on the header pin button', async () => {
+    await TestBed.configureTestingModule({
+      imports: [FilePreview],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: CODE_VIEWER_LOADER,
+          useValue: () => Promise.resolve(FakeCodeViewer),
+        },
+      ],
+    }).compileComponents();
+
+    const pinsService = TestBed.inject(CodePinsService);
+    const fixture = TestBed.createComponent(FilePreview);
+    const content = 'line one\nline two\nline three\nline four\n';
+    fixture.componentRef.setInput('tab', makeTab({ content }));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const existing = pinsService.addPin(undefined, '/repo', 'src/index.ts', {
+      startLine: 1,
+      endLine: 2,
+      startColumn: 1,
+      endColumn: 8,
+      text: 'line one\nline two',
+    });
+    pinsService.updateNote(existing.id, 'Keep this');
+
+    const comp = fixture.componentInstance as unknown as {
+      pendingPin: { set(v: PinRangeRequest | null): void };
+      pinPending(): void;
+    };
+
+    // Subset selection shows disabled "Already pinned"
+    comp.pendingPin.set({
+      startLine: 1,
+      startColumn: 2,
+      endColumn: 5,
+      text: 'ine',
+    });
+    fixture.detectChanges();
+    let pinBtn = fixture.nativeElement.querySelector(
+      '.fp-pin-btn',
+    ) as HTMLButtonElement;
+    expect(pinBtn.textContent).toContain('Already pinned');
+    expect(pinBtn.disabled).toBe(true);
+    expect(pinBtn.classList.contains('covered')).toBe(true);
+    comp.pinPending();
+    expect(pinsService.pins()).toHaveLength(1);
+
+    // Overlapping selection telegraphs Merge -> L1:1-L3:10
+    comp.pendingPin.set({
+      startLine: 2,
+      endLine: 3,
+      startColumn: 1,
+      endColumn: 10,
+      text: 'line two\nline three',
+    });
+    fixture.detectChanges();
+    pinBtn = fixture.nativeElement.querySelector(
+      '.fp-pin-btn',
+    ) as HTMLButtonElement;
+    expect(pinBtn.textContent).toContain('Merge → L1:1-L3:10');
+    expect(pinBtn.disabled).toBe(false);
+    expect(pinBtn.classList.contains('merge')).toBe(true);
+
+    pinBtn.click();
+    fixture.detectChanges();
+    expect(pinsService.pins()).toHaveLength(1);
+    const merged = pinsService.pins()[0]!;
+    expect(merged.startLine).toBe(1);
+    expect(merged.endLine).toBe(3);
+    expect(merged.note).toBe('Keep this');
+    expect(merged.text).toBe('line one\nline two\nline three');
+  });
+
   it('defaults word wrap off on mobile and persists toggle', async () => {
     stubMatchMedia(true);
 

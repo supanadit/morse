@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import type { EditorSelectionPayload } from '@morse/protocol';
 
 const SELECTION_REPORT_INTERVAL_MS = 100;
+const MAX_SELECTION_TEXT_CHARS = 200_000;
 
 export function captureSelectionFromEditor(
   editor: vscode.TextEditor | undefined,
@@ -15,22 +16,40 @@ export function captureSelectionFromEditor(
     return undefined;
   }
 
-  const text = document.getText(selection);
-  if (!text.trim()) {
+  let endLineIdx = selection.end.line;
+  let endCharIdx = selection.end.character;
+  // Trim trailing empty edge when selection ends at column 0 of the next line,
+  // matching CodeMirror's `pinFromText` normalization.
+  if (endCharIdx === 0 && endLineIdx > selection.start.line) {
+    endLineIdx -= 1;
+    endCharIdx = document.lineAt(endLineIdx).text.length;
+  }
+
+  const normalizedRange = new vscode.Range(
+    selection.start.line,
+    selection.start.character,
+    endLineIdx,
+    endCharIdx,
+  );
+  const rawText = document.getText(normalizedRange).replace(/\r?\n$/, '');
+  if (!rawText.trim()) {
     return undefined;
   }
 
   const filePath = document.uri.fsPath || document.fileName;
-  const relativePath = vscode.workspace.asRelativePath(document.uri, false);
+  const relativePath = vscode.workspace
+    .asRelativePath(document.uri, false)
+    .replace(/\\/g, '/');
 
   return {
     filePath,
     relativePath,
     languageId: document.languageId,
     startLine: selection.start.line + 1,
-    endLine: selection.end.line + 1,
+    endLine: endLineIdx + 1,
     startColumn: selection.start.character + 1,
-    endColumn: selection.end.character + 1,
+    endColumn: endCharIdx,
+    ...(rawText.length <= MAX_SELECTION_TEXT_CHARS ? { text: rawText } : {}),
   };
 }
 

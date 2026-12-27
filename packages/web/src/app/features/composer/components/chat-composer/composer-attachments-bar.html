@@ -48,7 +48,8 @@
   @if (liveSelection(); as sel) {
     <li
       class="chip chip-live-selection"
-      [title]="sel.relativePath + ' (' + formatSelectionSpan(sel) + ') — Click to pin, or send directly to include'"
+      [class.merge]="isSelectionMerge()"
+      [title]="selectionTooltip(sel)"
     >
       <button
         type="button"
@@ -69,7 +70,7 @@
           <path d="M6 10v3a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-3" />
         </svg>
         <span class="chip-name">{{ formatSelectionPath(sel) }}</span>
-        <span class="chip-live-span">{{ formatSelectionSpan(sel) }}</span>
+        <span class="chip-live-span">{{ selectionActionLabel(sel) }}</span>
       </button>
       <button
         type="button"

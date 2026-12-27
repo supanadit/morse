@@ -25,6 +25,7 @@ import { formatBytes } from '@shared/utils/file-tree';
 import {
   noteFirstLineLabel,
   pinRangeLabel,
+  planPinMerge,
   type CodeRangePin,
   type PinRangeRequest,
 } from '@features/workspace/utils/pin';
@@ -136,6 +137,25 @@ export class FilePreview {
       this.tab().path,
     ),
   );
+  protected readonly pendingMergePlan = computed(() => {
+    const req = this.pendingPin();
+    if (!req) return null;
+    return planPinMerge(this.pins(), req, this.tab().content);
+  });
+  protected readonly pendingPinTooltip = computed(() => {
+    const plan = this.pendingMergePlan();
+    if (!plan) return '';
+    if (plan.kind === 'covered') {
+      return 'Selected range is already inside an existing pin';
+    }
+    if (plan.kind === 'merge') {
+      const label = pinRangeLabel(plan.merged);
+      const count = plan.colliding.length;
+      const suffix = plan.note ? ' (existing notes preserved)' : '';
+      return `Merge with ${count} overlapping ${count === 1 ? 'pin' : 'pins'} into ${label}${suffix}`;
+    }
+    return 'Highlight & attach selected lines to chat';
+  });
   protected readonly hasSecondaryMeta = computed(
     () =>
       this.diffable() ||
@@ -164,6 +184,9 @@ export class FilePreview {
             this.tab().cwd,
             this.tab().path,
             req,
+            this.mode() === 'file'
+              ? { sourceText: this.tab().content }
+              : undefined,
           );
         });
         ref.instance.noteEdited.subscribe(({ id, note }) => {
@@ -218,12 +241,14 @@ export class FilePreview {
 
   protected pinPending(): void {
     const req = this.pendingPin();
-    if (!req) return;
+    const plan = this.pendingMergePlan();
+    if (!req || !plan || plan.kind === 'covered') return;
     this.codePins.addPin(
       this.tab().sessionId,
       this.tab().cwd,
       this.tab().path,
       req,
+      { sourceText: this.tab().content },
     );
     this.pendingPin.set(null);
     this.viewerRef?.instance.clearSelection();

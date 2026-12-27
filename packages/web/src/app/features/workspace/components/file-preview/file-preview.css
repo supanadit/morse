@@ -131,10 +131,23 @@
   cursor: pointer;
 }
 
-.fp-pin-btn:hover,
+.fp-pin-btn:not(:disabled):hover,
 .fp-range-btn:hover,
 .fp-range-btn.open {
   filter: brightness(1.1);
+}
+
+.fp-pin-btn.merge {
+  border-color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  color: var(--warning);
+}
+
+.fp-pin-btn.covered {
+  border-color: var(--border-subtle);
+  background: var(--surface-hover);
+  color: var(--text-muted);
+  cursor: default;
 }
 
 .fp-pins-wrap {
