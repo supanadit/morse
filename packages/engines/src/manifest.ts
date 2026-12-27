@@ -3,6 +3,7 @@ import { EngineAntigravity } from './acp/antigravity.js';
 import { EngineClaude } from './acp/claude.js';
 import { EngineCodex } from './acp/codex.js';
 import { EngineCommandCode } from './acp/command-code.js';
+import { EngineCopilot } from './acp/copilot.js';
 import { EngineOmp } from './acp/omp.js';
 import { EngineOpenCode } from './acp/opencode.js';
 import { EnginePi } from './acp/pi.js';
@@ -26,6 +27,7 @@ export const DEFAULT_ENGINE_MANIFEST: readonly EngineManifestEntry[] = [
   { id: 'command-code', create: (options) => new EngineCommandCode(options) },
   { id: 'codex', create: (options) => new EngineCodex(options) },
   { id: 'claude', create: (options) => new EngineClaude(options) },
+  { id: 'copilot', create: (options) => new EngineCopilot(options) },
 ];
 
 /**

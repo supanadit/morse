@@ -18,7 +18,7 @@ let cachedWindowsRegistryEnv: Map<string, string> | undefined;
 
 /**
  * Builds the environment passed to spawned ACP CLI engines (`pi-acp`,
- * `opencode`, `agy`, `omp`, `command-code`, `codex-acp`, `claude-agent-acp`).
+ * `opencode`, `agy`, `omp`, `command-code`, `codex-acp`, `claude-agent-acp`, `copilot`).
  *
  * VS Code / Electron's Extension Host intentionally strips variables such as
  * `NODE_OPTIONS` (e.g. `--use-system-ca`) from `process.env` and injects

@@ -17,6 +17,7 @@ import {
   EngineClaude,
   EngineCodex,
   EngineCommandCode,
+  EngineCopilot,
   EngineOmp,
   EngineOpenCode,
   EnginePi,
@@ -182,6 +183,7 @@ describe('CliEngineDiscoveryBatch', () => {
       ['command-code', false],
       ['codex', false],
       ['claude', false],
+      ['copilot', false],
     ]);
     expect(all[0]?.executablePath).toBe(opencodePath);
 
@@ -193,6 +195,7 @@ describe('CliEngineDiscoveryBatch', () => {
       'command-code',
       'codex',
       'claude',
+      'copilot',
     ]);
 
     const available = await discovery.availables();
@@ -207,6 +210,7 @@ describe('CliEngineDiscoveryBatch', () => {
       'command-code',
       'codex',
       'claude',
+      'copilot',
     ]);
   });
 
@@ -234,6 +238,7 @@ describe('CliEngineDiscoveryBatch', () => {
     const customCommandCode = await createExecutable(dir, 'custom-command-code');
     const customCodex = await createExecutable(dir, 'custom-codex-acp');
     const customClaude = await createExecutable(dir, 'custom-claude-agent-acp');
+    const customCopilot = await createExecutable(dir, 'custom-copilot');
 
     const discovery = new CliEngineDiscoveryBatch({
       env: {
@@ -245,6 +250,7 @@ describe('CliEngineDiscoveryBatch', () => {
         BINARY_PATH_ACP_COMMAND_CODE: customCommandCode,
         BINARY_PATH_ACP_CODEX: customCodex,
         BINARY_PATH_ACP_CLAUDE: customClaude,
+        BINARY_PATH_ACP_COPILOT: customCopilot,
       },
       includeCommonDirs: false,
     });
@@ -258,6 +264,7 @@ describe('CliEngineDiscoveryBatch', () => {
       ['command-code', customCommandCode],
       ['codex', customCodex],
       ['claude', customClaude],
+      ['copilot', customCopilot],
     ]);
   });
 
@@ -302,7 +309,7 @@ describe('CliEngineDiscoveryBatch', () => {
   });
 
   it('uses Engine subclasses for default engines and registry', () => {
-    expect(DEFAULT_CLI_ENGINES).toHaveLength(7);
+    expect(DEFAULT_CLI_ENGINES).toHaveLength(8);
     for (const engine of DEFAULT_CLI_ENGINES) {
       expect(engine).toBeInstanceOf(Engine);
     }
@@ -314,6 +321,7 @@ describe('CliEngineDiscoveryBatch', () => {
       'command-code',
       'codex',
       'claude',
+      'copilot',
     ]);
 
     const registry = createDefaultEngines();
@@ -324,6 +332,7 @@ describe('CliEngineDiscoveryBatch', () => {
     const commandCode = registry.create('command-code');
     const codex = registry.create('codex');
     const claude = registry.create('claude');
+    const copilot = registry.create('copilot');
 
     expect(opencode).toBeInstanceOf(EngineOpenCode);
     expect(agy).toBeInstanceOf(EngineAntigravity);
@@ -332,6 +341,7 @@ describe('CliEngineDiscoveryBatch', () => {
     expect(commandCode).toBeInstanceOf(EngineCommandCode);
     expect(codex).toBeInstanceOf(EngineCodex);
     expect(claude).toBeInstanceOf(EngineClaude);
+    expect(copilot).toBeInstanceOf(EngineCopilot);
 
     expect(omp.command).toBe('omp');
     expect(omp.args).toEqual(['acp']);
@@ -339,6 +349,8 @@ describe('CliEngineDiscoveryBatch', () => {
     expect(codex.args).toBeUndefined();
     expect(claude.command).toBe('claude-agent-acp');
     expect(claude.args).toBeUndefined();
+    expect(copilot.command).toBe('copilot');
+    expect(copilot.args).toEqual(['--acp']);
 
     expect(opencode.capabilities.messageFork).toBe(true);
     expect(opencode.capabilities.messageEdit).toBe(true);
@@ -389,6 +401,22 @@ describe('CliEngineDiscoveryBatch', () => {
       ['interactive', 'claude'],
       ['mcp', 'claude'],
       ['login', 'claude'],
+    ]);
+    expect(copilot.capabilities.modes).toBe(true);
+    expect(copilot.capabilities.models).toBe(true);
+    expect(copilot.capabilities.resume).toBe(true);
+    expect(copilot.capabilities.messageFork).toBe(false);
+    expect(copilot.capabilities.messageEdit).toBe(false);
+    expect(copilot.capabilities.tui).toBe(true);
+    expect(copilot.capabilities.promptMedia).toEqual({
+      image: true,
+      audio: false,
+      video: false,
+    });
+    expect(copilot.getTuiActions?.().map((a) => [a.id, a.command])).toEqual([
+      ['interactive', 'copilot'],
+      ['login', 'copilot'],
+      ['mcp', 'copilot'],
     ]);
   });
 });

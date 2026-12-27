@@ -91,6 +91,7 @@ Currently supported engines:
 | Command Code | `command-code` | `command-code acp` | Built into the `command-code` CLI |
 | Codex | `codex` | `codex-acp` | Requires `@agentclientprotocol/codex-acp` + `codex` CLI |
 | Claude Code | `claude` | `claude-agent-acp` | Requires `@agentclientprotocol/claude-agent-acp` + `claude` CLI |
+| GitHub Copilot | `copilot` | `copilot --acp` | Built into the `copilot` CLI |
 
 ### Extra Setup for Engines That Need an ACP Bridge
 
@@ -118,6 +119,7 @@ If a binary lives outside your `PATH` (Morse also probes common locations such a
 - `BINARY_PATH_ACP_COMMAND_CODE`
 - `BINARY_PATH_ACP_CODEX`
 - `BINARY_PATH_ACP_CLAUDE`
+- `BINARY_PATH_ACP_COPILOT`
 
 ## Highlights
 
@@ -207,7 +209,7 @@ Extension commands:
 
 Configuration:
 
-- `morse.engine` — preferred default coding engine (`""`, `"opencode"`, `"agy"`, `"pi"`, `"omp"`, `"command-code"`, `"codex"`, `"claude"`). Leave empty to auto-select the first available engine.
+- `morse.engine` — preferred default coding engine (`""`, `"opencode"`, `"agy"`, `"pi"`, `"omp"`, `"command-code"`, `"codex"`, `"claude"`, `"copilot"`). Leave empty to auto-select the first available engine.
 
 ## Engineering Workflow
 

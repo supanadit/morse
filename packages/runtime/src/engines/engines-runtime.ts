@@ -24,6 +24,8 @@ import {
 const ENGINE_ID_ALIASES: Record<string, string> = {
   antigravity: 'agy',
   'claude-code': 'claude',
+  'copilot-cli': 'copilot',
+  'github-copilot': 'copilot',
 };
 
 export interface EnginesRuntimeOptions {

@@ -1,7 +1,7 @@
 {
   "name": "morse",
   "displayName": "Morse",
-  "description": "Agent-agnostic GUI for coding agents (OpenCode, Antigravity, Pi, Oh My Pi, Command Code, Codex, Claude Code) — chat inside VS Code, VSCodium, or Antigravity IDE.",
+  "description": "Agent-agnostic GUI for coding agents (OpenCode, Antigravity, Pi, Oh My Pi, Command Code, Codex, Claude Code, GitHub Copilot) — chat inside VS Code, VSCodium, or Antigravity IDE.",
   "version": "1.0.0",
   "publisher": "supanadit",
   "author": "Supan Adit Pratama",
@@ -34,6 +34,8 @@
     "codex",
     "claude",
     "claude-code",
+    "copilot",
+    "github-copilot",
     "agent",
     "acp",
     "chat",
@@ -150,7 +152,8 @@
             "omp",
             "command-code",
             "codex",
-            "claude"
+            "claude",
+            "copilot"
           ],
           "enumDescriptions": [
             "Auto-select first available engine",
@@ -160,7 +163,8 @@
             "Oh My Pi",
             "Command Code",
             "Codex",
-            "Claude Code"
+            "Claude Code",
+            "GitHub Copilot"
           ],
           "default": "",
           "markdownDescription": "Preferred default coding engine for new Morse sessions. Leave empty to pick the first available engine."
