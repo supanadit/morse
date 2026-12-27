@@ -103,7 +103,7 @@ export class TurnTrace {
     if (thoughts > 0) {
       parts.push(`${thoughts} ${thoughts === 1 ? 'thought' : 'thoughts'}`);
     }
-    const totalMs = this.totalToolDurationMs();
+    const totalMs = this.totalDurationMs();
     const prefix =
       totalMs > 0
         ? this.overallStatus() === 'running'
@@ -171,23 +171,59 @@ export class TurnTrace {
       : '';
   }
 
-  private totalToolDurationMs(): number {
-    let sum = 0;
+  private totalDurationMs(): number {
+    const intervals: Array<[number, number]> = [];
+    let unanchoredMs = 0;
+    let nowMs: number | undefined;
+    const isStreaming = this.streaming();
+
     for (const step of this.resolvedSteps()) {
-      if (step.kind !== 'tool') continue;
       if (
-        this.streaming() &&
+        isStreaming &&
         step.status === 'running' &&
         step.startedAt !== undefined
       ) {
-        this.tick();
-        sum += Math.max(0, Date.now() - step.startedAt);
-      } else if (step.durationMs !== undefined) {
-        sum += step.durationMs;
+        if (nowMs === undefined) {
+          this.tick();
+          nowMs = Date.now();
+        }
+        const end = Math.max(step.startedAt, nowMs);
+        if (end > step.startedAt) {
+          intervals.push([step.startedAt, end]);
+        }
+      } else if (step.durationMs !== undefined && step.durationMs > 0) {
+        if (step.startedAt !== undefined) {
+          intervals.push([step.startedAt, step.startedAt + step.durationMs]);
+        } else {
+          unanchoredMs += step.durationMs;
+        }
       }
     }
-    return sum;
+
+    return mergeIntervalsDuration(intervals) + unanchoredMs;
   }
+}
+
+function mergeIntervalsDuration(intervals: Array<[number, number]>): number {
+  if (intervals.length === 0) {
+    return 0;
+  }
+  intervals.sort((a, b) => a[0] - b[0]);
+  let total = 0;
+  let [curStart, curEnd] = intervals[0]!;
+  for (let i = 1; i < intervals.length; i += 1) {
+    const [start, end] = intervals[i]!;
+    if (start <= curEnd) {
+      if (end > curEnd) {
+        curEnd = end;
+      }
+    } else {
+      total += curEnd - curStart;
+      curStart = start;
+      curEnd = end;
+    }
+  }
+  return total + (curEnd - curStart);
 }
 
 function formatDuration(ms: number): string {

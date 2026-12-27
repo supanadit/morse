@@ -179,4 +179,86 @@ describe('TurnTrace', () => {
 
     expect(el.querySelector('.row-meta')?.textContent?.trim()).toBe('620ms');
   });
+
+  it('merges tool and thought wall-clock intervals without double-counting overlap', () => {
+    const fixture = TestBed.createComponent(TestHost);
+    const host = fixture.componentInstance;
+    host.streaming.set(false);
+    host.steps.set([
+      {
+        id: 'th1',
+        kind: 'thought',
+        title: 'Thinking',
+        preview: 'Planning...',
+        status: 'completed',
+        startedAt: 1000,
+        durationMs: 400,
+      },
+      {
+        id: 't1',
+        kind: 'tool',
+        title: 'Run',
+        preview: 'cmd-1',
+        status: 'completed',
+        startedAt: 1400,
+        durationMs: 500,
+      },
+      {
+        id: 't2',
+        kind: 'tool',
+        title: 'Run',
+        preview: 'cmd-2',
+        status: 'completed',
+        startedAt: 1500,
+        durationMs: 300,
+      },
+      {
+        id: 't3',
+        kind: 'tool',
+        title: 'Read',
+        preview: 'file.ts',
+        status: 'completed',
+        startedAt: 2200,
+        durationMs: 100,
+      },
+    ]);
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    // [1000, 1400] + [1400, 1900] (covers [1500, 1800]) + [2200, 2300] = 900 + 100 = 1.0s
+    expect(el.querySelector('.summary-text')?.textContent?.trim()).toBe(
+      'Worked for 1.0s · 3 actions · 1 thought',
+    );
+  });
+
+  it('adds durationMs for steps missing startedAt alongside merged intervals', () => {
+    const fixture = TestBed.createComponent(TestHost);
+    const host = fixture.componentInstance;
+    host.streaming.set(false);
+    host.steps.set([
+      {
+        id: 'th1',
+        kind: 'thought',
+        title: 'Thinking',
+        preview: 'Planning...',
+        status: 'completed',
+        startedAt: 1000,
+        durationMs: 250,
+      },
+      {
+        id: 't1',
+        kind: 'tool',
+        title: 'Read',
+        preview: 'a.ts',
+        status: 'completed',
+        durationMs: 150,
+      },
+    ]);
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('.summary-text')?.textContent?.trim()).toBe(
+      'Worked for 400ms · 1 action · 1 thought',
+    );
+  });
 });
