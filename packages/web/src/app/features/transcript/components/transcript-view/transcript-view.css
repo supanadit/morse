@@ -271,7 +271,14 @@
   transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
 }
 
-.message-copy-btn:hover,
+@media (hover: hover) {
+  .message-copy-btn:hover {
+    opacity: 1;
+    background: var(--surface-hover);
+    color: var(--text-primary);
+  }
+}
+
 .message-copy-btn.copied {
   opacity: 1;
   background: var(--surface-hover);
@@ -324,6 +331,41 @@
   text-align: center;
   font-size: 13px;
   color: var(--text-muted);
+}
+
+@media (max-width: 680px) {
+  .message-footer {
+    align-items: center;
+    gap: 6px;
+    font-size: 10.5px;
+  }
+
+  .message-meta-info {
+    flex: 1;
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+  }
+
+  .message-meta-info > span {
+    white-space: nowrap;
+  }
+
+  .message-meta-info > .footer-model {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .footer-sep {
+    display: none;
+  }
+
+  .message-copy-btn {
+    flex-shrink: 0;
+    padding: 2px 4px;
+    font-size: 10.5px;
+  }
 }
 
 @keyframes pulse {
