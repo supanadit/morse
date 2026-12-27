@@ -1,0 +1,36 @@
+<div class="pane-root">
+  @if (connectionState() === 'disconnected' && session().status === 'running') {
+    <div class="pane-banner warning" role="status">
+      <span>Terminal stream disconnected. The shell is still running on the server.</span>
+      <button type="button" class="pane-banner-btn" (click)="reconnect()">
+        Reconnect
+      </button>
+    </div>
+  }
+
+  <div #terminalHost class="pane-host"></div>
+
+  @if (session().status === 'exited') {
+    <div class="pane-banner exited" role="status">
+      <span>
+        Process exited{{ session().exitCode !== null ? ' (code ' + session().exitCode + ')' : '' }}
+      </span>
+      <div class="pane-banner-actions">
+        <button
+          type="button"
+          class="pane-banner-btn"
+          (click)="restartRequest.emit()"
+        >
+          Restart
+        </button>
+        <button
+          type="button"
+          class="pane-banner-btn subtle"
+          (click)="closeRequest.emit()"
+        >
+          Close
+        </button>
+      </div>
+    </div>
+  }
+</div>

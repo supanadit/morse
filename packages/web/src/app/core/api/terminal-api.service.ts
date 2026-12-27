@@ -2,6 +2,8 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type {
   CreateTerminalRequest,
+  TerminalCapabilities,
+  TerminalKind,
   TerminalSessionInfo,
   TerminalStreamEvent,
 } from '@morse/protocol';
@@ -25,9 +27,43 @@ export class TerminalApiService {
     });
   }
 
-  createTerminal(request: CreateTerminalRequest): Promise<TerminalSessionInfo> {
+  getCapabilities(): Promise<TerminalCapabilities> {
+    return firstValueFrom(
+      this.http.get<TerminalCapabilities>('/api/terminals/capabilities'),
+    );
+  }
+
+  listTerminals(kind: TerminalKind = 'shell'): Promise<TerminalSessionInfo[]> {
+    return firstValueFrom(
+      this.http.get<TerminalSessionInfo[]>('/api/terminals', {
+        params: { kind },
+      }),
+    );
+  }
+
+  createTerminal(
+    request: CreateTerminalRequest = {},
+  ): Promise<TerminalSessionInfo> {
     return firstValueFrom(
       this.http.post<TerminalSessionInfo>('/api/terminals', request),
+    );
+  }
+
+  renameTerminal(id: string, title: string): Promise<TerminalSessionInfo> {
+    return firstValueFrom(
+      this.http.patch<TerminalSessionInfo>(`/api/terminals/${id}`, { title }),
+    );
+  }
+
+  restartTerminal(id: string): Promise<TerminalSessionInfo> {
+    return firstValueFrom(
+      this.http.post<TerminalSessionInfo>(`/api/terminals/${id}/restart`, {}),
+    );
+  }
+
+  clearTerminal(id: string): Promise<void> {
+    return firstValueFrom(
+      this.http.post<void>(`/api/terminals/${id}/clear`, {}),
     );
   }
 

@@ -48,6 +48,8 @@ import {
   type AnnotationTarget,
 } from '@features/workspace/components/pin-annotation/pin-annotation';
 import { TuiModal } from '@features/terminal/components/tui-modal/tui-modal';
+import { TerminalDrawer } from '@features/terminal/components/terminal-drawer/terminal-drawer';
+import { TerminalWorkbenchService } from '@features/terminal/services/terminal-workbench.service';
 import {
   InteractionCard,
   type InteractionSubmitEvent,
@@ -192,6 +194,7 @@ export type OpenTab = SessionTabItem;
     CommandPalette,
     FindInFilesModal,
     TuiModal,
+    TerminalDrawer,
     InteractionCard,
     ProjectPicker,
     NotificationToast,
@@ -208,6 +211,7 @@ export class App implements OnInit, OnDestroy {
   private readonly sessionStore = inject(SessionStore);
   private readonly engineCatalog = inject(EngineCatalogService);
   private readonly terminalApi = inject(TerminalApiService);
+  protected readonly terminalWorkbench = inject(TerminalWorkbenchService);
   private readonly vscode = inject(VsCodeBridgeService);
   private readonly shortcuts = inject(ShortcutService);
   protected readonly notifications = inject(NotificationService);
@@ -287,6 +291,11 @@ export class App implements OnInit, OnDestroy {
             ? this.closeFindInFiles()
             : this.openFindInFiles(),
         () => this.showWebChrome() && Boolean(this.activeWorkspaceCwd()),
+      ),
+      this.shortcuts.bind(
+        'terminal.toggle',
+        () => this.toggleTerminal(),
+        () => this.showWebChrome() && this.terminalAvailable(),
       ),
       this.shortcuts.bind('session.new', () => this.openProjectPicker()),
       this.shortcuts.bind('session.search', () => this.focusSearch()),
@@ -458,6 +467,9 @@ export class App implements OnInit, OnDestroy {
         gitLogOpen: this.layout.gitLogOpen(),
         gitDrawerTab: this.layout.gitDrawerTab(),
         gitLogHeight: this.layout.gitLogHeight(),
+        terminalOpen: this.layout.terminalOpen(),
+        terminalHeight: this.layout.terminalHeight(),
+        activeTerminalId: this.terminalWorkbench.activeTerminalId(),
         tabStates: this.uiState.tabStates(),
       };
       untracked(() => this.uiState.scheduleSave(snapshot));
@@ -629,6 +641,13 @@ export class App implements OnInit, OnDestroy {
   protected readonly gitLogHeight = this.layout.gitLogHeight;
   protected readonly gitLogMaximized = this.layout.gitLogMaximized;
   protected readonly resizingGitLog = this.layout.resizingGitLog;
+  protected readonly terminalOpen = this.layout.terminalOpen;
+  protected readonly terminalHeight = this.layout.terminalHeight;
+  protected readonly terminalMaximized = this.layout.terminalMaximized;
+  protected readonly resizingTerminal = this.layout.resizingTerminal;
+  protected readonly terminalAvailable = this.terminalWorkbench.available;
+  protected readonly terminalRunningCount = this.terminalWorkbench.runningCount;
+  protected readonly terminalTotalCount = this.terminalWorkbench.totalCount;
   protected readonly engines = this.engineCatalog.engines;
   protected readonly loadingEngines = this.engineCatalog.loadingEngines;
   protected readonly loadingModels = this.engineCatalog.loadingModels;
@@ -1047,6 +1066,10 @@ export class App implements OnInit, OnDestroy {
       gitLogOpen: this.gitLogOpen(),
       toggleGitLog: () => this.toggleGitLog(),
       openGitWorktrees: () => this.openGitDrawerTab('worktrees'),
+      terminalAvailable: this.terminalAvailable(),
+      terminalOpen: this.terminalOpen(),
+      toggleTerminal: () => this.toggleTerminal(),
+      newTerminal: () => this.openNewTerminal(),
       openPromptManager: () => this.openPromptManager(),
       reconciling: this.reconciling(),
       reconcileSessions: () => void this.onReconcileSessions(),
@@ -1126,6 +1149,9 @@ export class App implements OnInit, OnDestroy {
       onGlobalEvent: (event) => this.sessionStore.handleGlobalSessionEvent(event),
       onGlobalReconnect: () => {
         void this.sessionStore.loadSessions();
+        if (this.showWebChrome()) {
+          void this.terminalWorkbench.refresh();
+        }
         const activeId = this.activeRealSessionId();
         if (activeId) {
           void this.onSelectSession(activeId, true);
@@ -1204,6 +1230,14 @@ export class App implements OnInit, OnDestroy {
       } else {
         const persisted = await this.uiState.load();
         await this.restorePersistedTabs(persisted);
+        if (this.showWebChrome()) {
+          await this.terminalWorkbench.load(persisted?.activeTerminalId);
+          if (this.terminalOpen() && this.terminalAvailable()) {
+            void this.terminalWorkbench.ensureAtLeastOne(
+              this.activeWorkspaceCwd(),
+            );
+          }
+        }
       }
     } finally {
       this.initializing.set(false);
@@ -1333,6 +1367,40 @@ export class App implements OnInit, OnDestroy {
 
   protected resetGitLogHeight(): void {
     this.layout.resetGitLogHeight();
+  }
+
+  protected toggleTerminal(): void {
+    if (!this.showWebChrome() || !this.terminalAvailable()) return;
+    const opened = this.layout.toggleTerminal();
+    if (opened) {
+      void this.terminalWorkbench.ensureAtLeastOne(this.activeWorkspaceCwd());
+    }
+  }
+
+  protected openNewTerminal(): void {
+    if (!this.showWebChrome() || !this.terminalAvailable()) return;
+    this.layout.openTerminal();
+    void this.terminalWorkbench.createTerminal({
+      cwd: this.activeWorkspaceCwd(),
+    });
+  }
+
+  protected closeTerminalDrawer(): void {
+    this.layout.closeTerminal();
+  }
+
+  protected toggleTerminalMaximized(): void {
+    this.layout.toggleTerminalMaximized();
+  }
+
+  protected onTerminalResizeStart(event: PointerEvent): void {
+    if (this.terminalMaximized()) return;
+    event.preventDefault();
+    this.layout.startTerminalResize(event.clientY);
+  }
+
+  protected resetTerminalHeight(): void {
+    this.layout.resetTerminalHeight();
   }
 
   protected onSidebarResizeMove(delta: PaneResizeDelta): void {

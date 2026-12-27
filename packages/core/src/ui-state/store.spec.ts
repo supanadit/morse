@@ -65,6 +65,9 @@ describe('FileUiStateStore', () => {
       gitLogOpen: true,
       gitDrawerTab: 'worktrees',
       gitLogHeight: 340,
+      terminalOpen: true,
+      terminalHeight: 320,
+      activeTerminalId: 'term-1',
       fileTabs: [
         {
           id: 'mention:s1:packages/web/src/app/app.ts',
@@ -94,6 +97,9 @@ describe('FileUiStateStore', () => {
     expect(readBack?.promptTabs['prompt:new']?.draft.body).toBe('Hello {{name}}');
     expect(readBack?.fileTabs).toHaveLength(1);
     expect(readBack?.fileTabs?.[0]?.mode).toBe('unified');
+    expect(readBack?.terminalOpen).toBe(true);
+    expect(readBack?.terminalHeight).toBe(320);
+    expect(readBack?.activeTerminalId).toBe('term-1');
     expect(readBack?.tabStates['s1']).toEqual({
       rightPanel: 'files',
       gitLogOpen: true,

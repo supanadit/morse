@@ -23,6 +23,7 @@
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts"
   },
   "dependencies": {
+    "@lydell/node-pty": "1.2.0-beta.19",
     "@morse/core": "*",
     "@morse/engines": "*",
     "@morse/protocol": "*",

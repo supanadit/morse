@@ -1,6 +1,8 @@
 import { Injectable, type MessageEvent, type OnModuleDestroy } from '@nestjs/common';
 import type {
   CreateTerminalRequest,
+  TerminalCapabilities,
+  TerminalKind,
   TerminalSessionInfo,
 } from '@morse/protocol';
 import { TerminalsRuntime } from '@morse/runtime';
@@ -18,8 +20,28 @@ export class TerminalsService implements OnModuleDestroy {
     });
   }
 
+  capabilities(): TerminalCapabilities {
+    return this.runtime.capabilities();
+  }
+
+  list(kind: TerminalKind = 'shell'): TerminalSessionInfo[] {
+    return this.runtime.list(kind);
+  }
+
   create(request: CreateTerminalRequest): TerminalSessionInfo {
     return wrapRuntimeSync(() => this.runtime.create(request));
+  }
+
+  rename(id: string, title: string): TerminalSessionInfo {
+    return wrapRuntimeSync(() => this.runtime.rename(id, title));
+  }
+
+  restart(id: string): TerminalSessionInfo {
+    return wrapRuntimeSync(() => this.runtime.restart(id));
+  }
+
+  clear(id: string): void {
+    wrapRuntimeSync(() => this.runtime.clear(id));
   }
 
   write(id: string, data: string): void {

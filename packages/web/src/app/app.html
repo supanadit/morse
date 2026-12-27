@@ -280,6 +280,7 @@
     </div>
   }
 
+  <div class="workbench-body">
   <div class="shell">
     @if (showWebChrome() && !isEmbeddedTab()) {
       <app-activity-rail
@@ -769,9 +770,59 @@
     </section>
   }
 
+  @if (showWebChrome() && terminalOpen()) {
+    <section
+      class="bottom-drawer"
+      [class.maximized]="terminalMaximized()"
+      [class.resizing]="resizingTerminal()"
+      [style.height.px]="terminalMaximized() ? null : terminalHeight()"
+      aria-label="Terminal panel"
+    >
+      @if (!terminalMaximized()) {
+        <div
+          class="bottom-resize-handle"
+          title="Drag to resize Terminal · Double-click to reset"
+          appPaneResize
+          (resizeStart)="onTerminalResizeStart($event)"
+          (resizeDelta)="onSidebarResizeMove($event)"
+          (resizeEnd)="onSidebarResizeEnd()"
+          (resizeReset)="resetTerminalHeight()"
+        ></div>
+      }
+      @defer (when terminalOpen()) {
+        <app-terminal-drawer
+          [cwd]="activeWorkspaceCwd()"
+          [maximized]="terminalMaximized()"
+          (toggleMaximized)="toggleTerminalMaximized()"
+          (hideDrawer)="closeTerminalDrawer()"
+        />
+      } @placeholder {
+        <div class="bottom-drawer-loading">Loading Terminal…</div>
+      }
+    </section>
+  }
+  </div>
+
   @if (showWebChrome()) {
     <footer class="statusbar">
       <div class="status-left">
+        @if (terminalAvailable() || terminalTotalCount() > 0) {
+          <button
+            type="button"
+            class="status-toggle-btn"
+            [class.active]="terminalOpen()"
+            [attr.aria-pressed]="terminalOpen()"
+            title="Toggle Terminal (Ctrl+`)"
+            (click)="toggleTerminal()"
+          >
+            <span class="status-term-glyph" aria-hidden="true">&gt;_</span>
+            <span>Terminal</span>
+            @if (terminalRunningCount() > 0) {
+              <span class="status-count-badge">{{ terminalRunningCount() }}</span>
+            }
+          </button>
+          <span class="status-sep">·</span>
+        }
         @if (hasWorkspaceContext()) {
           <button
             type="button"

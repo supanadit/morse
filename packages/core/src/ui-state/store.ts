@@ -149,6 +149,14 @@ function sanitizeUiState(raw: unknown): WorkbenchUiState | null {
   const sidebarWidth = normalizeOptionalNumber(raw['sidebarWidth']);
   const rightPanelWidth = normalizeOptionalNumber(raw['rightPanelWidth']);
   const gitLogHeight = normalizeOptionalNumber(raw['gitLogHeight']);
+  const terminalHeight = normalizeOptionalNumber(raw['terminalHeight']);
+  const activeTerminalId =
+    typeof raw['activeTerminalId'] === 'string' &&
+    raw['activeTerminalId'].length > 0
+      ? raw['activeTerminalId']
+      : raw['activeTerminalId'] === null
+        ? null
+        : undefined;
 
   return {
     version: 1,
@@ -165,6 +173,11 @@ function sanitizeUiState(raw: unknown): WorkbenchUiState | null {
     gitLogOpen: Boolean(raw['gitLogOpen']),
     gitDrawerTab: normalizeDrawerTab(raw['gitDrawerTab']),
     ...(gitLogHeight !== undefined ? { gitLogHeight } : {}),
+    ...(typeof raw['terminalOpen'] === 'boolean'
+      ? { terminalOpen: raw['terminalOpen'] }
+      : {}),
+    ...(terminalHeight !== undefined ? { terminalHeight } : {}),
+    ...(activeTerminalId !== undefined ? { activeTerminalId } : {}),
     tabStates,
     ...(typeof raw['updatedAt'] === 'string' ? { updatedAt: raw['updatedAt'] } : {}),
   };

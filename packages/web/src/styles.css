@@ -790,7 +790,16 @@ app-root .workbench .sidebar-scrim.dragging-out {
   }
 }
 
-/* OpenIDEA-style bottom Git drawer (Log & Worktrees) */
+.workbench-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* OpenIDEA-style bottom drawer (Git Log/Worktrees & Terminal) */
 .bottom-drawer {
   position: relative;
   flex-shrink: 0;
@@ -803,8 +812,12 @@ app-root .workbench .sidebar-scrim.dragging-out {
 }
 
 .bottom-drawer.maximized {
-  flex: 1 1 70vh;
-  height: 70vh;
+  position: absolute;
+  inset: 0;
+  height: auto;
+  min-height: 0;
+  border-top: 0;
+  z-index: 45;
 }
 
 .bottom-resize-handle {

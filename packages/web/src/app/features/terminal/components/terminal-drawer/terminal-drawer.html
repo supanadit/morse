@@ -1,0 +1,236 @@
+<div class="term-drawer">
+  <header class="bottom-drawer-bar term-bar">
+    <div class="term-bar-left">
+      <span class="bottom-drawer-tab term-heading">Terminal</span>
+
+      <div class="term-tabs" role="tablist" aria-label="Open terminals">
+        @for (term of store.terminals(); track term.id) {
+          <div
+            class="term-tab"
+            role="tab"
+            tabindex="0"
+            [class.active]="term.id === store.activeTerminal()?.id"
+            [class.exited]="term.status === 'exited'"
+            [attr.aria-selected]="term.id === store.activeTerminal()?.id"
+            [title]="tabTooltip(term)"
+            (click)="selectTab(term)"
+            (keydown.enter)="selectTab(term)"
+            (dblclick)="beginRename(term, $event)"
+            (auxclick)="onTabAuxClick(term, $event)"
+          >
+            <span
+              class="term-dot"
+              [class.running]="term.status === 'running'"
+              [class.exited]="term.status === 'exited'"
+              aria-hidden="true"
+            ></span>
+            @if (editingId() === term.id) {
+              <input
+                #renameInput
+                class="term-rename-input"
+                type="text"
+                aria-label="Rename terminal"
+                [value]="term.title"
+                (click)="$event.stopPropagation()"
+                (dblclick)="$event.stopPropagation()"
+                (keydown)="onRenameKey(term, $event)"
+                (blur)="commitRename(term.id, $any($event.target).value)"
+              />
+            } @else {
+              <span class="term-tab-label">{{ term.title }}</span>
+            }
+            <button
+              type="button"
+              class="term-tab-close"
+              aria-label="Close terminal"
+              [title]="'Close ' + term.title"
+              (click)="closeTab(term, $event)"
+            >
+              ×
+            </button>
+          </div>
+        }
+      </div>
+
+      @if (store.available()) {
+        <div class="term-new-group">
+          <button
+            type="button"
+            class="bottom-drawer-btn term-add-btn"
+            title="New Tab"
+            aria-label="New Terminal Tab"
+            [disabled]="store.creating()"
+            (click)="newDefaultTerminal()"
+          >
+            +
+          </button>
+          @if (store.shells().length > 0) {
+            <div class="term-menu-anchor">
+              <button
+                type="button"
+                class="bottom-drawer-btn term-dropdown-btn"
+                title="Select shell profile"
+                aria-label="Select shell profile"
+                [attr.aria-expanded]="shellMenuOpen()"
+                (click)="toggleShellMenu($event)"
+              >
+                ▾
+              </button>
+              @if (shellMenuOpen()) {
+                <div class="term-menu" role="menu" aria-label="Shell profiles">
+                  @for (profile of store.shells(); track profile.id) {
+                    <button
+                      type="button"
+                      class="term-menu-item"
+                      role="menuitem"
+                      (click)="newShellTerminal(profile)"
+                    >
+                      <span>{{ profile.label }}</span>
+                      @if (profile.isDefault) {
+                        <span class="term-menu-badge">default</span>
+                      }
+                    </button>
+                  }
+                </div>
+              }
+            </div>
+          }
+        </div>
+      }
+    </div>
+
+    <div class="bottom-drawer-actions">
+      @if (store.terminals().length > 0) {
+        <div class="term-menu-anchor">
+          <button
+            type="button"
+            class="bottom-drawer-btn"
+            title="Terminal options"
+            aria-label="Terminal options"
+            [attr.aria-expanded]="moreMenuOpen()"
+            (click)="toggleMoreMenu($event)"
+          >
+            ⋮
+          </button>
+          @if (moreMenuOpen()) {
+            <div
+              class="term-menu align-right"
+              role="menu"
+              aria-label="Terminal actions"
+            >
+              <button
+                type="button"
+                class="term-menu-item"
+                role="menuitem"
+                (click)="clearActive()"
+              >
+                Clear terminal
+              </button>
+              <button
+                type="button"
+                class="term-menu-item"
+                role="menuitem"
+                (click)="restartActive()"
+              >
+                Restart shell
+              </button>
+              <button
+                type="button"
+                class="term-menu-item"
+                role="menuitem"
+                (click)="renameActive()"
+              >
+                Rename tab
+              </button>
+              <div class="term-menu-sep"></div>
+              <button
+                type="button"
+                class="term-menu-item danger"
+                role="menuitem"
+                (click)="closeAll()"
+              >
+                Close all terminals
+              </button>
+            </div>
+          }
+        </div>
+      }
+      <button
+        type="button"
+        class="bottom-drawer-btn"
+        [title]="maximized() ? 'Restore terminal height' : 'Maximize terminal panel'"
+        [attr.aria-label]="
+          maximized() ? 'Restore terminal height' : 'Maximize terminal panel'
+        "
+        (click)="toggleMaximized.emit()"
+      >
+        {{ maximized() ? '⤡' : '⤢' }}
+      </button>
+      <button
+        type="button"
+        class="bottom-drawer-btn"
+        title="Hide Terminal (running shells stay alive)"
+        aria-label="Hide Terminal panel"
+        (click)="hideDrawer.emit()"
+      >
+        —
+      </button>
+    </div>
+  </header>
+
+  @if (store.error(); as error) {
+    <div class="term-error" role="alert">
+      <span>{{ error }}</span>
+      <button
+        type="button"
+        class="term-error-close"
+        aria-label="Dismiss error"
+        (click)="store.error.set(null)"
+      >
+        ×
+      </button>
+    </div>
+  }
+
+  <div class="term-body">
+    @if (!store.loaded()) {
+      <div class="term-empty">Connecting to terminal daemon…</div>
+    } @else if (!store.available()) {
+      <div class="term-empty">
+        <p>Interactive terminal is unavailable on this host.</p>
+        <p class="term-empty-hint">
+          No prebuilt PTY binary was found for this platform/architecture.
+        </p>
+      </div>
+    } @else if (store.terminals().length === 0) {
+      <div class="term-empty">
+        <p>No active terminals.</p>
+        <button
+          type="button"
+          class="term-empty-btn"
+          [disabled]="store.creating()"
+          (click)="newDefaultTerminal()"
+        >
+          + New Terminal
+        </button>
+      </div>
+    } @else {
+      @for (term of store.terminals(); track term.id) {
+        <div
+          class="term-pane-slot"
+          [class.hidden]="term.id !== store.activeTerminal()?.id"
+        >
+          <app-terminal-pane
+            [session]="term"
+            [active]="term.id === store.activeTerminal()?.id"
+            [restartToken]="restartTokenFor(term.id)"
+            [clearToken]="clearTokenFor(term.id)"
+            (exited)="store.markExited(term.id, $event)"
+            (restartRequest)="store.restartTerminal(term.id)"
+            (closeRequest)="store.closeTerminal(term.id)"
+          />
+        </div>
+      }
+    }
+  </div>
+</div>

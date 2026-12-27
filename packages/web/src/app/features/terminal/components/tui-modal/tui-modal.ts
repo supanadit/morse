@@ -11,6 +11,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { FitAddon } from '@xterm/addon-fit';
+import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/xterm';
 import { TerminalApiService } from '@core/api/terminal-api.service';
 
@@ -88,11 +89,12 @@ export class TuiModal implements OnDestroy {
       window.matchMedia?.('(prefers-color-scheme: light)').matches === true;
 
     const terminal = new Terminal({
+      allowProposedApi: true,
       cursorBlink: true,
-      fontSize: 12.5,
-      lineHeight: 1.25,
+      fontSize: 12,
+      lineHeight: 1,
       fontFamily:
-        "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, monospace",
+        "'JetBrainsMono Nerd Font', 'JetBrainsMono Nerd Font Mono', 'JetBrainsMono NF', 'CaskaydiaCove Nerd Font', 'FiraCode Nerd Font', 'MesloLGS NF', 'Hack Nerd Font', 'JetBrains Mono', 'Symbols Nerd Font Mono', 'Symbols Nerd Font', 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
       theme: isLight
         ? {
             background: '#fafafa',
@@ -109,7 +111,10 @@ export class TuiModal implements OnDestroy {
       scrollback: 5000,
     });
     const fitAddon = new FitAddon();
+    const unicode11Addon = new Unicode11Addon();
     terminal.loadAddon(fitAddon);
+    terminal.loadAddon(unicode11Addon);
+    terminal.unicode.activeVersion = '11';
     terminal.open(container);
     fitAddon.fit();
     terminal.focus();

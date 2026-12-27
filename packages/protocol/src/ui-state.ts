@@ -96,6 +96,9 @@ export interface WorkbenchUiState {
   gitLogOpen: boolean;
   gitDrawerTab: UiStateGitDrawerTab;
   gitLogHeight?: number;
+  terminalOpen?: boolean;
+  terminalHeight?: number;
+  activeTerminalId?: string | null;
   tabStates: Record<string, TabUiLayoutState>;
   updatedAt?: string;
 }

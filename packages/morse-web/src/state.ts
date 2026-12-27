@@ -54,10 +54,24 @@ export function isPidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     return false;
   }
+  if (process.platform === 'linux') {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+      const rparen = stat.lastIndexOf(')');
+      if (rparen !== -1) {
+        const stateChar = stat.slice(rparen + 2, rparen + 3);
+        if (stateChar === 'Z' || stateChar === 'X') {
+          return false;
+        }
+      }
+    } catch {
+      // Ignore if /proc is unavailable.
+    }
+  }
+  return true;
 }
 
 export function readState(stateFile: string): ServerState | null {

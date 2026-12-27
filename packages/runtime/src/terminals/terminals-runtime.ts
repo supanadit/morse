@@ -1,208 +1,48 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { StringDecoder } from 'node:string_decoder';
+import { existsSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import type {
+  CreateShellTerminalRequest,
   CreateTerminalRequest,
+  CreateTuiTerminalRequest,
   EngineTuiAction,
+  TerminalCapabilities,
+  TerminalKind,
   TerminalSessionInfo,
   TerminalStreamEvent,
 } from '@morse/protocol';
 import type { EnginesRuntime } from '../engines/engines-runtime.js';
 import { BadRequestError, NotFoundError } from '../errors.js';
+import { killPtyTree } from './process-tree.js';
+import { ptyAvailable, spawnPty, type IPty, type PtySpawn } from './pty.js';
+import {
+  detectShellProfiles,
+  resolveShellSelection,
+} from './shell-profiles.js';
+import { TERMINAL_BUFFER_CHARS, trimTail } from './terminal-buffer.js';
 
-const MAX_BUFFER_CHARS = 128 * 1024;
-const EXIT_RETAIN_MS = 30_000;
+const EXIT_RETAIN_TUI_MS = 30_000;
 const DEFAULT_COLS = 100;
 const DEFAULT_ROWS = 30;
 const DEFAULT_INITIAL_INPUT_DELAY_MS = 800;
 
-/**
- * Pure Python 3 stdlib PTY bridge.
- *
- * Avoids native npm addons (`node-pty` / node-gyp / gcc) while still giving
- * full pseudo-terminal semantics (raw mode, ANSI colors, cursor addressing,
- * window resize via TIOCSWINSZ + SIGWINCH, and clean process-group teardown).
- *
- * Framing:
- *   parent -> bridge (stdin JSON lines):
- *     {"t":"i","d":"<utf8>"}             write input
- *     {"t":"r","c":<cols>,"r":<rows>}    resize PTY
- *     {"t":"k"}                          terminate child
- *   bridge -> parent (stdout JSON lines):
- *     {"t":"d","d":"<base64>"}           raw PTY output bytes
- *     {"t":"x","c":<exitCode>}           child exited
- */
-const PYTHON_PTY_BRIDGE = String.raw`
-import base64
-import errno
-import fcntl
-import json
-import os
-import pty
-import select
-import signal
-import struct
-import sys
-import termios
-
-def emit(obj):
-    sys.stdout.write(json.dumps(obj, separators=(",", ":")) + "\n")
-    sys.stdout.flush()
-
-def set_winsize(fd, cols, rows):
-    cols = max(1, int(cols))
-    rows = max(1, int(rows))
-    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-
-def main():
-    cols = int(sys.argv[1])
-    rows = int(sys.argv[2])
-    cwd = sys.argv[3]
-    cmd = sys.argv[4:]
-
-    pid, master_fd = pty.fork()
-    if pid == 0:
-        try:
-            if cwd:
-                os.chdir(cwd)
-            env = os.environ.copy()
-            env.setdefault("TERM", "xterm-256color")
-            env.setdefault("COLORTERM", "truecolor")
-            os.execvpe(cmd[0], cmd, env)
-        except Exception as err:
-            sys.stderr.write(f"Failed to exec {cmd[0]}: {err}\n")
-            sys.stderr.flush()
-            os._exit(127)
-
-    try:
-        set_winsize(master_fd, cols, rows)
-    except OSError:
-        pass
-
-    stdin_fd = sys.stdin.fileno()
-    in_buf = b""
-    exit_code = None
-
-    def kill_child():
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            try:
-                os.killpg(pid, sig)
-                break
-            except ProcessLookupError:
-                break
-            except PermissionError:
-                try:
-                    os.kill(pid, sig)
-                except ProcessLookupError:
-                    pass
-                break
-
-    def handle_signal(_signum, _frame):
-        kill_child()
-
-    signal.signal(signal.SIGTERM, handle_signal)
-    signal.signal(signal.SIGINT, handle_signal)
-
-    try:
-        while True:
-            rlist = [master_fd]
-            if stdin_fd is not None:
-                rlist.append(stdin_fd)
-            try:
-                ready, _, _ = select.select(rlist, [], [], 0.1)
-            except (InterruptedError, OSError):
-                ready = []
-
-            if master_fd in ready:
-                try:
-                    chunk = os.read(master_fd, 4096)
-                except OSError as err:
-                    if err.errno == errno.EIO:
-                        break
-                    raise
-                if not chunk:
-                    break
-                emit({"t": "d", "d": base64.b64encode(chunk).decode("ascii")})
-
-            if stdin_fd is not None and stdin_fd in ready:
-                try:
-                    raw = os.read(stdin_fd, 4096)
-                except OSError:
-                    raw = b""
-                if not raw:
-                    stdin_fd = None
-                    kill_child()
-                    continue
-                in_buf += raw
-                while b"\n" in in_buf:
-                    line, in_buf = in_buf.split(b"\n", 1)
-                    if not line:
-                        continue
-                    try:
-                        msg = json.loads(line.decode("utf-8"))
-                    except Exception:
-                        continue
-                    kind = msg.get("t")
-                    if kind == "i":
-                        data = msg.get("d", "")
-                        if isinstance(data, str) and data:
-                            os.write(master_fd, data.encode("utf-8"))
-                    elif kind == "r":
-                        try:
-                            set_winsize(master_fd, msg.get("c", cols), msg.get("r", rows))
-                            os.killpg(pid, signal.SIGWINCH)
-                        except OSError:
-                            pass
-                    elif kind == "k":
-                        kill_child()
-
-            wpid, status = os.waitpid(pid, os.WNOHANG)
-            if wpid == pid:
-                if os.WIFEXITED(status):
-                    exit_code = os.WEXITSTATUS(status)
-                elif os.WIFSIGNALED(status):
-                    exit_code = 128 + os.WTERMSIG(status)
-                # Drain any remaining bytes on the master fd
-                while True:
-                    try:
-                        r, _, _ = select.select([master_fd], [], [], 0.02)
-                        if not r:
-                            break
-                        chunk = os.read(master_fd, 4096)
-                        if not chunk:
-                            break
-                        emit({"t": "d", "d": base64.b64encode(chunk).decode("ascii")})
-                    except OSError:
-                        break
-                break
-    finally:
-        try:
-            os.close(master_fd)
-        except OSError:
-            pass
-        if exit_code is None:
-            try:
-                _, status = os.waitpid(pid, 0)
-                if os.WIFEXITED(status):
-                    exit_code = os.WEXITSTATUS(status)
-                elif os.WIFSIGNALED(status):
-                    exit_code = 128 + os.WTERMSIG(status)
-            except ChildProcessError:
-                exit_code = 0
-        emit({"t": "x", "c": exit_code if exit_code is not None else 0})
-
-if __name__ == "__main__":
-    main()
-`;
+const STRIPPED_MORSE_ENV_KEYS = [
+  'MORSE_PORT',
+  'MORSE_HOST',
+  'MORSE_INSTANCE',
+  'MORSE_UI_DIR',
+  'NODE_CHANNEL_FD',
+  'NODE_CHANNEL_SERIALIZATION_MODE',
+];
 
 interface ManagedTerminal {
   info: TerminalSessionInfo;
-  process: ChildProcessWithoutNullStreams;
-  decoder: StringDecoder;
+  command: string;
+  args: string[];
+  pty?: IPty;
   listeners: Set<(event: TerminalStreamEvent) => void>;
   buffer: string;
-  stdoutRemainder: string;
-  exited: boolean;
+  generation: number;
   exitEvent?: { type: 'exit'; exitCode: number | null; signal?: string };
   initialInput?: string;
   initialInputDelayMs: number;
@@ -214,42 +54,163 @@ interface ManagedTerminal {
 export interface TerminalsRuntimeOptions {
   engines: EnginesRuntime;
   defaultCwd?: () => string;
-  pythonBinary?: string;
   env?: () => NodeJS.ProcessEnv | undefined;
+  spawnPty?: PtySpawn;
+  ptyAvailable?: boolean;
+}
+
+export function buildTerminalEnv(
+  base: NodeJS.ProcessEnv = process.env,
+  extra?: NodeJS.ProcessEnv,
+): Record<string, string> {
+  const merged: Record<string, string> = {};
+  for (const [key, value] of Object.entries(base)) {
+    if (value !== undefined && !STRIPPED_MORSE_ENV_KEYS.includes(key)) {
+      merged[key] = value;
+    }
+  }
+  if (extra) {
+    for (const [key, value] of Object.entries(extra)) {
+      if (value !== undefined) {
+        merged[key] = value;
+      }
+    }
+  }
+  merged['TERM'] = 'xterm-256color';
+  merged['COLORTERM'] = 'truecolor';
+  return merged;
+}
+
+function isTuiRequest(
+  request: CreateTerminalRequest,
+): request is CreateTuiTerminalRequest {
+  if (!request || typeof request !== 'object') return false;
+  if (request.kind === 'tui') return true;
+  const candidate = request as Partial<CreateTuiTerminalRequest>;
+  return (
+    typeof candidate.engineId === 'string' &&
+    candidate.engineId.trim().length > 0 &&
+    typeof candidate.actionId === 'string' &&
+    candidate.actionId.trim().length > 0
+  );
+}
+
+function resolveWorkingDirectory(
+  requested: string | undefined,
+  fallback: () => string,
+): string {
+  const candidates = [requested?.trim(), fallback(), homedir()];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      if (existsSync(candidate) && statSync(candidate).isDirectory()) {
+        return candidate;
+      }
+    } catch {
+      // Try next fallback directory.
+    }
+  }
+  return process.cwd();
 }
 
 export class TerminalsRuntime {
   private readonly engines: EnginesRuntime;
   private readonly defaultCwd: () => string;
-  private readonly pythonBinary: string;
   private readonly envProvider?: () => NodeJS.ProcessEnv | undefined;
+  private readonly ptySpawner: PtySpawn;
+  private readonly available: boolean;
   private readonly sessions = new Map<string, ManagedTerminal>();
 
   constructor(options: TerminalsRuntimeOptions) {
     this.engines = options.engines;
     this.defaultCwd = options.defaultCwd ?? (() => process.cwd());
-    this.pythonBinary = options.pythonBinary ?? 'python3';
     this.envProvider = options.env;
+    this.ptySpawner = options.spawnPty ?? spawnPty;
+    this.available = options.ptyAvailable ?? ptyAvailable;
+  }
+
+  isAvailable(): boolean {
+    return this.available;
+  }
+
+  capabilities(): TerminalCapabilities {
+    const shells = detectShellProfiles();
+    const defaultProfile = shells.find((s) => s.isDefault) ?? shells[0];
+    return {
+      available: this.available,
+      defaultShell: defaultProfile?.command ?? '',
+      shells,
+    };
+  }
+
+  list(kind: TerminalKind = 'shell'): TerminalSessionInfo[] {
+    const result: TerminalSessionInfo[] = [];
+    for (const managed of this.sessions.values()) {
+      if (managed.info.kind === kind) {
+        result.push({ ...managed.info });
+      }
+    }
+    return result;
+  }
+
+  get(id: string): TerminalSessionInfo {
+    return { ...this.requireSession(id).info };
   }
 
   /**
-   * Launches an allowlisted engine TUI action inside a Python stdlib PTY.
+   * Launches either an interactive persistent shell terminal or an allowlisted
+   * engine TUI action inside a real pseudo-terminal (`@lydell/node-pty`).
    */
-  create(request: CreateTerminalRequest): TerminalSessionInfo {
-    const action = this.engines.resolveTuiAction(
-      request.engineId,
-      request.actionId,
-    );
-    if (!action) {
-      throw new NotFoundError(
-        `Unknown TUI action "${request.actionId}" for engine "${request.engineId}"`,
+  create(request: CreateTerminalRequest = {}): TerminalSessionInfo {
+    if (isTuiRequest(request)) {
+      const action = this.engines.resolveTuiAction(
+        request.engineId,
+        request.actionId,
       );
+      if (!action) {
+        throw new NotFoundError(
+          `Unknown TUI action "${request.actionId}" for engine "${request.engineId}"`,
+        );
+      }
+      return this.spawnAction(request.engineId, action, {
+        cwd: request.cwd,
+        cols: request.cols,
+        rows: request.rows,
+      });
     }
-    return this.spawnAction(request.engineId, action, {
-      cwd: request.cwd,
-      cols: request.cols,
-      rows: request.rows,
-    });
+    return this.spawnShell(request);
+  }
+
+  /**
+   * Spawns an interactive shell terminal that survives browser refreshes,
+   * tab closes, and browser restarts until explicitly closed or `morse stop`.
+   */
+  spawnShell(options: CreateShellTerminalRequest = {}): TerminalSessionInfo {
+    this.assertAvailable();
+    const resolved = resolveShellSelection(options.shell, options.args);
+    const cwd = resolveWorkingDirectory(options.cwd, this.defaultCwd);
+    const cols = clampDim(options.cols, DEFAULT_COLS, 20, 400);
+    const rows = clampDim(options.rows, DEFAULT_ROWS, 5, 200);
+    const title = options.title?.trim() || this.nextShellTitle(options.shell ? resolved.label : 'Local');
+    const commandLabel = [resolved.command, ...resolved.args].join(' ');
+
+    const info: TerminalSessionInfo = {
+      id: randomUUID(),
+      kind: 'shell',
+      title,
+      commandLabel,
+      cwd,
+      shell: resolved.command,
+      status: 'running',
+      exitCode: null,
+      createdAt: new Date().toISOString(),
+      cols,
+      rows,
+    };
+
+    const managed = this.createManaged(info, resolved.command, resolved.args);
+    this.launchPty(managed);
+    return { ...managed.info };
   }
 
   /** Spawns a validated `EngineTuiAction`. Exposed for direct unit testing. */
@@ -261,83 +222,81 @@ export class TerminalsRuntime {
     if (!action.command.trim()) {
       throw new BadRequestError('TUI action command cannot be empty');
     }
+    this.assertAvailable();
 
-    const id = randomUUID();
-    const cwd = options.cwd?.trim() || this.defaultCwd();
+    const cwd = resolveWorkingDirectory(options.cwd, this.defaultCwd);
     const cols = clampDim(options.cols, DEFAULT_COLS, 20, 400);
     const rows = clampDim(options.rows, DEFAULT_ROWS, 5, 200);
-    const cmdArgs = [action.command, ...(action.args ?? [])];
-    const commandLabel = cmdArgs.join(' ');
+    const args = [...(action.args ?? [])];
+    const commandLabel = [action.command, ...args].join(' ');
+
     const info: TerminalSessionInfo = {
-      id,
+      id: randomUUID(),
+      kind: 'tui',
       engineId,
       actionId: action.id,
       title: action.label,
       commandLabel,
       cwd,
+      status: 'running',
+      exitCode: null,
+      createdAt: new Date().toISOString(),
+      cols,
+      rows,
     };
 
-    const child = spawn(
-      this.pythonBinary,
-      ['-u', '-c', PYTHON_PTY_BRIDGE, String(cols), String(rows), cwd, ...cmdArgs],
-      {
-        stdio: ['pipe', 'pipe', 'pipe'],
-        windowsHide: true,
-        env: {
-          ...process.env,
-          ...(this.envProvider?.() ?? {}),
-          TERM: 'xterm-256color',
-          COLORTERM: 'truecolor',
-        },
-      },
-    );
-
-    const managed: ManagedTerminal = {
-      info,
-      process: child,
-      decoder: new StringDecoder('utf8'),
-      listeners: new Set(),
-      buffer: '',
-      stdoutRemainder: '',
-      exited: false,
+    const managed = this.createManaged(info, action.command, args, {
       initialInput: action.initialInput,
       initialInputDelayMs:
         action.initialInputDelayMs ?? DEFAULT_INITIAL_INPUT_DELAY_MS,
-      initialInputSent: false,
-    };
-    this.sessions.set(id, managed);
+    });
+    this.launchPty(managed);
+    return { ...managed.info };
+  }
 
-    child.stdout.on('data', (chunk: Buffer) => {
-      this.handleStdout(managed, chunk.toString('utf8'));
-    });
-    child.stderr.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8');
-      if (text) {
-        this.emitData(managed, text);
-      }
-    });
-    child.on('error', (error: Error) => {
-      const hint =
-        (error as NodeJS.ErrnoException).code === 'ENOENT'
-          ? `Interactive TUI requires "${this.pythonBinary}" on this host.\r\n`
-          : `Failed to start terminal: ${error.message}\r\n`;
-      this.emitData(managed, hint);
-      this.finalizeExit(managed, 1);
-    });
-    child.on('exit', (code, signal) => {
-      if (!managed.exited) {
-        this.finalizeExit(managed, code, signal ?? undefined);
-      }
-    });
-
-    // If the command produces no initial output quickly, still deliver initialInput.
-    if (managed.initialInput) {
-      managed.initialInputTimer = setTimeout(() => {
-        this.flushInitialInput(managed);
-      }, Math.max(managed.initialInputDelayMs * 2, 2000));
+  rename(id: string, title: string): TerminalSessionInfo {
+    const managed = this.requireSession(id);
+    const trimmed = title.trim();
+    if (!trimmed) {
+      throw new BadRequestError('Terminal title cannot be empty');
     }
+    managed.info.title = trimmed.slice(0, 80);
+    return { ...managed.info };
+  }
 
-    return info;
+  restart(id: string): TerminalSessionInfo {
+    this.assertAvailable();
+    const managed = this.requireSession(id);
+    if (managed.cleanupTimer) {
+      clearTimeout(managed.cleanupTimer);
+      managed.cleanupTimer = undefined;
+    }
+    if (managed.initialInputTimer) {
+      clearTimeout(managed.initialInputTimer);
+      managed.initialInputTimer = undefined;
+    }
+    managed.generation += 1;
+    const oldPty = managed.pty;
+    managed.pty = undefined;
+    killPtyTree(oldPty);
+
+    managed.buffer = '';
+    managed.exitEvent = undefined;
+    managed.initialInputSent = false;
+    managed.info.status = 'running';
+    managed.info.exitCode = null;
+    this.launchPty(managed);
+    return { ...managed.info };
+  }
+
+  clear(id: string): void {
+    const managed = this.requireSession(id);
+    managed.buffer = '';
+    try {
+      managed.pty?.clear();
+    } catch {
+      // Ignore if already exited.
+    }
   }
 
   subscribe(
@@ -353,24 +312,33 @@ export class TerminalsRuntime {
     }
     managed.listeners.add(listener);
     return () => {
+      // Detach only — never kill the underlying shell when a browser tab closes.
       managed.listeners.delete(listener);
     };
   }
 
   write(id: string, data: string): void {
     const managed = this.requireSession(id);
-    if (managed.exited) return;
-    this.sendControl(managed, { t: 'i', d: data });
+    if (!managed.pty || managed.info.status === 'exited' || !data) return;
+    try {
+      managed.pty.write(data);
+    } catch {
+      // Ignore write failures on closing PTYs.
+    }
   }
 
   resize(id: string, cols: number, rows: number): void {
     const managed = this.requireSession(id);
-    if (managed.exited) return;
-    this.sendControl(managed, {
-      t: 'r',
-      c: clampDim(cols, DEFAULT_COLS, 20, 400),
-      r: clampDim(rows, DEFAULT_ROWS, 5, 200),
-    });
+    const nextCols = clampDim(cols, DEFAULT_COLS, 20, 400);
+    const nextRows = clampDim(rows, DEFAULT_ROWS, 5, 200);
+    managed.info.cols = nextCols;
+    managed.info.rows = nextRows;
+    if (!managed.pty || managed.info.status === 'exited') return;
+    try {
+      managed.pty.resize(nextCols, nextRows);
+    } catch {
+      // Ignore resize failures on closing PTYs.
+    }
   }
 
   close(id: string): void {
@@ -384,20 +352,123 @@ export class TerminalsRuntime {
       clearTimeout(managed.cleanupTimer);
       managed.cleanupTimer = undefined;
     }
-    if (!managed.exited) {
-      this.sendControl(managed, { t: 'k' });
-      try {
-        managed.process.kill('SIGTERM');
-      } catch {
-        // Ignore if already exited
-      }
-    }
+    managed.generation += 1;
+    const pty = managed.pty;
+    managed.pty = undefined;
+    managed.listeners.clear();
     this.sessions.delete(id);
+    killPtyTree(pty);
   }
 
   dispose(): void {
-    for (const id of [...this.sessions.keys()]) {
-      this.close(id);
+    for (const managed of [...this.sessions.values()]) {
+      if (managed.initialInputTimer) {
+        clearTimeout(managed.initialInputTimer);
+        managed.initialInputTimer = undefined;
+      }
+      if (managed.cleanupTimer) {
+        clearTimeout(managed.cleanupTimer);
+        managed.cleanupTimer = undefined;
+      }
+      managed.generation += 1;
+      const pty = managed.pty;
+      managed.pty = undefined;
+      managed.listeners.clear();
+      killPtyTree(pty, { immediate: true });
+    }
+    this.sessions.clear();
+  }
+
+  private assertAvailable(): void {
+    if (!this.available) {
+      throw new BadRequestError(
+        'Interactive terminal is unavailable on this host (no prebuilt PTY binary found for this platform).',
+      );
+    }
+  }
+
+  private nextShellTitle(base: string): string {
+    const existing = new Set(
+      [...this.sessions.values()]
+        .filter((s) => s.info.kind === 'shell')
+        .map((s) => s.info.title.toLowerCase()),
+    );
+    if (!existing.has(base.toLowerCase())) {
+      return base;
+    }
+    let idx = 2;
+    while (existing.has(`${base} (${idx})`.toLowerCase())) {
+      idx += 1;
+    }
+    return `${base} (${idx})`;
+  }
+
+  private createManaged(
+    info: TerminalSessionInfo,
+    command: string,
+    args: string[],
+    opts: { initialInput?: string; initialInputDelayMs?: number } = {},
+  ): ManagedTerminal {
+    const managed: ManagedTerminal = {
+      info,
+      command,
+      args,
+      listeners: new Set(),
+      buffer: '',
+      generation: 0,
+      initialInput: opts.initialInput,
+      initialInputDelayMs:
+        opts.initialInputDelayMs ?? DEFAULT_INITIAL_INPUT_DELAY_MS,
+      initialInputSent: false,
+    };
+    this.sessions.set(info.id, managed);
+    return managed;
+  }
+
+  private launchPty(managed: ManagedTerminal): void {
+    const generation = ++managed.generation;
+    let pty: IPty;
+    try {
+      pty = this.ptySpawner(managed.command, managed.args, {
+        name: 'xterm-256color',
+        cols: managed.info.cols,
+        rows: managed.info.rows,
+        cwd: managed.info.cwd,
+        env: buildTerminalEnv(process.env, this.envProvider?.()),
+      });
+    } catch (error) {
+      const msg =
+        error instanceof Error ? error.message : 'Failed to start terminal';
+      this.emitData(managed, `Failed to start terminal: ${msg}\r\n`);
+      this.finalizeExit(managed, generation, 1);
+      return;
+    }
+
+    managed.pty = pty;
+
+    pty.onData((chunk) => {
+      if (managed.generation !== generation) return;
+      if (chunk) {
+        this.emitData(managed, chunk);
+        this.scheduleInitialInputOnOutput(managed);
+      }
+    });
+
+    pty.onExit(({ exitCode, signal }) => {
+      if (managed.generation !== generation) return;
+      managed.pty = undefined;
+      this.finalizeExit(
+        managed,
+        generation,
+        typeof exitCode === 'number' ? exitCode : null,
+        signal ? String(signal) : undefined,
+      );
+    });
+
+    if (managed.initialInput) {
+      managed.initialInputTimer = setTimeout(() => {
+        this.flushInitialInput(managed);
+      }, Math.max(managed.initialInputDelayMs * 2, 2000));
     }
   }
 
@@ -407,35 +478,6 @@ export class TerminalsRuntime {
       throw new NotFoundError(`Terminal session not found: ${id}`);
     }
     return managed;
-  }
-
-  private handleStdout(managed: ManagedTerminal, chunk: string): void {
-    const combined = managed.stdoutRemainder + chunk;
-    const lines = combined.split('\n');
-    managed.stdoutRemainder = lines.pop() ?? '';
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      let msg: { t?: string; d?: unknown; c?: unknown };
-      try {
-        msg = JSON.parse(line) as { t?: string; d?: unknown; c?: unknown };
-      } catch {
-        continue;
-      }
-      if (msg.t === 'd' && typeof msg.d === 'string') {
-        const text = managed.decoder.write(Buffer.from(msg.d, 'base64'));
-        if (text) {
-          this.emitData(managed, text);
-          this.scheduleInitialInputOnOutput(managed);
-        }
-      } else if (msg.t === 'x') {
-        const tail = managed.decoder.end();
-        if (tail) {
-          this.emitData(managed, tail);
-        }
-        const exitCode = typeof msg.c === 'number' ? msg.c : null;
-        this.finalizeExit(managed, exitCode);
-      }
-    }
   }
 
   private scheduleInitialInputOnOutput(managed: ManagedTerminal): void {
@@ -451,7 +493,11 @@ export class TerminalsRuntime {
   }
 
   private flushInitialInput(managed: ManagedTerminal): void {
-    if (!managed.initialInput || managed.initialInputSent || managed.exited) {
+    if (
+      !managed.initialInput ||
+      managed.initialInputSent ||
+      managed.info.status === 'exited'
+    ) {
       return;
     }
     managed.initialInputSent = true;
@@ -459,24 +505,17 @@ export class TerminalsRuntime {
       clearTimeout(managed.initialInputTimer);
       managed.initialInputTimer = undefined;
     }
-    this.sendControl(managed, { t: 'i', d: managed.initialInput });
-  }
-
-  private sendControl(managed: ManagedTerminal, payload: object): void {
-    if (managed.exited || !managed.process.stdin.writable) {
-      return;
-    }
     try {
-      managed.process.stdin.write(`${JSON.stringify(payload)}\n`);
+      managed.pty?.write(managed.initialInput);
     } catch {
-      // Ignore write failures on closing pipes
+      // Ignore write failures on closing PTYs.
     }
   }
 
   private emitData(managed: ManagedTerminal, data: string): void {
     managed.buffer += data;
-    if (managed.buffer.length > MAX_BUFFER_CHARS) {
-      managed.buffer = managed.buffer.slice(-MAX_BUFFER_CHARS);
+    if (managed.buffer.length > TERMINAL_BUFFER_CHARS * 1.5) {
+      managed.buffer = trimTail(managed.buffer, TERMINAL_BUFFER_CHARS);
     }
     const event: TerminalStreamEvent = { type: 'data', data };
     for (const listener of [...managed.listeners]) {
@@ -486,11 +525,15 @@ export class TerminalsRuntime {
 
   private finalizeExit(
     managed: ManagedTerminal,
+    generation: number,
     exitCode: number | null,
     signal?: string,
   ): void {
-    if (managed.exited) return;
-    managed.exited = true;
+    if (managed.generation !== generation || managed.info.status === 'exited') {
+      return;
+    }
+    managed.info.status = 'exited';
+    managed.info.exitCode = exitCode;
     if (managed.initialInputTimer) {
       clearTimeout(managed.initialInputTimer);
       managed.initialInputTimer = undefined;
@@ -504,10 +547,16 @@ export class TerminalsRuntime {
     for (const listener of [...managed.listeners]) {
       listener(exitEvent);
     }
-    managed.cleanupTimer = setTimeout(() => {
-      this.sessions.delete(managed.info.id);
-    }, EXIT_RETAIN_MS);
-    managed.cleanupTimer.unref?.();
+    // Persistent shell terminals stay listed until explicitly closed or `morse stop`.
+    // Ephemeral engine TUI modals auto-expire shortly after exit.
+    if (managed.info.kind === 'tui') {
+      managed.cleanupTimer = setTimeout(() => {
+        if (managed.generation === generation) {
+          this.sessions.delete(managed.info.id);
+        }
+      }, EXIT_RETAIN_TUI_MS);
+      managed.cleanupTimer.unref?.();
+    }
   }
 }
 

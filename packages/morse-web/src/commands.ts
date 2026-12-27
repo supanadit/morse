@@ -22,6 +22,7 @@ import {
   formatUrl,
   listLanUrls,
   probeHealth,
+  requestShutdown,
   resolvePort,
   sleep,
 } from './network.js';
@@ -89,6 +90,27 @@ async function stop(opts: { quiet?: boolean } = {}): Promise<number> {
       console.log(`${dim('morse:')} cleaned up stale state (pid ${state.pid} is not running).`);
     }
     return 0;
+  }
+
+  // Try graceful HTTP shutdown first so Windows (where SIGTERM hard-kills
+  // the process without running Node shutdown hooks) still disposes live PTYs.
+  const gracefulRequested = await requestShutdown(
+    state.host,
+    state.port,
+    state.instance,
+  );
+  if (gracefulRequested) {
+    const gracefulDeadline = Date.now() + 3000;
+    while (Date.now() < gracefulDeadline) {
+      if (!isPidAlive(state.pid)) {
+        removeState(paths.stateFile);
+        if (!opts.quiet) {
+          console.log(`${green('morse:')} stopped (pid ${state.pid}).`);
+        }
+        return 0;
+      }
+      await sleep(100);
+    }
   }
 
   try {

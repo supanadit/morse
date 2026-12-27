@@ -3,6 +3,7 @@ import { networkInterfaces } from 'node:os';
 import { DEFAULT_PORT } from './args.js';
 
 export const HEALTH_PATH = '/api/health';
+export const SHUTDOWN_PATH = '/api/internal/shutdown';
 
 export function probeHostFor(host: string): string {
   if (host === '0.0.0.0' || host === '::' || host === '') {
@@ -81,6 +82,25 @@ export async function probeHealth(
       return false;
     }
     return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function requestShutdown(
+  host: string,
+  port: number,
+  instance?: string,
+): Promise<boolean> {
+  if (!instance) return false;
+  const url = `http://${probeHostFor(host)}:${port}${SHUTDOWN_PATH}`;
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'x-morse-instance': instance },
+      signal: AbortSignal.timeout(1500),
+    });
+    return res.ok;
   } catch {
     return false;
   }

@@ -12,6 +12,59 @@ async function bootstrap() {
   app.enableCors();
   app.enableShutdownHooks();
 
+  const expectedInstance = process.env.MORSE_INSTANCE?.trim();
+  let shuttingDown = false;
+  const triggerGracefulShutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const httpServer = app.getHttpServer() as {
+      closeAllConnections?: () => void;
+    };
+    httpServer?.closeAllConnections?.();
+    const forceExitTimer = setTimeout(() => process.exit(0), 2000);
+    forceExitTimer.unref?.();
+    void app
+      .close()
+      .catch(() => {})
+      .finally(() => process.exit(0));
+  };
+
+  if (expectedInstance) {
+    app.use(
+      '/api/internal/shutdown',
+      (
+        req: {
+          method: string;
+          headers: Record<string, string | string[] | undefined>;
+          socket?: { remoteAddress?: string };
+        },
+        res: {
+          setHeader: (name: string, value: string) => void;
+          status: (code: number) => { json: (body: unknown) => void };
+        },
+        next: () => void,
+      ) => {
+        if (req.method !== 'POST') {
+          next();
+          return;
+        }
+        const remote = req.socket?.remoteAddress ?? '';
+        const isLoopback =
+          remote === '127.0.0.1' ||
+          remote === '::1' ||
+          remote === '::ffff:127.0.0.1';
+        const token = req.headers['x-morse-instance'];
+        if (!isLoopback || token !== expectedInstance) {
+          res.status(403).json({ ok: false });
+          return;
+        }
+        res.setHeader('Connection', 'close');
+        res.status(202).json({ ok: true });
+        setTimeout(triggerGracefulShutdown, 25);
+      },
+    );
+  }
+
   const uiDir = process.env.MORSE_UI_DIR?.trim();
   if (uiDir && existsSync(uiDir)) {
     app.useStaticAssets(uiDir);

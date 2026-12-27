@@ -12,6 +12,7 @@ const selected = new Set(flags.map((value) => value.slice(2)));
 const wants = (name) => selected.size === 0 || selected.has(name);
 
 const runtimeExternals = [
+  '@lydell/node-pty',
   '@nestjs/*',
   'reflect-metadata',
   'rxjs',

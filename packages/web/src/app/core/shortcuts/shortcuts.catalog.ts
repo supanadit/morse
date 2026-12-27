@@ -11,6 +11,7 @@
 export type ActionId =
   | 'command.palette'
   | 'find.inFiles'
+  | 'terminal.toggle'
   | 'session.new'
   | 'session.search'
   | 'model.pick'
@@ -114,6 +115,14 @@ export const SHORTCUTS: readonly ShortcutSpec[] = [
     detail: 'Search text across project files with file mask, scopes, options, and live code preview.',
     binding: { key: 'f', mod: true, shift: true },
     overlay: true,
+    whileTyping: true,
+  },
+  {
+    id: 'terminal.toggle',
+    group: 'Navigate',
+    label: 'Toggle terminal',
+    detail: 'Opens or hides the persistent bottom terminal drawer. Running shells survive tab and browser closes until you close them or run morse stop.',
+    binding: { key: '`', mod: true },
     whileTyping: true,
   },
   {

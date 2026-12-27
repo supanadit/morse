@@ -58,8 +58,16 @@ export {
 } from './sessions/session-handoff.js';
 export {
   TerminalsRuntime,
+  buildTerminalEnv,
   type TerminalsRuntimeOptions,
 } from './terminals/terminals-runtime.js';
+export { ptyAvailable } from './terminals/pty.js';
+export {
+  detectShellProfiles,
+  resolveShellSelection,
+  type ResolvedShell,
+} from './terminals/shell-profiles.js';
+export { TERMINAL_BUFFER_CHARS, trimTail } from './terminals/terminal-buffer.js';
 export {
   MAX_PREVIEW_BYTES,
   MAX_RAW_IMAGE_BYTES,

@@ -27,6 +27,12 @@ export const DEFAULT_GIT_LOG_HEIGHT = 310;
 export const MIN_GIT_LOG_HEIGHT = 170;
 export const MAX_GIT_LOG_HEIGHT = 680;
 
+export const STORAGE_TERMINAL_OPEN_KEY = 'morse.v2.terminalOpen';
+export const STORAGE_TERMINAL_HEIGHT_KEY = 'morse.v2.terminalHeight';
+export const DEFAULT_TERMINAL_HEIGHT = 300;
+export const MIN_TERMINAL_HEIGHT = 170;
+export const MAX_TERMINAL_HEIGHT = 680;
+
 const COMPACT_VIEWPORT_MEDIA = '(max-width: 900px)';
 
 /**
@@ -108,6 +114,19 @@ export class WorkbenchLayoutService {
   );
   readonly gitLogMaximized = signal(false);
 
+  readonly terminalOpen = signal(
+    readStorage(STORAGE_TERMINAL_OPEN_KEY) === 'true',
+  );
+  readonly terminalHeight = signal(
+    readStorageNumber(
+      STORAGE_TERMINAL_HEIGHT_KEY,
+      DEFAULT_TERMINAL_HEIGHT,
+      MIN_TERMINAL_HEIGHT,
+      MAX_TERMINAL_HEIGHT,
+    ),
+  );
+  readonly terminalMaximized = signal(false);
+
   readonly resizingSidebar = signal(false);
   private sidebarResizeStartX = 0;
   private sidebarResizeStartWidth = DEFAULT_SIDEBAR_WIDTH;
@@ -119,6 +138,10 @@ export class WorkbenchLayoutService {
   readonly resizingGitLog = signal(false);
   private gitLogResizeStartY = 0;
   private gitLogResizeStartHeight = DEFAULT_GIT_LOG_HEIGHT;
+
+  readonly resizingTerminal = signal(false);
+  private terminalResizeStartY = 0;
+  private terminalResizeStartHeight = DEFAULT_TERMINAL_HEIGHT;
 
   constructor() {
     if (
@@ -192,11 +215,12 @@ export class WorkbenchLayoutService {
       this.setGitDrawerTab(state.gitDrawerTab);
     }
     if (typeof state.gitLogOpen === 'boolean') {
-      this.gitLogOpen.set(state.gitLogOpen);
-      if (!state.gitLogOpen) {
+      const nextGitLog = this.terminalOpen() ? false : state.gitLogOpen;
+      this.gitLogOpen.set(nextGitLog);
+      if (!nextGitLog) {
         this.gitLogMaximized.set(false);
       }
-      writeStorage(STORAGE_GIT_LOG_OPEN_KEY, String(state.gitLogOpen));
+      writeStorage(STORAGE_GIT_LOG_OPEN_KEY, String(nextGitLog));
     }
   }
 
@@ -226,6 +250,13 @@ export class WorkbenchLayoutService {
       );
       this.setGitLogHeight(clamped);
     }
+    if (typeof state.terminalHeight === 'number') {
+      const clamped = Math.min(
+        MAX_TERMINAL_HEIGHT,
+        Math.max(MIN_TERMINAL_HEIGHT, Math.round(state.terminalHeight)),
+      );
+      this.setTerminalHeight(clamped);
+    }
     if (!this.useSidebarDrawer()) {
       this.sidebarOpen.set(state.sidebarOpen);
     }
@@ -233,8 +264,14 @@ export class WorkbenchLayoutService {
       this.persistRightPanel(state.rightPanel);
     }
     this.setGitDrawerTab(state.gitDrawerTab);
-    this.gitLogOpen.set(state.gitLogOpen);
-    writeStorage(STORAGE_GIT_LOG_OPEN_KEY, String(state.gitLogOpen));
+    if (typeof state.terminalOpen === 'boolean') {
+      this.terminalOpen.set(state.terminalOpen);
+      writeStorage(STORAGE_TERMINAL_OPEN_KEY, String(state.terminalOpen));
+    }
+    const nextGitLogOpen =
+      state.terminalOpen === true ? false : state.gitLogOpen;
+    this.gitLogOpen.set(nextGitLogOpen);
+    writeStorage(STORAGE_GIT_LOG_OPEN_KEY, String(nextGitLogOpen));
   }
 
   closeSidebarDrawer(): void {
@@ -274,7 +311,9 @@ export class WorkbenchLayoutService {
   toggleGitLog(): void {
     const next = !this.gitLogOpen();
     this.gitLogOpen.set(next);
-    if (!next) {
+    if (next) {
+      this.closeTerminal();
+    } else {
       this.gitLogMaximized.set(false);
     }
     writeStorage(STORAGE_GIT_LOG_OPEN_KEY, String(next));
@@ -288,6 +327,7 @@ export class WorkbenchLayoutService {
   openGitDrawerTab(tab: GitDrawerTab): void {
     this.setGitDrawerTab(tab);
     if (!this.gitLogOpen()) {
+      this.closeTerminal();
       this.gitLogOpen.set(true);
       writeStorage(STORAGE_GIT_LOG_OPEN_KEY, 'true');
     }
@@ -301,6 +341,34 @@ export class WorkbenchLayoutService {
 
   toggleGitLogMaximized(): void {
     this.gitLogMaximized.update((v) => !v);
+  }
+
+  toggleTerminal(): boolean {
+    const next = !this.terminalOpen();
+    if (next) {
+      this.openTerminal();
+    } else {
+      this.closeTerminal();
+    }
+    return next;
+  }
+
+  openTerminal(): void {
+    if (this.gitLogOpen()) {
+      this.closeGitLog();
+    }
+    this.terminalOpen.set(true);
+    writeStorage(STORAGE_TERMINAL_OPEN_KEY, 'true');
+  }
+
+  closeTerminal(): void {
+    this.terminalOpen.set(false);
+    this.terminalMaximized.set(false);
+    writeStorage(STORAGE_TERMINAL_OPEN_KEY, 'false');
+  }
+
+  toggleTerminalMaximized(): void {
+    this.terminalMaximized.update((v) => !v);
   }
 
   startSidebarResize(clientX: number): void {
@@ -335,6 +403,17 @@ export class WorkbenchLayoutService {
 
   resetGitLogHeight(): void {
     this.setGitLogHeight(DEFAULT_GIT_LOG_HEIGHT);
+  }
+
+  startTerminalResize(clientY: number): void {
+    if (this.terminalMaximized()) return;
+    this.resizingTerminal.set(true);
+    this.terminalResizeStartY = clientY;
+    this.terminalResizeStartHeight = this.terminalHeight();
+  }
+
+  resetTerminalHeight(): void {
+    this.setTerminalHeight(DEFAULT_TERMINAL_HEIGHT);
   }
 
   handlePointerMove(clientX: number, clientY: number): void {
@@ -381,12 +460,30 @@ export class WorkbenchLayoutService {
       );
       this.setGitLogHeight(next);
     }
+    if (this.resizingTerminal()) {
+      const maxH = Math.min(
+        MAX_TERMINAL_HEIGHT,
+        Math.max(260, Math.round(window.innerHeight * 0.72)),
+      );
+      const next = Math.min(
+        maxH,
+        Math.max(
+          MIN_TERMINAL_HEIGHT,
+          Math.round(
+            this.terminalResizeStartHeight +
+              (this.terminalResizeStartY - clientY),
+          ),
+        ),
+      );
+      this.setTerminalHeight(next);
+    }
   }
 
   handlePointerUp(): void {
     if (this.resizingSidebar()) this.resizingSidebar.set(false);
     if (this.resizingRightPanel()) this.resizingRightPanel.set(false);
     if (this.resizingGitLog()) this.resizingGitLog.set(false);
+    if (this.resizingTerminal()) this.resizingTerminal.set(false);
   }
 
   private setSidebarWidth(width: number): void {
@@ -416,6 +513,11 @@ export class WorkbenchLayoutService {
   private setGitLogHeight(height: number): void {
     this.gitLogHeight.set(height);
     writeStorage(STORAGE_GIT_LOG_HEIGHT_KEY, String(height));
+  }
+
+  private setTerminalHeight(height: number): void {
+    this.terminalHeight.set(height);
+    writeStorage(STORAGE_TERMINAL_HEIGHT_KEY, String(height));
   }
 }
 

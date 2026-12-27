@@ -57,6 +57,10 @@ export interface BuildPaletteItemsInput {
   gitLogOpen: boolean;
   toggleGitLog: () => void;
   openGitWorktrees: () => void;
+  terminalAvailable: boolean;
+  terminalOpen: boolean;
+  toggleTerminal: () => void;
+  newTerminal: () => void;
   openPromptManager: () => void;
   reconciling: boolean;
   reconcileSessions: () => void;
@@ -193,6 +197,18 @@ export function buildPaletteItems(input: BuildPaletteItemsInput): PaletteItem[] 
       icon: '⎇',
       keywords: 'git worktree worktrees branch checkout folder bottom panel',
       run: input.openGitWorktrees,
+    });
+  }
+  if (input.showWebChrome && input.terminalAvailable) {
+    items.push({
+      id: 'command:terminal.new',
+      kind: 'command',
+      label: 'New Terminal',
+      description: 'Open a new persistent shell tab in the bottom terminal drawer',
+      badge: 'terminal',
+      icon: '>_',
+      keywords: 'terminal shell console bash zsh powershell cmd new tab',
+      run: input.newTerminal,
     });
   }
   items.push({

@@ -25,6 +25,10 @@ describe('buildPaletteItems', () => {
       gitLogOpen: false,
       toggleGitLog: vi.fn(),
       openGitWorktrees: vi.fn(),
+      terminalAvailable: true,
+      terminalOpen: false,
+      toggleTerminal: vi.fn(),
+      newTerminal: vi.fn(),
       openPromptManager: vi.fn(),
       reconciling: false,
       reconcileSessions: vi.fn(),
@@ -86,5 +90,8 @@ describe('buildPaletteItems', () => {
 
     const promptMgrItem = items.find((i) => i.id === 'command:prompts.manage');
     expect(promptMgrItem?.label).toBe('Manage prompt templates');
+
+    const newTermItem = items.find((i) => i.id === 'command:terminal.new');
+    expect(newTermItem?.label).toBe('New Terminal');
   });
 });
