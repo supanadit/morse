@@ -18,13 +18,48 @@
       (input)="onSearchInput($event)"
     />
 
-    <div class="sessions-bar">
+    <div class="sessions-bar" #projectFilterWrap>
       <span class="sessions-label">
         Sessions
-        <span class="count-pill">{{ totalTopLevelCount() }}</span>
+        <span
+          class="count-pill"
+          [title]="activeProjectFilter() ? totalTopLevelCount() + ' of ' + allTopLevelCount() + ' sessions' : null"
+        >{{ totalTopLevelCount() }}</span>
       </span>
       <div class="sessions-bar-right">
-        <span class="scope-label">All projects</span>
+        @if (allowProjectFilter()) {
+          <div
+            class="project-filter-control"
+            [class.filtered]="!!activeProjectFilter()"
+          >
+            <button
+              type="button"
+              class="project-filter-trigger"
+              [class.open]="projectFilterOpen()"
+              [class.filtered]="!!activeProjectFilter()"
+              aria-haspopup="listbox"
+              [attr.aria-expanded]="projectFilterOpen()"
+              [title]="activeProjectFilter()?.cwd || 'Filter sessions by project'"
+              (click)="toggleProjectFilter($event)"
+            >
+              <span class="project-filter-label">{{ activeProjectFilter()?.name || 'All projects' }}</span>
+              <span class="project-filter-caret" aria-hidden="true">▾</span>
+            </button>
+            @if (activeProjectFilter()) {
+              <button
+                type="button"
+                class="project-filter-clear"
+                title="Clear project filter"
+                aria-label="Clear project filter"
+                (click)="clearProjectFilter($event)"
+              >
+                ×
+              </button>
+            }
+          </div>
+        } @else {
+          <span class="scope-label">All projects</span>
+        }
         <button
           type="button"
           class="reconcile-btn"
@@ -36,6 +71,75 @@
           ↻
         </button>
       </div>
+
+      @if (allowProjectFilter() && projectFilterOpen()) {
+        <div
+          class="project-filter-popover"
+          role="listbox"
+          aria-label="Filter by project"
+          (click)="$event.stopPropagation()"
+        >
+          <div class="project-filter-search-row">
+            <input
+              #projectFilterSearch
+              type="search"
+              class="project-filter-search"
+              placeholder="Filter projects..."
+              aria-label="Filter projects"
+              [value]="projectFilterQuery()"
+              (input)="onProjectFilterQueryInput($event)"
+              (keydown.escape)="onProjectFilterEscape($event)"
+            />
+          </div>
+          <div class="project-filter-list">
+            @if (showAllProjectsOption()) {
+              <button
+                type="button"
+                role="option"
+                class="project-filter-item"
+                [class.selected]="!activeProjectKey()"
+                [attr.aria-selected]="!activeProjectKey()"
+                (click)="selectProjectFilter(null)"
+              >
+                <span class="project-filter-item-main">
+                  <span class="project-filter-item-name">All projects</span>
+                </span>
+                <span class="pill-badge">{{ allTopLevelCount() }}</span>
+              </button>
+              @if (filteredProjectOptions().length > 0) {
+                <div class="project-filter-divider"></div>
+              }
+            }
+            @for (option of filteredProjectOptions(); track option.key) {
+              <button
+                type="button"
+                role="option"
+                class="project-filter-item"
+                [class.selected]="activeProjectKey() === option.key"
+                [attr.aria-selected]="activeProjectKey() === option.key"
+                [title]="option.cwd"
+                (click)="selectProjectFilter(option.key)"
+              >
+                <span class="project-filter-item-main">
+                  <span class="project-filter-item-name">{{ option.name }}</span>
+                  @if (option.disambiguate) {
+                    <span class="project-filter-item-path">{{ option.cwd }}</span>
+                  }
+                </span>
+                <span class="pill-badge">{{ option.count }}</span>
+              </button>
+            } @empty {
+              <div class="project-filter-empty">
+                @if (!showAllProjectsOption()) {
+                  No matching projects
+                } @else {
+                  No projects yet
+                }
+              </div>
+            }
+          </div>
+        </div>
+      }
     </div>
   </div>
 
@@ -262,7 +366,22 @@
       </section>
     } @empty {
       <div class="empty-sessions">
-        @if (searchQuery().trim()) {
+        @if (activeProjectFilter(); as project) {
+          <div>
+            @if (searchQuery().trim()) {
+              No matching sessions in {{ project.name }}
+            } @else {
+              No sessions in {{ project.name }}
+            }
+          </div>
+          <button
+            type="button"
+            class="empty-reset-btn"
+            (click)="clearProjectFilter($event)"
+          >
+            Show all projects
+          </button>
+        } @else if (searchQuery().trim()) {
           No matching sessions
         } @else {
           No sessions yet

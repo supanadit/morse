@@ -16,8 +16,15 @@ import {
   normalizeDisplayCwd,
   projectBaseName,
 } from '@core/utils/cwd';
+import {
+  readStorage,
+  removeStorage,
+  writeStorage,
+} from '@core/utils/storage';
 
 const DEFAULT_PAGE_SIZE = 10;
+const STORAGE_PROJECT_FILTER_KEY = 'morse.v2.sidebarProjectFilter';
+const NO_WORKSPACE_LABEL = '(No workspace)';
 
 export interface SessionTreeRow {
   session: SessionSummary;
@@ -36,6 +43,15 @@ export interface ProjectGroup {
   totalRootCount: number;
   hasMore: boolean;
   collapsed: boolean;
+}
+
+export interface ProjectFilterOption {
+  key: string;
+  cwd: string;
+  name: string;
+  count: number;
+  latestUpdatedAt: string;
+  disambiguate: boolean;
 }
 
 type SidebarContextMenu =
@@ -60,7 +76,7 @@ type SidebarContextMenu =
   styleUrl: './session-sidebar.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
-    '(document:click)': 'onDocumentClick()',
+    '(document:click)': 'onDocumentClick($event)',
     '(document:keydown.escape)': 'onEscape()',
   },
 })
@@ -70,6 +86,7 @@ export class SessionSidebar {
   readonly sessions = input.required<SessionSummary[]>();
   readonly activeSessionId = input<string | null>(null);
   readonly openTabIds = input<string[]>([]);
+  readonly allowProjectFilter = input<boolean>(true);
   readonly reconciling = input<boolean>(false);
   readonly deletingSessionIds = input<ReadonlySet<string>>(new Set());
   readonly deletingProjectCwds = input<ReadonlySet<string>>(new Set());
@@ -84,8 +101,17 @@ export class SessionSidebar {
 
   private readonly searchInputRef =
     viewChild<ElementRef<HTMLInputElement>>('searchInput');
+  private readonly projectFilterWrapRef =
+    viewChild<ElementRef<HTMLElement>>('projectFilterWrap');
+  private readonly projectFilterSearchRef =
+    viewChild<ElementRef<HTMLInputElement>>('projectFilterSearch');
 
   protected readonly searchQuery = signal('');
+  protected readonly selectedProjectKey = signal<string | null>(
+    readStorage(STORAGE_PROJECT_FILTER_KEY) || null,
+  );
+  protected readonly projectFilterOpen = signal(false);
+  protected readonly projectFilterQuery = signal('');
   protected readonly collapsedProjects = signal<ReadonlySet<string>>(new Set());
   protected readonly expandedParents = signal<ReadonlySet<string>>(new Set());
   protected readonly pageLimits = signal<ReadonlyMap<string, number>>(
@@ -95,28 +121,13 @@ export class SessionSidebar {
   protected readonly editingTitle = signal('');
   protected readonly contextMenu = signal<SidebarContextMenu | null>(null);
 
-  protected readonly runningSessions = computed(() =>
-    this.sessions().filter((s) => s.streaming === true),
+  protected readonly activeProjectKey = computed<string | null>(() =>
+    this.allowProjectFilter() ? this.selectedProjectKey() : null,
   );
 
-  protected readonly totalTopLevelCount = computed(() => {
+  private readonly sessionTree = computed(() => {
     const all = this.sessions();
-    const ids = new Set(all.map((s) => s.id));
-    return all.filter((s) => !s.parentId || !ids.has(s.parentId)).length;
-  });
-
-  focusSearch(): void {
-    this.searchInputRef()?.nativeElement.focus();
-  }
-
-  protected readonly projectGroups = computed<ProjectGroup[]>(() => {
-    const all = this.sessions();
-    const q = this.searchQuery().trim().toLowerCase();
-    const searching = q.length > 0;
-    const activeId = this.activeSessionId();
     const byId = new Map(all.map((s) => [s.id, s]));
-
-    // Build parent -> children adjacency map
     const childrenByParent = new Map<string, SessionSummary[]>();
     const roots: SessionSummary[] = [];
 
@@ -129,6 +140,120 @@ export class SessionSidebar {
         roots.push(s);
       }
     }
+
+    return { byId, childrenByParent, roots };
+  });
+
+  protected readonly allTopLevelCount = computed(
+    () => this.sessionTree().roots.length,
+  );
+
+  protected readonly projectOptions = computed<ProjectFilterOption[]>(() => {
+    const { roots } = this.sessionTree();
+    const buckets = new Map<
+      string,
+      { cwd: string; name: string; count: number; latestUpdatedAt: string }
+    >();
+
+    for (const root of roots) {
+      const displayCwd = normalizeDisplayCwd(root.cwd) || NO_WORKSPACE_LABEL;
+      const key = canonicalCwdKey(root.cwd) || NO_WORKSPACE_LABEL;
+      const existing = buckets.get(key);
+      if (existing) {
+        existing.count += 1;
+        if (root.updatedAt > existing.latestUpdatedAt) {
+          existing.latestUpdatedAt = root.updatedAt;
+        }
+      } else {
+        buckets.set(key, {
+          cwd: displayCwd,
+          name: projectBaseName(displayCwd),
+          count: 1,
+          latestUpdatedAt: root.updatedAt,
+        });
+      }
+    }
+
+    const nameCounts = new Map<string, number>();
+    for (const entry of buckets.values()) {
+      const lower = entry.name.toLowerCase();
+      nameCounts.set(lower, (nameCounts.get(lower) ?? 0) + 1);
+    }
+
+    return [...buckets.entries()]
+      .map(([key, entry]) => ({
+        key,
+        ...entry,
+        disambiguate: (nameCounts.get(entry.name.toLowerCase()) ?? 0) > 1,
+      }))
+      .sort((a, b) => b.latestUpdatedAt.localeCompare(a.latestUpdatedAt));
+  });
+
+  protected readonly activeProjectFilter = computed<ProjectFilterOption | null>(
+    () => {
+      const key = this.activeProjectKey();
+      if (!key) return null;
+      const match = this.projectOptions().find((opt) => opt.key === key);
+      if (match) return match;
+      return {
+        key,
+        cwd: key,
+        name: projectBaseName(key),
+        count: 0,
+        latestUpdatedAt: '',
+        disambiguate: false,
+      };
+    },
+  );
+
+  protected readonly filteredProjectOptions = computed<ProjectFilterOption[]>(
+    () => {
+      const q = this.projectFilterQuery().trim().toLowerCase();
+      const options = this.projectOptions();
+      if (!q) return options;
+      return options.filter(
+        (opt) =>
+          opt.name.toLowerCase().includes(q) ||
+          opt.cwd.toLowerCase().includes(q) ||
+          opt.key.toLowerCase().includes(q),
+      );
+    },
+  );
+
+  protected readonly showAllProjectsOption = computed(() => {
+    const q = this.projectFilterQuery().trim().toLowerCase();
+    return !q || 'all projects'.includes(q);
+  });
+
+  protected readonly runningSessions = computed(() => {
+    const filterKey = this.activeProjectKey();
+    const { byId } = this.sessionTree();
+    return this.sessions().filter((s) => {
+      if (s.streaming !== true) return false;
+      if (!filterKey) return true;
+      return this.rootProjectKey(s, byId) === filterKey;
+    });
+  });
+
+  protected readonly totalTopLevelCount = computed(() => {
+    const filterKey = this.activeProjectKey();
+    const { roots } = this.sessionTree();
+    if (!filterKey) return roots.length;
+    return roots.filter(
+      (r) => (canonicalCwdKey(r.cwd) || NO_WORKSPACE_LABEL) === filterKey,
+    ).length;
+  });
+
+  focusSearch(): void {
+    this.searchInputRef()?.nativeElement.focus();
+  }
+
+  protected readonly projectGroups = computed<ProjectGroup[]>(() => {
+    const { byId, childrenByParent, roots } = this.sessionTree();
+    const filterKey = this.activeProjectKey();
+    const q = this.searchQuery().trim().toLowerCase();
+    const searching = q.length > 0;
+    const activeId = this.activeSessionId();
 
     // Track ancestors of the active session so its branch auto-expands
     const activeAncestors = new Set<string>();
@@ -157,9 +282,10 @@ export class SessionSidebar {
       { displayCwd: string; items: SessionSummary[] }
     >();
     for (const root of roots) {
+      const key = canonicalCwdKey(root.cwd) || NO_WORKSPACE_LABEL;
+      if (filterKey && key !== filterKey) continue;
       if (!subtreeMatches(root)) continue;
-      const displayCwd = normalizeDisplayCwd(root.cwd) || '(No workspace)';
-      const key = canonicalCwdKey(root.cwd) || '(No workspace)';
+      const displayCwd = normalizeDisplayCwd(root.cwd) || NO_WORKSPACE_LABEL;
       const bucket = groupedRoots.get(key);
       if (bucket) {
         bucket.items.push(root);
@@ -243,6 +369,65 @@ export class SessionSidebar {
     this.searchQuery.set(value);
   }
 
+  protected toggleProjectFilter(event: Event): void {
+    event.stopPropagation();
+    if (!this.allowProjectFilter()) return;
+    this.closeContextMenu();
+    const next = !this.projectFilterOpen();
+    this.projectFilterOpen.set(next);
+    if (next) {
+      this.projectFilterQuery.set('');
+      queueMicrotask(() => this.projectFilterSearchRef()?.nativeElement.focus());
+    }
+  }
+
+  protected onProjectFilterQueryInput(event: Event): void {
+    this.projectFilterQuery.set((event.target as HTMLInputElement).value);
+  }
+
+  protected onProjectFilterEscape(event: Event): void {
+    event.stopPropagation();
+    this.closeProjectFilter();
+  }
+
+  protected selectProjectFilter(key: string | null): void {
+    if (!this.allowProjectFilter()) return;
+    this.selectedProjectKey.set(key);
+    if (key) {
+      writeStorage(STORAGE_PROJECT_FILTER_KEY, key);
+    } else {
+      removeStorage(STORAGE_PROJECT_FILTER_KEY);
+    }
+    this.closeProjectFilter();
+  }
+
+  protected clearProjectFilter(event: Event): void {
+    event.stopPropagation();
+    this.selectProjectFilter(null);
+  }
+
+  private closeProjectFilter(): void {
+    if (this.projectFilterOpen()) {
+      this.projectFilterOpen.set(false);
+    }
+    if (this.projectFilterQuery()) {
+      this.projectFilterQuery.set('');
+    }
+  }
+
+  private rootProjectKey(
+    session: SessionSummary,
+    byId: ReadonlyMap<string, SessionSummary>,
+  ): string {
+    const visited = new Set<string>();
+    let cur = session;
+    while (cur.parentId && byId.has(cur.parentId) && !visited.has(cur.id)) {
+      visited.add(cur.id);
+      cur = byId.get(cur.parentId)!;
+    }
+    return canonicalCwdKey(cur.cwd) || NO_WORKSPACE_LABEL;
+  }
+
   protected toggleProject(cwd: string): void {
     this.collapsedProjects.update((prev) => {
       const next = new Set(prev);
@@ -283,7 +468,7 @@ export class SessionSidebar {
 
   protected onNewInProject(event: Event, cwd: string): void {
     event.stopPropagation();
-    this.newSession.emit(cwd === '(No workspace)' ? undefined : cwd);
+    this.newSession.emit(cwd === NO_WORKSPACE_LABEL ? undefined : cwd);
   }
 
   protected startRename(event: Event, session: SessionSummary): void {
@@ -317,6 +502,7 @@ export class SessionSidebar {
       event.clientY,
       Math.max(8, window.innerHeight - menuHeight - 8),
     );
+    this.closeProjectFilter();
     this.contextMenu.set({ kind: 'session', session, x, y });
   }
 
@@ -336,6 +522,7 @@ export class SessionSidebar {
       event.clientY,
       Math.max(8, window.innerHeight - menuHeight - 8),
     );
+    this.closeProjectFilter();
     this.contextMenu.set({
       kind: 'project',
       cwd: group.cwd,
@@ -400,15 +587,23 @@ export class SessionSidebar {
       danger: true,
     });
     if (!ok) return;
-    this.deleteProject.emit(menu.cwd === '(No workspace)' ? '' : menu.cwd);
+    this.deleteProject.emit(menu.cwd === NO_WORKSPACE_LABEL ? '' : menu.cwd);
   }
 
-  protected onDocumentClick(): void {
+  protected onDocumentClick(event?: Event): void {
     this.closeContextMenu();
+    if (!this.projectFilterOpen()) return;
+    const wrap = this.projectFilterWrapRef()?.nativeElement;
+    const target = event?.target;
+    if (wrap && target instanceof Node && wrap.contains(target)) {
+      return;
+    }
+    this.closeProjectFilter();
   }
 
   protected onEscape(): void {
     this.closeContextMenu();
+    this.closeProjectFilter();
   }
 
   protected onEditInput(event: Event): void {
@@ -437,7 +632,7 @@ export class SessionSidebar {
   }
 
   protected isDeletingProject(cwd: string): boolean {
-    const normalized = cwd === '(No workspace)' ? '' : cwd;
+    const normalized = cwd === NO_WORKSPACE_LABEL ? '' : cwd;
     return (
       this.deletingProjectCwds().has(cwd) ||
       this.deletingProjectCwds().has(normalized)

@@ -274,6 +274,7 @@
           [sessions]="sessions()"
           [activeSessionId]="activeSession()?.id ?? null"
           [openTabIds]="isVsCode ? [] : openTabIds()"
+          [allowProjectFilter]="!isVsCode"
           [reconciling]="reconciling()"
           [deletingSessionIds]="deletingSessionIds()"
           [deletingProjectCwds]="deletingProjectCwds()"
