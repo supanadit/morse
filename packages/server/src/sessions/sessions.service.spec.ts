@@ -120,7 +120,7 @@ describe('SessionsService', () => {
     expect(await service.listSessions()).toHaveLength(1);
 
     const streamedPromise = firstValueFrom(
-      service.streamEvents(expectedId).pipe(take(9), toArray()),
+      service.streamEvents(expectedId).pipe(take(8), toArray()),
     );
 
     const sent = await service.sendPrompt(expectedId, { text: 'Hello' });
@@ -134,7 +134,6 @@ describe('SessionsService', () => {
       'session/activity',
       'session/activity',
       'session/message',
-      'session/update',
       'session/usage',
       'session/activity',
       'turn/done',
@@ -224,9 +223,12 @@ describe('SessionsService', () => {
     expect(resumed.messages[0]).toMatchObject({ role: 'user', text: 'Hi past' });
     expect(resumed.messages[1]).toMatchObject({
       role: 'assistant',
-      thinking: 'pondering',
       text: 'Hello back',
     });
+    expect(resumed.messages[1]?.segments).toMatchObject([
+      { kind: 'steps', steps: [{ kind: 'thought', content: 'pondering' }] },
+      { kind: 'text', text: 'Hello back' },
+    ]);
 
     // Shutdown closes hot sessions without deleting persisted records
     await service.onModuleDestroy();
@@ -359,16 +361,20 @@ describe('SessionsService', () => {
 
     const detail = await service.getSession(created.id);
     const assistant = detail.messages[1]!;
-    expect(assistant.steps).toHaveLength(2);
+    const steps = (assistant.segments ?? []).flatMap((seg) =>
+      seg.kind === 'steps' ? seg.steps : [],
+    );
+    expect(steps).toHaveLength(2);
+    expect(assistant.steps).toBeUndefined();
 
-    const bashStep = assistant.steps![0]!;
+    const bashStep = steps[0]!;
     expect(bashStep.input).toContain('echo hi && echo bye');
     expect(bashStep.output).toBe('hi\nbye\n');
     expect(bashStep.status).toBe('completed');
     expect(bashStep.startedAt).toEqual(expect.any(Number));
     expect(bashStep.durationMs).toEqual(expect.any(Number));
 
-    const editStep = assistant.steps![1]!;
+    const editStep = steps[1]!;
     expect(editStep.preview).toBe('a.ts');
     expect(editStep.input).toContain('"path": "a.ts"');
     expect(editStep.output).toContain('--- a.ts');

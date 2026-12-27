@@ -110,27 +110,34 @@ export class DiagramCanvasService {
   private activePan: PanSession | null = null;
 
   attach(container: HTMLElement): () => void {
-    const scan = () => {
-      const blocks = container.querySelectorAll<HTMLElement>(
+    const scanNode = (root: HTMLElement) => {
+      if (root.matches('.md-diagram-block[data-diagram-kind]')) {
+        this.hydrateBlock(root);
+        return;
+      }
+      if (root.childElementCount === 0) {
+        return;
+      }
+      const blocks = root.querySelectorAll<HTMLElement>(
         '.md-diagram-block[data-diagram-kind]',
       );
       blocks.forEach((block) => this.hydrateBlock(block));
     };
 
-    scan();
+    scanNode(container);
 
     const observer =
       typeof MutationObserver !== 'undefined'
         ? new MutationObserver((mutations) => {
-            let needsScan = false;
             for (const m of mutations) {
-              if (m.type === 'childList' && m.addedNodes.length > 0) {
-                needsScan = true;
-                break;
+              if (m.type !== 'childList' || m.addedNodes.length === 0) {
+                continue;
               }
-            }
-            if (needsScan) {
-              scan();
+              for (const node of m.addedNodes) {
+                if (node instanceof HTMLElement) {
+                  scanNode(node);
+                }
+              }
             }
           })
         : null;

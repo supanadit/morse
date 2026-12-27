@@ -19,6 +19,7 @@ import type {
   EditMessageRequest,
   EditMessageResponse,
   EnqueuePromptRequest,
+  FinalizedStepUpdate,
   ForkMessageRequest,
   ForkMessageResponse,
   PrepareSwitchEngineRequest,
@@ -30,6 +31,7 @@ import type {
   SessionActivity,
   SessionDetail,
   SessionMessage,
+  SessionMessageDelta,
   SessionMessagesPage,
   SessionQueueState,
   SessionSummary,
@@ -58,7 +60,7 @@ import {
 } from './session-handoff.js';
 import { SessionAttachmentStore } from './session-attachment-store.js';
 import { runTieredCompactionPipeline } from './session-compaction.js';
-import { cloneMessage } from './session-event-parser.js';
+import { compactMessageForWire } from './session-event-parser.js';
 import {
   canonicalCwdKey,
   extractEnginePromptMedia,
@@ -721,7 +723,7 @@ export class SessionsRuntime {
         this.recordTurnSpeed(managed);
         const lastMsg = managed.messages[managed.messages.length - 1];
         if (lastMsg?.role === 'assistant' && lastMsg.steps) {
-          let changed = false;
+          const updates: FinalizedStepUpdate[] = [];
           const nowMs = Date.now();
           for (const step of lastMsg.steps) {
             if (step.status === 'running') {
@@ -732,13 +734,24 @@ export class SessionsRuntime {
               ) {
                 step.durationMs = Math.max(0, nowMs - step.startedAt);
               }
-              changed = true;
+              updates.push({
+                id: step.id,
+                status: 'completed',
+                ...(step.durationMs !== undefined
+                  ? { durationMs: step.durationMs }
+                  : {}),
+              });
             }
           }
-          if (changed) {
+          if (updates.length > 0) {
+            const delta: SessionMessageDelta = {
+              kind: 'finalize_steps',
+              messageId: lastMsg.id,
+              updates,
+            };
             managed.events$.next({
-              type: 'session/message',
-              data: cloneMessage(lastMsg),
+              type: 'session/message-delta',
+              data: delta,
             });
           }
         }
@@ -756,7 +769,7 @@ export class SessionsRuntime {
                 managed.messages.push(msg);
                 managed.events$.next({
                   type: 'session/message',
-                  data: cloneMessage(msg),
+                  data: compactMessageForWire(msg),
                 });
               }
             }
@@ -1009,7 +1022,7 @@ export class SessionsRuntime {
   ): void {
     const lastMsg = managed.messages[managed.messages.length - 1];
     if (lastMsg?.role === 'assistant' && lastMsg.steps) {
-      let changed = false;
+      const updates: FinalizedStepUpdate[] = [];
       const nowMs = Date.now();
       for (const step of lastMsg.steps) {
         if (step.status === 'running') {
@@ -1017,13 +1030,24 @@ export class SessionsRuntime {
           if (step.startedAt !== undefined && step.durationMs === undefined) {
             step.durationMs = Math.max(0, nowMs - step.startedAt);
           }
-          changed = true;
+          updates.push({
+            id: step.id,
+            status: finalStatus,
+            ...(step.durationMs !== undefined
+              ? { durationMs: step.durationMs }
+              : {}),
+          });
         }
       }
-      if (changed) {
+      if (updates.length > 0) {
+        const delta: SessionMessageDelta = {
+          kind: 'finalize_steps',
+          messageId: lastMsg.id,
+          updates,
+        };
         managed.events$.next({
-          type: 'session/message',
-          data: cloneMessage(lastMsg),
+          type: 'session/message-delta',
+          data: delta,
         });
       }
     }
@@ -1556,8 +1580,12 @@ export class SessionsRuntime {
     managed: ManagedSession,
     activity: SessionActivity,
   ): void {
-    managed.currentActivity =
-      activity.status === 'idle' ? undefined : activity;
+    const prev = managed.currentActivity;
+    const next = activity.status === 'idle' ? undefined : activity;
+    if (prev?.status === next?.status && prev?.detail === next?.detail) {
+      return;
+    }
+    managed.currentActivity = next;
     managed.events$.next({
       type: 'session/activity',
       data: activity,

@@ -95,6 +95,45 @@ export interface SessionMessage {
   createdAt: string;
 }
 
+export interface CompletedThoughtDelta {
+  id: string;
+  durationMs?: number;
+}
+
+export interface FinalizedStepUpdate {
+  id: string;
+  status: TraceStepStatus;
+  durationMs?: number;
+}
+
+export type SessionMessageDelta =
+  | {
+      kind: 'text_delta';
+      messageId: string;
+      chunk: string;
+      completedThoughts?: CompletedThoughtDelta[];
+    }
+  | {
+      kind: 'thought_delta';
+      messageId: string;
+      stepId: string;
+      chunk: string;
+      preview: string;
+      startedAt?: number;
+      status: TraceStepStatus;
+    }
+  | {
+      kind: 'step_upsert';
+      messageId: string;
+      step: SessionTraceStep;
+      completedThoughts?: CompletedThoughtDelta[];
+    }
+  | {
+      kind: 'finalize_steps';
+      messageId: string;
+      updates: FinalizedStepUpdate[];
+    };
+
 export interface SessionActivity {
   sessionId: string;
   status: 'thinking' | 'typing' | 'tool' | 'idle';

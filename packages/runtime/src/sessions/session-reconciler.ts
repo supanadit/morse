@@ -23,7 +23,7 @@ import {
 } from './session-disk-sync.js';
 import { registerSegmentContinuation } from './session-engine-switch.js';
 import {
-  cloneMessage,
+  compactMessageForWire,
   deriveExternalActivity,
 } from './session-event-parser.js';
 import { decorateSegmentMessages } from './session-handoff.js';
@@ -309,7 +309,7 @@ export async function syncHotSessionFromDisk(
       if (sameLastId && nextLast) {
         managed.events$.next({
           type: 'session/message',
-          data: cloneMessage(nextLast),
+          data: compactMessageForWire(nextLast),
         });
       } else {
         managed.events$.next({

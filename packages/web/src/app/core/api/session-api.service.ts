@@ -19,6 +19,7 @@ import type {
   SessionActivity,
   SessionDetail,
   SessionMessage,
+  SessionMessageDelta,
   SessionMessagesPage,
   SessionQueueState,
   SessionSummary,
@@ -36,6 +37,7 @@ import { VsCodeBridgeService } from '@core/host/vscode-bridge.service';
 
 export type SessionStreamEvent =
   | { type: 'session/message'; message: SessionMessage }
+  | { type: 'session/message-delta'; delta: SessionMessageDelta }
   | { type: 'session/sync' }
   | { type: 'session/activity'; activity: SessionActivity }
   | { type: 'session/usage'; usage: SessionUsage }
@@ -543,6 +545,12 @@ export class SessionApiService {
                 message: raw.data as SessionMessage,
               });
               break;
+            case 'session/message-delta':
+              onEvent({
+                type: 'session/message-delta',
+                delta: raw.data as SessionMessageDelta,
+              });
+              break;
             case 'session/sync':
               onEvent({ type: 'session/sync' });
               break;
@@ -626,6 +634,11 @@ export class SessionApiService {
     source.addEventListener('session/message', (ev) => {
       const message = safeParseSse<SessionMessage>(ev);
       if (message) onEvent({ type: 'session/message', message });
+    });
+
+    source.addEventListener('session/message-delta', (ev) => {
+      const delta = safeParseSse<SessionMessageDelta>(ev);
+      if (delta) onEvent({ type: 'session/message-delta', delta });
     });
 
     source.addEventListener('session/sync', () => {

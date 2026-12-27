@@ -64,7 +64,7 @@ export class TurnTrace {
       }
       const timer = setInterval(() => {
         this.tick.update((n) => n + 1);
-      }, 100);
+      }, 250);
       onCleanup(() => clearInterval(timer));
     });
   }

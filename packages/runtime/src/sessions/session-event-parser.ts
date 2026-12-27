@@ -5,6 +5,7 @@ import {
   trailingThoughtStep,
 } from '@morse/core';
 import type {
+  CompletedThoughtDelta,
   PromptAttachment,
   SessionActivity,
   SessionMessage,
@@ -101,11 +102,37 @@ export function cloneMessage(message: SessionMessage): SessionMessage {
   };
 }
 
+/**
+ * Projects a message for wire transport, omitting redundant `steps` and
+ * `thinking` fields when `segments` already holds the complete ordered trace
+ * steps and thought bodies (avoids 2x-3x JSON duplication on long turns).
+ */
+export function compactMessageForWire(message: SessionMessage): SessionMessage {
+  if (!message.segments || message.segments.length === 0) {
+    return cloneMessage(message);
+  }
+  const hasThoughtSegment = message.segments.some(
+    (seg) =>
+      seg.kind === 'steps' && seg.steps.some((step) => step.kind === 'thought'),
+  );
+  const { steps: _steps, thinking, ...rest } = message;
+  return {
+    ...rest,
+    ...(!hasThoughtSegment && thinking !== undefined ? { thinking } : {}),
+    segments: message.segments.map((seg) =>
+      seg.kind === 'steps'
+        ? { kind: 'steps', steps: seg.steps.map((s) => ({ ...s })) }
+        : { ...seg },
+    ),
+  };
+}
+
 export function markRunningThoughtsCompleted(
   message: SessionMessage,
   nowMs?: number,
-): void {
-  if (!message.steps) return;
+): CompletedThoughtDelta[] {
+  if (!message.steps) return [];
+  const completed: CompletedThoughtDelta[] = [];
   for (const step of message.steps) {
     if (step.kind === 'thought' && step.status === 'running') {
       step.status = 'completed';
@@ -116,8 +143,15 @@ export function markRunningThoughtsCompleted(
       ) {
         step.durationMs = Math.max(0, nowMs - step.startedAt);
       }
+      completed.push({
+        id: step.id,
+        ...(step.durationMs !== undefined
+          ? { durationMs: step.durationMs }
+          : {}),
+      });
     }
   }
+  return completed;
 }
 
 export function appendThoughtStep(
@@ -125,7 +159,7 @@ export function appendThoughtStep(
   chunk: string,
   status: TraceStepStatus = 'completed',
   nowMs?: number,
-): void {
+): SessionTraceStep {
   const last = trailingThoughtStep(message);
   if (last) {
     last.content = (last.content ?? '') + chunk;
@@ -134,9 +168,9 @@ export function appendThoughtStep(
     if (last.startedAt === undefined && nowMs !== undefined) {
       last.startedAt = nowMs;
     }
-    return;
+    return last;
   }
-  appendAssistantStepSegment(message, {
+  const created: SessionTraceStep = {
     id: randomUUID(),
     kind: 'thought',
     title: 'Thinking',
@@ -144,7 +178,9 @@ export function appendThoughtStep(
     preview: summarizeLine(chunk),
     ...(nowMs !== undefined ? { startedAt: nowMs } : {}),
     status,
-  });
+  };
+  appendAssistantStepSegment(message, created);
+  return created;
 }
 
 export function upsertToolStep(

@@ -133,4 +133,71 @@ describe('session-stream-handler', () => {
     expect(resolve).toHaveBeenCalledWith({ action: 'cancel' });
     expect(managed.pendingInteractions.size).toBe(0);
   });
+
+  it('emits initial session/message then compact session/message-delta events without raw session/update spam', () => {
+    const managed = makeSession('a', true);
+    const emitted: RuntimeEvent[] = [];
+    managed.events$.subscribe((ev) => emitted.push(ev));
+    const deps = {
+      enginesService: {},
+      emitActivity: vi.fn(),
+      emitUsage: vi.fn(),
+    };
+
+    handleEngineEvent(deps, managed, {
+      type: 'session/update',
+      payload: {
+        sessionUpdate: 'agent_thought_chunk',
+        content: { type: 'text', text: 'First ' },
+      },
+    });
+    handleEngineEvent(deps, managed, {
+      type: 'session/update',
+      payload: {
+        sessionUpdate: 'agent_thought_chunk',
+        content: { type: 'text', text: 'thought' },
+      },
+    });
+    handleEngineEvent(deps, managed, {
+      type: 'session/update',
+      payload: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tool-1',
+        title: 'read src/a.ts',
+        kind: 'read',
+        status: 'in_progress',
+      },
+    });
+    handleEngineEvent(deps, managed, {
+      type: 'session/update',
+      payload: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'Done!' },
+      },
+    });
+
+    expect(emitted.map((e) => e.type)).toEqual([
+      'session/message',
+      'session/message-delta',
+      'session/message-delta',
+      'session/message-delta',
+    ]);
+    expect(emitted[0]?.data).not.toHaveProperty('steps');
+    expect(emitted[0]?.data).not.toHaveProperty('thinking');
+    expect(emitted[1]?.data).toMatchObject({
+      kind: 'thought_delta',
+      chunk: 'thought',
+    });
+    expect(emitted[2]?.data).toMatchObject({
+      kind: 'step_upsert',
+      step: { id: 'tool-1', title: 'Read', preview: 'src/a.ts' },
+    });
+    expect(
+      (emitted[2]?.data as { completedThoughts?: unknown[] }).completedThoughts,
+    ).toHaveLength(1);
+    expect(emitted[3]?.data).toMatchObject({
+      kind: 'text_delta',
+      chunk: 'Done!',
+    });
+  });
 });

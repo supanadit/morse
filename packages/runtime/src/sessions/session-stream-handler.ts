@@ -10,6 +10,7 @@ import type {
   ResolveInteractionRequest,
   SessionActivity,
   SessionMessage,
+  SessionMessageDelta,
   SessionUsage,
 } from '@morse/protocol';
 import type { EnginesRuntime } from '../engines/engines-runtime.js';
@@ -18,7 +19,7 @@ import {
   appendAssistantText,
   appendThoughtStep,
   applyUsageUpdate,
-  cloneMessage,
+  compactMessageForWire,
   extractUpdateImage,
   extractUpdateKind,
   extractUpdateText,
@@ -268,10 +269,6 @@ export function handleEngineEvent(
   if (updateKind === 'usage_update') {
     applyUsageUpdate(managed, event.payload);
     deps.emitUsage(managed);
-    managed.events$.next({
-      type: event.type,
-      data: event,
-    });
     return;
   }
 
@@ -309,8 +306,17 @@ export function handleEngineEvent(
   if (updateKind === 'agent_message_chunk') {
     const textChunk = extractUpdateText(event.payload);
     if (textChunk !== undefined) {
+      const hadActive = Boolean(
+        managed.activeAssistantMessageId &&
+          managed.messages.some(
+            (m) => m.id === managed.activeAssistantMessageId,
+          ),
+      );
       const assistantMsg = getOrCreateAssistantMessage(managed, now);
-      markRunningThoughtsCompleted(assistantMsg, nowMs);
+      const completedThoughts = markRunningThoughtsCompleted(
+        assistantMsg,
+        nowMs,
+      );
       appendAssistantText(assistantMsg, textChunk);
       managed.record.updatedAt = nowMs;
       deps.emitActivity(managed, {
@@ -318,34 +324,80 @@ export function handleEngineEvent(
         status: 'typing',
         detail: 'Writing...',
       });
-      managed.events$.next({
-        type: 'session/message',
-        data: cloneMessage(assistantMsg),
-      });
+      if (!hadActive) {
+        managed.events$.next({
+          type: 'session/message',
+          data: compactMessageForWire(assistantMsg),
+        });
+      } else {
+        const delta: SessionMessageDelta = {
+          kind: 'text_delta',
+          messageId: assistantMsg.id,
+          chunk: textChunk,
+          ...(completedThoughts.length > 0 ? { completedThoughts } : {}),
+        };
+        managed.events$.next({
+          type: 'session/message-delta',
+          data: delta,
+        });
+      }
     }
   } else if (updateKind === 'agent_thought_chunk') {
     const thoughtChunk = extractUpdateText(event.payload);
     if (thoughtChunk !== undefined) {
+      const hadActive = Boolean(
+        managed.activeAssistantMessageId &&
+          managed.messages.some(
+            (m) => m.id === managed.activeAssistantMessageId,
+          ),
+      );
       const assistantMsg = getOrCreateAssistantMessage(managed, now);
       assistantMsg.thinking = (assistantMsg.thinking ?? '') + thoughtChunk;
-      appendThoughtStep(assistantMsg, thoughtChunk, 'running', nowMs);
+      const step = appendThoughtStep(
+        assistantMsg,
+        thoughtChunk,
+        'running',
+        nowMs,
+      );
       managed.record.updatedAt = nowMs;
       deps.emitActivity(managed, {
         sessionId: managed.record.id,
         status: 'thinking',
         detail: 'Thinking...',
       });
-      managed.events$.next({
-        type: 'session/message',
-        data: cloneMessage(assistantMsg),
-      });
+      if (!hadActive) {
+        managed.events$.next({
+          type: 'session/message',
+          data: compactMessageForWire(assistantMsg),
+        });
+      } else {
+        const delta: SessionMessageDelta = {
+          kind: 'thought_delta',
+          messageId: assistantMsg.id,
+          stepId: step.id,
+          chunk: thoughtChunk,
+          preview: step.preview ?? '',
+          ...(step.startedAt !== undefined
+            ? { startedAt: step.startedAt }
+            : {}),
+          status: step.status ?? 'running',
+        };
+        managed.events$.next({
+          type: 'session/message-delta',
+          data: delta,
+        });
+      }
     }
   } else if (
     updateKind === 'tool_call' ||
     updateKind === 'tool_call_update'
   ) {
+    const hadActive = Boolean(
+      managed.activeAssistantMessageId &&
+        managed.messages.some((m) => m.id === managed.activeAssistantMessageId),
+    );
     const assistantMsg = getOrCreateAssistantMessage(managed, now);
-    markRunningThoughtsCompleted(assistantMsg, nowMs);
+    const completedThoughts = markRunningThoughtsCompleted(assistantMsg, nowMs);
     const step = upsertToolStep(
       assistantMsg,
       event.payload,
@@ -358,17 +410,25 @@ export function handleEngineEvent(
       status: 'tool',
       detail: step.title ? `Running ${step.title}...` : 'Running tool...',
     });
-    managed.events$.next({
-      type: 'session/message',
-      data: cloneMessage(assistantMsg),
-    });
+    if (!hadActive) {
+      managed.events$.next({
+        type: 'session/message',
+        data: compactMessageForWire(assistantMsg),
+      });
+    } else {
+      const delta: SessionMessageDelta = {
+        kind: 'step_upsert',
+        messageId: assistantMsg.id,
+        step: { ...step },
+        ...(completedThoughts.length > 0 ? { completedThoughts } : {}),
+      };
+      managed.events$.next({
+        type: 'session/message-delta',
+        data: delta,
+      });
+    }
     if (updateKind === 'tool_call') {
       deps.emitUsage(managed);
     }
   }
-
-  managed.events$.next({
-    type: event.type,
-    data: event,
-  });
 }

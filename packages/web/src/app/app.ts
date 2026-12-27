@@ -395,14 +395,53 @@ export class App implements OnInit, OnDestroy {
   protected readonly filesPanelOpen = this.layout.filesPanelOpen;
   protected readonly usagePanelOpen = this.layout.usagePanelOpen;
   protected readonly rightPanelWidth = this.layout.rightPanelWidth;
+  private readonly activeSessionId = computed(
+    () => this.activeSession()?.id ?? null,
+  );
+  private readonly activeSessionCwd = computed(
+    () => this.activeSession()?.cwd,
+  );
+  private readonly activeSessionEngineId = computed(
+    () => this.activeSession()?.engineId,
+  );
+  private readonly activeSessionModels = computed(
+    () => this.activeSession()?.models,
+  );
+  private readonly activeSessionModes = computed(
+    () => this.activeSession()?.modes,
+  );
+  private readonly activeSessionThinkingLevels = computed(
+    () => this.activeSession()?.thinkingLevels,
+  );
+  private readonly activeSessionCommands = computed(
+    () => this.activeSession()?.commands,
+  );
+  private readonly activeSessionTabMeta = computed(
+    () => {
+      const active = this.activeSession();
+      return active
+        ? { id: active.id, title: active.title, engineId: active.engineId }
+        : null;
+    },
+    {
+      equal: (a, b) =>
+        a === b ||
+        (a !== null &&
+          b !== null &&
+          a.id === b.id &&
+          a.title === b.title &&
+          a.engineId === b.engineId),
+    },
+  );
+
   protected readonly activeWorkspaceCwd = computed(
-    () => this.activeSession()?.cwd || this.selectedCwd() || undefined,
+    () => this.activeSessionCwd() || this.selectedCwd() || undefined,
   );
   protected readonly hasWorkspaceContext = computed(
     () =>
       this.openTabs().length > 0 ||
       this.activeFileTab() !== undefined ||
-      this.activeSession() !== null,
+      this.activeSessionId() !== null,
   );
   protected readonly showRightPanel = computed(() => {
     const panel = this.rightPanel();
@@ -542,7 +581,7 @@ export class App implements OnInit, OnDestroy {
 
   protected readonly openTabs = computed<OpenTab[]>(() => {
     const byId = new Map(this.sessions().map((s) => [s.id, s]));
-    const active = this.activeSession();
+    const active = this.activeSessionTabMeta();
     const drafts = this.draftTabs();
     return this.openTabIds()
       .map((id): OpenTab | null => {
@@ -601,9 +640,9 @@ export class App implements OnInit, OnDestroy {
   });
 
   protected readonly models = computed<ModelOption[]>(() => {
-    const active = this.activeSession();
-    if (active?.models?.length) {
-      return active.models.map((m) => ({
+    const activeModels = this.activeSessionModels();
+    if (activeModels?.length) {
+      return activeModels.map((m) => ({
         id: m.id,
         label: m.name,
         provider: m.provider,
@@ -613,7 +652,7 @@ export class App implements OnInit, OnDestroy {
         capabilities: m.capabilities,
       }));
     }
-    const targetEngine = active?.engineId ?? this.selectedEngineId();
+    const targetEngine = this.activeSessionEngineId() ?? this.selectedEngineId();
     if (
       this.engineCatalog.engineCatalogForId() === targetEngine &&
       this.engineModels().length
@@ -626,11 +665,11 @@ export class App implements OnInit, OnDestroy {
     return [{ id: 'default', label: 'Default model' }];
   });
   protected readonly composerCommands = computed<SlashCommandOption[]>(() => {
-    const active = this.activeSession();
-    if (active?.commands?.length) {
-      return active.commands;
+    const activeCommands = this.activeSessionCommands();
+    if (activeCommands?.length) {
+      return activeCommands;
     }
-    const targetEngine = active?.engineId ?? this.selectedEngineId();
+    const targetEngine = this.activeSessionEngineId() ?? this.selectedEngineId();
     if (this.engineCatalog.engineCatalogForId() === targetEngine) {
       return this.engineCommands();
     }
@@ -669,41 +708,41 @@ export class App implements OnInit, OnDestroy {
   protected readonly projectPickerOpen = this.overlays.projectPickerOpen;
 
   protected readonly modes = computed<ModelOption[]>(() => {
-    const active = this.activeSession();
-    if (active?.modes?.length) {
-      return active.modes.map((m) => ({
+    const activeModes = this.activeSessionModes();
+    if (activeModes?.length) {
+      return activeModes.map((m) => ({
         id: m.id,
         label: m.name,
         description: m.description,
       }));
     }
-    const targetEngine = active?.engineId ?? this.selectedEngineId();
+    const targetEngine = this.activeSessionEngineId() ?? this.selectedEngineId();
     return this.engineCatalog.engineCatalogForId() === targetEngine
       ? this.engineModes()
       : [];
   });
 
   protected readonly thinkingLevels = computed<ModelOption[]>(() => {
-    const active = this.activeSession();
-    if (active?.thinkingLevels?.length) {
-      return active.thinkingLevels.map((t) => ({ id: t.id, label: t.name }));
+    const activeThinking = this.activeSessionThinkingLevels();
+    if (activeThinking?.length) {
+      return activeThinking.map((t) => ({ id: t.id, label: t.name }));
     }
-    const targetEngine = active?.engineId ?? this.selectedEngineId();
+    const targetEngine = this.activeSessionEngineId() ?? this.selectedEngineId();
     return this.engineCatalog.engineCatalogForId() === targetEngine
       ? this.engineThinkingLevels()
       : [];
   });
 
   protected readonly activeEngineId = computed<string | null>(
-    () => this.activeSession()?.engineId ?? this.selectedEngineId(),
+    () => this.activeSessionEngineId() ?? this.selectedEngineId(),
   );
 
   protected readonly hasRealActiveSession = computed(() => {
-    const active = this.activeSession();
+    const id = this.activeSessionId();
     return (
-      active !== null &&
-      !active.id.startsWith(DRAFT_TAB_PREFIX) &&
-      !active.id.startsWith(PENDING_SESSION_PREFIX)
+      id !== null &&
+      !id.startsWith(DRAFT_TAB_PREFIX) &&
+      !id.startsWith(PENDING_SESSION_PREFIX)
     );
   });
 
@@ -750,7 +789,7 @@ export class App implements OnInit, OnDestroy {
   });
 
   protected readonly activeTuiActions = computed<EngineTuiAction[]>(() => {
-    const id = this.activeSession()?.engineId ?? this.selectedEngineId();
+    const id = this.activeSessionEngineId() ?? this.selectedEngineId();
     if (!id || this.activeEngineCapabilities()?.tui !== true) {
       return [];
     }
@@ -758,7 +797,7 @@ export class App implements OnInit, OnDestroy {
   });
 
   protected readonly activeWorkspaceLabel = computed(() => {
-    const cwd = this.activeSession()?.cwd ?? this.selectedCwd();
+    const cwd = this.activeSessionCwd() ?? this.selectedCwd();
     if (!cwd) return undefined;
     const parts = cwd.split(/[\\/]/).filter(Boolean);
     return parts.at(-1) ?? cwd;

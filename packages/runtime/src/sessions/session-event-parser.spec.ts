@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   appendThoughtStep,
   applyUsageUpdate,
+  compactMessageForWire,
   extractUpdateImage,
   extractUpdateKind,
   extractUpdateText,
@@ -106,6 +107,35 @@ describe('session-event-parser', () => {
       outputTokens: 60,
     });
     expect(target.sawContextUsedInTurn).toBe(true);
+  });
+
+  it('compacts messages with segments for wire transport without losing data', () => {
+    const msg = baseAssistant();
+    msg.thinking = 'pondering';
+    appendThoughtStep(msg, 'pondering', 'completed', 100);
+    upsertToolStep(msg, { toolCallId: 't1', title: 'Read', status: 'completed' }, true, 200);
+
+    const compacted = compactMessageForWire(msg);
+    expect(compacted.steps).toBeUndefined();
+    expect(compacted.thinking).toBeUndefined();
+    expect(compacted.segments).toHaveLength(1);
+    expect(compacted.segments?.[0]).toMatchObject({
+      kind: 'steps',
+      steps: [
+        { kind: 'thought', content: 'pondering' },
+        { id: 't1', kind: 'tool', title: 'Read' },
+      ],
+    });
+
+    // Messages without segments keep legacy steps/thinking intact.
+    const legacy: SessionMessage = {
+      ...baseAssistant(),
+      thinking: 'raw thought',
+      steps: [{ id: 's1', kind: 'tool', title: 'Run', status: 'completed' }],
+    };
+    const legacyWire = compactMessageForWire(legacy);
+    expect(legacyWire.thinking).toBe('raw thought');
+    expect(legacyWire.steps).toHaveLength(1);
   });
 });
 

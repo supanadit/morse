@@ -121,6 +121,72 @@ describe('SessionStore', () => {
     expect(store.errorMessage()).toBe('Boom');
   });
 
+  it('applies incremental session/message-delta events without dropping prior segments', () => {
+    const initial = makeDetail({
+      messages: [
+        {
+          id: 'm1',
+          role: 'user',
+          text: 'Hello',
+          createdAt: '2026-12-20T00:00:00.000Z',
+        },
+        {
+          id: 'a1',
+          role: 'assistant',
+          text: '',
+          segments: [
+            {
+              kind: 'steps',
+              steps: [
+                {
+                  id: 'th-1',
+                  kind: 'thought',
+                  title: 'Thinking',
+                  content: 'Plan',
+                  preview: 'Plan',
+                  status: 'running',
+                },
+              ],
+            },
+          ],
+          createdAt: '2026-12-20T00:00:01.000Z',
+        },
+      ],
+    });
+    store.activeSession.set(initial);
+
+    store.handleSessionStreamEvent('s1', {
+      type: 'session/message-delta',
+      delta: {
+        kind: 'thought_delta',
+        messageId: 'a1',
+        stepId: 'th-1',
+        chunk: 'ning',
+        preview: 'Planning',
+        status: 'running',
+      },
+    });
+
+    expect(store.streaming()).toBe(true);
+    expect(store.activeOutputChars()).toBe(8);
+    expect(store.activeSession()?.messages[1]?.segments?.[0]).toMatchObject({
+      kind: 'steps',
+      steps: [{ id: 'th-1', content: 'Planning', preview: 'Planning' }],
+    });
+
+    store.handleSessionStreamEvent('s1', {
+      type: 'session/message-delta',
+      delta: {
+        kind: 'text_delta',
+        messageId: 'a1',
+        chunk: 'Ready!',
+        completedThoughts: [{ id: 'th-1', durationMs: 50 }],
+      },
+    });
+    expect(store.activeSession()?.messages[1]?.text).toBe('Ready!');
+    expect(store.activeOutputChars()).toBe(14);
+  });
+
   it('rolls back optimistic queue removal on API failure', async () => {
     store.activeSession.set(makeDetail());
     store.applyQueueState({

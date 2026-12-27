@@ -25,6 +25,14 @@ export interface TranscriptScrollContext {
 export class TranscriptScrollService {
   private readonly positions = new Map<string, SessionScrollSnapshot>();
   private scrollRafId: number | null = null;
+  private scrollToBottomRafId: number | null = null;
+  private scrollToBottomInnerRafId: number | null = null;
+  private scrollToBottomForce = false;
+  private scrollToBottomTask: {
+    getContainer: () => HTMLElement | undefined;
+    getLastTurnId: () => string | undefined;
+    onActiveTurnChange: (id: string) => void;
+  } | null = null;
   private scrolledAway = false;
 
   get isUserScrolledAway(): boolean {
@@ -40,6 +48,16 @@ export class TranscriptScrollService {
       cancelAnimationFrame(this.scrollRafId);
       this.scrollRafId = null;
     }
+    if (this.scrollToBottomRafId !== null) {
+      cancelAnimationFrame(this.scrollToBottomRafId);
+      this.scrollToBottomRafId = null;
+    }
+    if (this.scrollToBottomInnerRafId !== null) {
+      cancelAnimationFrame(this.scrollToBottomInnerRafId);
+      this.scrollToBottomInnerRafId = null;
+    }
+    this.scrollToBottomForce = false;
+    this.scrollToBottomTask = null;
   }
 
   handleScroll(
@@ -173,21 +191,42 @@ export class TranscriptScrollService {
   ): void {
     if (force) {
       this.scrolledAway = false;
+      this.scrollToBottomForce = true;
+    }
+    this.scrollToBottomTask = {
+      getContainer,
+      getLastTurnId,
+      onActiveTurnChange,
+    };
+    if (this.scrollToBottomRafId !== null) {
+      return;
     }
     const snap = () => {
-      if (!force && this.scrolledAway) return;
-      const el = getContainer();
+      const task = this.scrollToBottomTask;
+      if (!task) return;
+      if (!this.scrollToBottomForce && this.scrolledAway) return;
+      const el = task.getContainer();
       if (el) {
         el.scrollTop = el.scrollHeight;
       }
-      const lastTurnId = getLastTurnId();
+      const lastTurnId = task.getLastTurnId();
       if (lastTurnId) {
-        onActiveTurnChange(lastTurnId);
+        task.onActiveTurnChange(lastTurnId);
       }
     };
-    requestAnimationFrame(() => {
+    this.scrollToBottomRafId = requestAnimationFrame(() => {
+      this.scrollToBottomRafId = null;
       snap();
-      requestAnimationFrame(snap);
+      if (this.scrollToBottomForce) {
+        this.scrollToBottomInnerRafId = requestAnimationFrame(() => {
+          this.scrollToBottomInnerRafId = null;
+          snap();
+          this.scrollToBottomForce = false;
+          this.scrollToBottomTask = null;
+        });
+      } else {
+        this.scrollToBottomTask = null;
+      }
     });
   }
 

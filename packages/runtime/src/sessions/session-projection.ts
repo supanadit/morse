@@ -14,6 +14,7 @@ import type {
   SessionUsage,
   SlashCommandOption,
 } from '@morse/protocol';
+import { compactMessageForWire } from './session-event-parser.js';
 import { formatTurnPreview } from './session-formatting.js';
 
 export interface ProjectableSessionState {
@@ -111,7 +112,9 @@ export function sliceVirtualMessages(
   const virtualStart = prefix + localStart;
 
   return {
-    messages: state.messages.slice(localStart, localEnd),
+    messages: state.messages
+      .slice(localStart, localEnd)
+      .map((m) => compactMessageForWire(m)),
     totalMessages: total,
     hasMoreMessages: virtualStart > 0,
     firstMessageIndex: virtualStart,

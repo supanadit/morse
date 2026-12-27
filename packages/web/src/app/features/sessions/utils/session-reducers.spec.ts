@@ -6,9 +6,11 @@ import type {
 import {
   applySessionInteractionRequested,
   applySessionInteractionResolved,
+  applySessionMessageDelta,
   applySessionQueueState,
   collectSessionTreeIds,
   countAssistantOutputChars,
+  hasRunningTraceStep,
   mergeSessionControlsUpdate,
   removeOptimisticUserMessage,
   setSessionStreamingFlag,
@@ -193,12 +195,129 @@ describe('session-reducers', () => {
     expect(updated.title).toBe('Pinned');
   });
 
-  it('countAssistantOutputChars sums assistant text and thinking lengths only', () => {
+  it('countAssistantOutputChars sums assistant text and thinking lengths from legacy and compacted messages', () => {
     const total = countAssistantOutputChars([
       makeMessage({ role: 'user', text: 'ignored' }),
       makeMessage({ role: 'assistant', text: 'hello', thinking: 'hmm' }),
-      makeMessage({ role: 'assistant', text: '!' }),
+      makeMessage({
+        role: 'assistant',
+        text: '!',
+        segments: [
+          {
+            kind: 'steps',
+            steps: [
+              { id: 'th1', kind: 'thought', title: 'Thinking', content: 'abcd' },
+              { id: 't1', kind: 'tool', title: 'Read', output: 'ignored' },
+            ],
+          },
+          { kind: 'text', text: '!' },
+        ],
+      }),
     ]);
-    expect(total).toBe(9);
+    expect(total).toBe(13);
+  });
+
+  it('applySessionMessageDelta updates active segment while preserving untouched segment references', () => {
+    const completedSeg = {
+      kind: 'steps' as const,
+      steps: [
+        {
+          id: 'done-1',
+          kind: 'tool' as const,
+          title: 'Read',
+          status: 'completed' as const,
+        },
+      ],
+    };
+    const textSeg = { kind: 'text' as const, text: 'Checked file.' };
+    const activeSeg = {
+      kind: 'steps' as const,
+      steps: [
+        {
+          id: 'th-1',
+          kind: 'thought' as const,
+          title: 'Thinking',
+          content: 'Step 1 ',
+          preview: 'Step 1',
+          status: 'running' as const,
+          startedAt: 100,
+        },
+      ],
+    };
+    const session = makeDetail({
+      messages: [
+        makeMessage({
+          id: 'a1',
+          role: 'assistant',
+          text: 'Checked file.',
+          segments: [completedSeg, textSeg, activeSeg],
+        }),
+      ],
+    });
+
+    expect(
+      applySessionMessageDelta(session, {
+        kind: 'text_delta',
+        messageId: 'missing',
+        chunk: 'x',
+      }),
+    ).toBeNull();
+
+    const afterThought = applySessionMessageDelta(session, {
+      kind: 'thought_delta',
+      messageId: 'a1',
+      stepId: 'th-1',
+      chunk: 'more',
+      preview: 'Step 1 more',
+      status: 'running',
+    })!;
+    expect(afterThought.messages[0]?.segments?.[0]).toBe(completedSeg);
+    expect(afterThought.messages[0]?.segments?.[1]).toBe(textSeg);
+    expect(afterThought.messages[0]?.segments?.[2]).toMatchObject({
+      kind: 'steps',
+      steps: [{ id: 'th-1', content: 'Step 1 more', preview: 'Step 1 more' }],
+    });
+    expect(hasRunningTraceStep(afterThought.messages[0]!)).toBe(true);
+
+    const afterTool = applySessionMessageDelta(afterThought, {
+      kind: 'step_upsert',
+      messageId: 'a1',
+      completedThoughts: [{ id: 'th-1', durationMs: 250 }],
+      step: {
+        id: 'tool-2',
+        kind: 'tool',
+        title: 'Run',
+        status: 'running',
+        startedAt: 400,
+      },
+    })!;
+    expect(afterTool.messages[0]?.segments?.[0]).toBe(completedSeg);
+    expect(afterTool.messages[0]?.segments?.[2]).toMatchObject({
+      kind: 'steps',
+      steps: [
+        { id: 'th-1', status: 'completed', durationMs: 250 },
+        { id: 'tool-2', title: 'Run', status: 'running' },
+      ],
+    });
+
+    const afterFinalize = applySessionMessageDelta(afterTool, {
+      kind: 'finalize_steps',
+      messageId: 'a1',
+      updates: [{ id: 'tool-2', status: 'completed', durationMs: 120 }],
+    })!;
+    expect(afterFinalize.messages[0]?.segments?.[0]).toBe(completedSeg);
+    expect(hasRunningTraceStep(afterFinalize.messages[0]!)).toBe(false);
+
+    const afterText = applySessionMessageDelta(afterFinalize, {
+      kind: 'text_delta',
+      messageId: 'a1',
+      chunk: 'All done.',
+    })!;
+    expect(afterText.messages[0]?.text).toBe('Checked file.\n\nAll done.');
+    expect(afterText.messages[0]?.segments?.[0]).toBe(completedSeg);
+    expect(afterText.messages[0]?.segments?.[3]).toEqual({
+      kind: 'text',
+      text: 'All done.',
+    });
   });
 });

@@ -1,4 +1,4 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, inject, signal, untracked } from '@angular/core';
 import type {
   EngineInfo,
   PromptAttachment,
@@ -35,9 +35,11 @@ import { VsCodeBridgeService } from '@core/host/vscode-bridge.service';
 import {
   applySessionInteractionRequested,
   applySessionInteractionResolved,
+  applySessionMessageDelta,
   applySessionQueueState,
   collectSessionTreeIds,
   countAssistantOutputChars,
+  hasRunningTraceStep,
   mergeSessionControlsUpdate,
   removeOptimisticUserMessage,
   setSessionStreamingFlag,
@@ -158,12 +160,26 @@ export class SessionStore {
     {},
   );
 
+  private readonly activeSessionId = computed(
+    () => this.activeSession()?.id ?? null,
+  );
+  private readonly activeTurnsRaw = computed(
+    () => this.activeSession()?.turns,
+  );
+  private readonly activeMessageCount = computed(
+    () => this.activeSession()?.messages.length ?? 0,
+  );
+
   readonly userTurns = computed<TurnMinimapItem[]>(() => {
-    const session = this.activeSession();
-    if (!session) return [];
-    if (session.turns && session.turns.length > 0) {
-      const msgById = new Map(session.messages.map((m) => [m.id, m]));
-      return session.turns.map((t) => {
+    const sessionId = this.activeSessionId();
+    const turns = this.activeTurnsRaw();
+    const count = this.activeMessageCount();
+    void count;
+    if (!sessionId) return [];
+    const messages = untracked(() => this.activeSession()?.messages ?? []);
+    if (turns && turns.length > 0) {
+      const msgById = new Map(messages.map((m) => [m.id, m]));
+      return turns.map((t) => {
         const msg = msgById.get(t.id);
         return {
           id: t.id,
@@ -173,7 +189,7 @@ export class SessionStore {
         };
       });
     }
-    return session.messages
+    return messages
       .filter((m) => m.role === 'user')
       .map((m) => ({
         id: m.id,
@@ -1258,12 +1274,38 @@ export class SessionStore {
       this.upsertMessage(event.message);
       if (
         event.message.role === 'assistant' &&
-        event.message.steps?.some((s) => s.status === 'running') &&
+        hasRunningTraceStep(event.message) &&
         !this.streaming()
       ) {
         this.streaming.set(true);
         this.setSessionStreaming(id, true);
         this.startSessionRunClock(id, this.activeSession()?.messages ?? []);
+      }
+      if (!this.hooks.isUserScrolledAway()) {
+        this.hooks.scrollToBottom();
+      }
+    } else if (event.type === 'session/message-delta') {
+      const current = this.activeSession();
+      if (!current || current.id !== id) {
+        return;
+      }
+      const next = applySessionMessageDelta(current, event.delta);
+      if (next === null) {
+        void this.refreshActiveSessionQuietly(id);
+        return;
+      }
+      if (next !== current) {
+        this.activeSession.set(next);
+      }
+      if (
+        !this.streaming() &&
+        (event.delta.kind === 'thought_delta' ||
+          (event.delta.kind === 'step_upsert' &&
+            event.delta.step.status === 'running'))
+      ) {
+        this.streaming.set(true);
+        this.setSessionStreaming(id, true);
+        this.startSessionRunClock(id, next.messages);
       }
       if (!this.hooks.isUserScrolledAway()) {
         this.hooks.scrollToBottom();
