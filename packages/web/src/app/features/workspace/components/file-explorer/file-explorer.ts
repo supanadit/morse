@@ -27,6 +27,7 @@ import {
   type DirChangeSummary,
 } from '@features/git/utils/git-status';
 import { readStorageJson, writeStorageJson } from '@core/utils/storage';
+import { extractApiErrorMessage } from '@core/utils/api-error';
 import { setWorkspaceDragData } from '@features/workspace/utils/workspace-drag';
 import { FileIcon } from '@shared/ui/file-icon/file-icon';
 
@@ -283,7 +284,7 @@ export class FileExplorer {
     } catch (error) {
       if (isRoot && this.cwd() === cwd) {
         this.rootError.set(
-          error instanceof Error ? error.message : String(error),
+          extractApiErrorMessage(error, 'Failed to list directory'),
         );
       }
     } finally {

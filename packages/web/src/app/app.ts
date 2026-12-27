@@ -1336,7 +1336,15 @@ export class App implements OnInit, OnDestroy {
   protected onOpenExplorerFile(path: string): void {
     const cwd = this.activeWorkspaceCwd();
     if (!cwd) return;
-    this.openWorkspaceFile(cwd, path);
+    const isDeleted = this.workspaceTabs.statusMapFor(cwd).get(path) === 'D';
+    this.openWorkspaceFile(
+      cwd,
+      path,
+      undefined,
+      undefined,
+      undefined,
+      isDeleted ? 'unified' : undefined,
+    );
   }
 
   protected onOpenGitFile(path: string): void {

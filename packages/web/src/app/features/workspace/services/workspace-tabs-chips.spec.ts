@@ -1,7 +1,8 @@
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { WorkspaceApiService } from '@core/api/workspace-api.service';
 import { CodePinsService } from './code-pins.service';
 import {
   WorkspaceTabsService,
@@ -114,5 +115,30 @@ describe('per-session file chips and pins', () => {
     expect(tabs.closeOtherChips(standalone.id)).toBeUndefined();
     expect(tabs.closeChipsToRight(standalone.id)).toBeUndefined();
     expect(tabs.getTab(standalone.id)).toBeDefined();
+  });
+
+  it('extracts readable API error messages instead of [object Object] when reading files or diffs fails', async () => {
+    const apiMock = {
+      readFile: vi.fn().mockRejectedValue({
+        status: 404,
+        error: { message: 'No such file: internal/repository/cmake.go' },
+      }),
+      gitDiff: vi.fn().mockRejectedValue({}),
+      gitStatus: vi.fn().mockResolvedValue({ isRepo: true, files: [] }),
+    };
+    TestBed.configureTestingModule({
+      providers: [{ provide: WorkspaceApiService, useValue: apiMock }],
+    });
+    const tabs = TestBed.inject(WorkspaceTabsService);
+
+    const tab = tabs.openFile('/repo', 'internal/repository/cmake.go', {
+      mode: 'unified',
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const updated = tabs.getTab(tab.id)!;
+    expect(updated.error).toBe('No such file: internal/repository/cmake.go');
+    expect(updated.diffError).toBe('Failed to load diff');
   });
 });

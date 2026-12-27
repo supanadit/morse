@@ -3,6 +3,7 @@ import type { DiffViewMode, GitStatus } from '@morse/protocol';
 import { fileBaseName, fileDirName, languageLabelForPath } from '@shared/utils/file-tree';
 import { statusByPath, type ChangeKind } from '@features/git/utils/git-status';
 import { readStorage, writeStorageBool } from '@core/utils/storage';
+import { extractApiErrorMessage } from '@core/utils/api-error';
 import { WorkspaceApiService } from '@core/api/workspace-api.service';
 
 export const FILE_TAB_PREFIX = 'file:';
@@ -491,7 +492,7 @@ export class WorkspaceTabsService {
     } catch (error) {
       this.patchTab(id, {
         loading: false,
-        error: error instanceof Error ? error.message : String(error),
+        error: extractApiErrorMessage(error, 'Failed to read file'),
       });
     }
   }
@@ -510,7 +511,7 @@ export class WorkspaceTabsService {
     } catch (error) {
       this.patchTab(id, {
         diffLoading: false,
-        diffError: error instanceof Error ? error.message : String(error),
+        diffError: extractApiErrorMessage(error, 'Failed to load diff'),
       });
     }
   }
