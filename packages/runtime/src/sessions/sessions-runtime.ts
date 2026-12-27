@@ -1,15 +1,12 @@
 import {
   FileSessionStore,
   UNTITLED_SESSION,
-  appendAssistantStepSegment,
-  appendAssistantTextSegment,
   deriveSessionId,
   isInternalHandoffTitle,
   morseDataDir,
   morseSessionsDir,
   reconcileSessions,
   recordSegments,
-  trailingThoughtStep,
   type EngineEvent,
   type EngineInteractionRequest,
   type EnginePromptMedia,
@@ -34,9 +31,6 @@ import type {
   PendingInteraction,
   PrepareSwitchEngineRequest,
   PrepareSwitchEngineResponse,
-  PromptAttachment,
-  QueuePauseReason,
-  QueuedPromptItem,
   ReconcileEngineSummary,
   ReconcileSessionsResponse,
   RenameSessionRequest,
@@ -47,10 +41,7 @@ import type {
   SessionMessage,
   SessionMessagesPage,
   SessionQueueState,
-  SessionSegmentSummary,
   SessionSummary,
-  SessionTraceStep,
-  SessionTurnSummary,
   SessionUsage,
   SetSessionModeRequest,
   SetSessionModelRequest,
@@ -61,10 +52,8 @@ import type {
   TraceStepStatus,
 } from '@morse/protocol';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { EnginesRuntime } from './engines-runtime.js';
+import type { EnginesRuntime } from '../engines/engines-runtime.js';
 import {
   BadRequestError,
   EventChannel,
@@ -72,7 +61,7 @@ import {
   defaultRuntimeLogger,
   type RuntimeEvent,
   type RuntimeLogger,
-} from './errors.js';
+} from '../errors.js';
 import {
   buildCompactDigest,
   buildCompactionPlusDigest,
@@ -87,19 +76,50 @@ import {
   scanCompactions,
   wrapPromptWithHandoff,
 } from './session-handoff.js';
-import { resolvePromptMentions } from './workspace-mentions.js';
+import { SessionAttachmentStore } from './session-attachment-store.js';
+import { runTieredCompactionPipeline } from './session-compaction.js';
+import {
+  applyDiskHistorySnapshot,
+  hasActiveSegmentChanged,
+} from './session-disk-sync.js';
+import {
+  appendAssistantText,
+  appendThoughtStep,
+  applyUsageUpdate,
+  cloneMessage,
+  deriveExternalActivity,
+  extractUpdateImage,
+  extractUpdateKind,
+  extractUpdateText,
+  markRunningThoughtsCompleted,
+  upsertToolStep,
+} from './session-event-parser.js';
+import {
+  canonicalCwdKey,
+  extractEnginePromptMedia,
+  formatDisplayPrompt,
+  formatEnginePrompt,
+  normalizeDisplayCwd,
+  stripSegmentIdPrefix,
+} from './session-formatting.js';
+import {
+  buildSessionDetail,
+  computeActiveSegmentIndex,
+  computeSessionUsage,
+  computeTotalVirtualMessageCount,
+  computeUnloadedPrefixCount,
+  recordSessionTurnSpeed,
+  sliceVirtualMessages,
+  toSessionSummary,
+} from './session-projection.js';
+import { SessionQueueManager } from './session-queue-manager.js';
+import { resolvePromptMentions } from '../workspace/workspace-mentions.js';
 
 export interface SessionsRuntimeOptions {
   store?: SessionStore;
   queuesFile?: string;
   logger?: RuntimeLogger;
   defaultCwd?: () => string;
-}
-
-interface SavedUserAttachmentEntry {
-  userIndex: number;
-  text: string;
-  attachments: PromptAttachment[];
 }
 
 export interface ListSessionsFilter {
@@ -157,20 +177,8 @@ export class SessionsRuntime {
   private readonly resuming = new Map<string, Promise<ManagedSession>>();
   private readonly attachingLive = new Map<string, Promise<EngineSession>>();
   private readonly globalEvents$ = new EventChannel<RuntimeEvent>();
-  private readonly attachmentsDir?: string;
-  private readonly memoryAttachments = new Map<
-    string,
-    SavedUserAttachmentEntry[]
-  >();
-  private readonly queueStates = new Map<
-    string,
-    { queue: QueuedPromptItem[]; paused?: QueuePauseReason }
-  >();
-  private readonly queueStopRequested = new Set<string>();
-  private readonly queueDispatching = new Set<string>();
-  private readonly compactingSessions = new Set<string>();
-  private readonly queuesFilePath?: string;
-  private persistQueueChain: Promise<void> = Promise.resolve();
+  private readonly attachments: SessionAttachmentStore;
+  private readonly queueManager: SessionQueueManager;
   private shuttingDown = false;
   private reconcileInFlight?: Promise<ReconcileSessionsResponse>;
 
@@ -181,16 +189,82 @@ export class SessionsRuntime {
     this.logger = options?.logger ?? defaultRuntimeLogger;
     this.defaultCwd = options?.defaultCwd ?? (() => process.cwd());
     const store = options?.store;
-    const queuesFile = options?.queuesFile;
+    const queuesFile =
+      options?.queuesFile ??
+      (!store ? join(morseDataDir(), 'composer-queues.json') : undefined);
     this.store = store ?? new FileSessionStore(morseSessionsDir());
-    if (queuesFile) {
-      this.queuesFilePath = queuesFile;
-      this.loadQueuesSync();
-    } else if (!store) {
-      this.attachmentsDir = join(morseDataDir(), 'attachments');
-      this.queuesFilePath = join(morseDataDir(), 'composer-queues.json');
-      this.loadQueuesSync();
-    }
+    this.attachments = new SessionAttachmentStore(
+      !options?.queuesFile && !store
+        ? join(morseDataDir(), 'attachments')
+        : undefined,
+    );
+    this.queueManager = new SessionQueueManager(queuesFile, {
+      canDrain: (sessionId) => {
+        const managed = this.sessions.get(sessionId);
+        return Boolean(managed && !managed.streaming && !managed.externalStreaming);
+      },
+      onQueueChanged: (payload) => {
+        const managed = this.sessions.get(payload.sessionId);
+        if (managed) {
+          managed.events$.next({
+            type: 'session/queue',
+            data: payload,
+          });
+        }
+        this.globalEvents$.next({
+          type: 'session/queue',
+          data: payload,
+        });
+      },
+      dispatchItem: async (sessionId, item) => {
+        if (item.compaction) {
+          await this.compactSession(sessionId, item.compaction.instructions);
+          return;
+        }
+        await this.sendPrompt(sessionId, {
+          text: item.text,
+          ...(item.attachments?.length ? { attachments: item.attachments } : {}),
+          ...(item.model ? { model: item.model } : {}),
+          ...(item.mode ? { mode: item.mode } : {}),
+          ...(item.thinkingLevel ? { thinkingLevel: item.thinkingLevel } : {}),
+        });
+      },
+      dispatchOverride: async (sessionId, item) => {
+        const managed = await this.ensureHotSession(sessionId);
+        if (managed.record.subagent === true) {
+          throw new BadRequestError('Subagent sessions are read-only.');
+        }
+        if (managed.streaming) {
+          this.queueManager.clearStopRequest(sessionId);
+          managed.turnSeq = (managed.turnSeq ?? 0) + 1;
+          managed.streaming = false;
+          this.finalizeRunningSteps(managed, 'failed');
+          this.emitActivity(managed, { sessionId, status: 'idle' });
+          this.emitSessionUpsert(managed);
+          try {
+            await managed.engineSession?.abort();
+          } catch {
+            // Best-effort abort before sending queued override
+          }
+        }
+        if (item.compaction) {
+          await this.compactSession(sessionId, item.compaction.instructions);
+          return;
+        }
+        await this.sendPrompt(sessionId, {
+          text: item.text,
+          ...(item.attachments?.length ? { attachments: item.attachments } : {}),
+          ...(item.model ? { model: item.model } : {}),
+          ...(item.mode ? { mode: item.mode } : {}),
+          ...(item.thinkingLevel ? { thinkingLevel: item.thinkingLevel } : {}),
+        });
+      },
+      dispatchContinueAnswer: async (sessionId) => {
+        await this.sendPrompt(sessionId, {
+          text: 'Continue from where you stopped.',
+        });
+      },
+    });
     this.enginesService.setInteractionHandler?.((request) =>
       this.handleEngineInteraction(request),
     );
@@ -281,16 +355,16 @@ export class SessionsRuntime {
     const managed = await this.ensureHotSession(id);
     await this.refreshHotSessionFromDisk(managed);
     await this.ensureSegmentsLoadedForPage(managed, options);
-    const qState = this.queueStates.get(id);
+    const qState = this.queueManager.peekRaw(id);
     if (
       qState &&
       qState.queue.length > 0 &&
       !qState.paused &&
       !managed.streaming &&
       !managed.externalStreaming &&
-      !this.compactingSessions.has(id)
+      !this.queueManager.isCompacting(id)
     ) {
-      void this.drainQueue(id);
+      void this.queueManager.drain(id);
     }
     return this.toDetail(managed, options);
   }
@@ -762,7 +836,7 @@ export class SessionsRuntime {
     if (storedAttachments.length > 0) {
       const userIndex =
         managed.messages.filter((m) => m.role === 'user').length - 1;
-      await this.appendSavedUserAttachments(id, {
+      await this.attachments.append(id, {
         userIndex,
         text: userMessage.text,
         attachments: storedAttachments,
@@ -865,11 +939,7 @@ export class SessionsRuntime {
         managed.streaming = false;
         this.emitActivity(managed, { sessionId: id, status: 'idle' });
         this.emitSessionUpsert(managed);
-        if (this.queueStopRequested.delete(id)) {
-          this.pauseQueue(id, 'stopped');
-        } else {
-          this.pauseQueue(id, 'failed');
-        }
+        this.queueManager.consumeStopAndPause(id);
       }
       throw error;
     }
@@ -938,48 +1008,13 @@ export class SessionsRuntime {
             }
           }
         }
-        this.syncRecordMessageCounts(managed);
-        await this.store.write(managed.record);
-        this.emitUsage(managed);
-        this.emitActivity(managed, { sessionId: id, status: 'idle' });
-        this.emitSessionUpsert(managed);
-        managed.events$.next({
-          type: 'turn/done',
-          data: { sessionId: id },
-        });
-        this.globalEvents$.next({
-          type: 'turn/done',
-          data: { sessionId: id },
-        });
-        this.queueStopRequested.delete(id);
-        if (!this.queueStates.get(id)?.paused) {
-          void this.drainQueue(id);
-        }
+        await this.completeTurn(managed);
       })
       .catch((error: unknown) => {
         if (this.shuttingDown || managed.turnSeq !== myTurn) {
           return;
         }
-        managed.activeAssistantMessageId = undefined;
-        managed.streaming = false;
-        this.finalizeRunningSteps(managed, 'failed');
-        this.emitActivity(managed, { sessionId: id, status: 'idle' });
-        this.emitSessionUpsert(managed);
-        const message =
-          error instanceof Error ? error.message : 'Prompt failed';
-        managed.events$.next({
-          type: 'turn/error',
-          data: { sessionId: id, message },
-        });
-        this.globalEvents$.next({
-          type: 'turn/error',
-          data: { sessionId: id, message },
-        });
-        if (this.queueStopRequested.delete(id)) {
-          this.pauseQueue(id, 'stopped');
-        } else {
-          this.pauseQueue(id, 'failed');
-        }
+        this.failTurn(managed, error, 'Prompt failed', true);
       });
 
     return userMessage;
@@ -1002,7 +1037,7 @@ export class SessionsRuntime {
     const myTurn = (managed.turnSeq ?? 0) + 1;
     managed.turnSeq = myTurn;
     managed.streaming = true;
-    this.compactingSessions.add(id);
+    this.queueManager.markCompacting(id);
     managed.activeAssistantMessageId = undefined;
     managed.activeUserMessageId = undefined;
     managed.turnStartedAtMs = Date.now();
@@ -1019,321 +1054,47 @@ export class SessionsRuntime {
         managed.activeAssistantMessageId = undefined;
         managed.streaming = false;
         managed.record.updatedAt = Date.now();
-        this.syncRecordMessageCounts(managed);
-        await this.store.write(managed.record);
-        this.emitUsage(managed);
-        this.emitActivity(managed, { sessionId: id, status: 'idle' });
-        this.emitSessionUpsert(managed);
-        managed.events$.next({
-          type: 'turn/done',
-          data: { sessionId: id },
-        });
-        this.globalEvents$.next({
-          type: 'turn/done',
-          data: { sessionId: id },
-        });
-        this.compactingSessions.delete(id);
-        this.queueStopRequested.delete(id);
-        if (!this.queueStates.get(id)?.paused) {
-          void this.drainQueue(id);
-        }
+        this.queueManager.clearCompacting(id);
+        await this.completeTurn(managed);
       })
       .catch((error: unknown) => {
         if (this.shuttingDown || managed.turnSeq !== myTurn) return;
-        managed.activeAssistantMessageId = undefined;
-        managed.streaming = false;
-        this.compactingSessions.delete(id);
-        this.emitActivity(managed, { sessionId: id, status: 'idle' });
-        this.emitSessionUpsert(managed);
-        const message =
-          error instanceof Error ? error.message : 'Compaction failed';
-        managed.events$.next({
-          type: 'turn/error',
-          data: { sessionId: id, message },
-        });
-        this.globalEvents$.next({
-          type: 'turn/error',
-          data: { sessionId: id, message },
-        });
-        if (this.queueStopRequested.delete(id)) {
-          this.pauseQueue(id, 'stopped');
-        } else {
-          this.pauseQueue(id, 'failed');
-        }
+        this.queueManager.clearCompacting(id);
+        this.failTurn(managed, error, 'Compaction failed', false);
       });
 
     return { started: true };
   }
 
-  /**
-   * 3-Tier Compaction Pipeline:
-   * - Tier 1: ACP native `/compact` when the engine exposes it over ACP.
-   * - Tier 2: Engine-native non-ACP CLI hook (`engine.compactSession`) after
-   *   detaching the live ACP session to avoid file locks / stale state.
-   * - Tier 3: Universal Morse same-engine fresh session relay (summarizes
-   *   context and appends a new clean segment on the same engine).
-   */
   private async runTieredCompaction(
     managed: ManagedSession,
     myTurn: number,
     instructions?: string,
   ): Promise<void> {
-    const id = managed.record.id;
-    const engineId = managed.record.engineRef.engine;
-    const cwd = managed.record.cwd || this.defaultCwd();
-    const trimmed = instructions?.trim();
-    const engine = await this.enginesService.getOrStartEngine(engineId);
-
-    const activeCommands =
-      managed.engineSession && managed.engineSession.commands.length > 0
-        ? managed.engineSession.commands
-        : (this.enginesService.getCachedCommands?.(engineId) ?? []);
-    const acpSupportsCompact =
-      engineId !== 'pi' &&
-      (engineId === 'opencode' ||
-        activeCommands.some((cmd) => cmd.name === 'compact'));
-
-    let lastFailureReason: string | undefined;
-
-    // Tier 1: ACP native `/compact`
-    if (acpSupportsCompact) {
-      try {
-        const engineSession = await this.ensureLiveEngineSession(managed);
-        if (managed.turnSeq !== myTurn) return;
-        const promptText = trimmed ? `/compact ${trimmed}` : '/compact';
-        await engineSession.prompt(promptText);
-        if (managed.turnSeq !== myTurn) return;
-        await this.finalizeInPlaceCompaction(managed, {
-          fallbackText: `Context compacted via ACP (${engine.name}).`,
-        });
-        return;
-      } catch (error: unknown) {
-        if (managed.turnSeq !== myTurn) return;
-        lastFailureReason =
-          error instanceof Error ? error.message : 'ACP compaction failed';
-        this.logger.warn(
-          `Tier 1 ACP compaction failed for ${engineId} (${id}), trying fallback: ${lastFailureReason}`,
-        );
-        // Drop any half-streamed assistant bubble from the failed ACP attempt.
-        if (managed.activeAssistantMessageId) {
-          const idx = managed.messages.findIndex(
-            (m) => m.id === managed.activeAssistantMessageId,
-          );
-          if (idx !== -1) {
-            managed.messages.splice(idx, 1);
-          }
-          managed.activeAssistantMessageId = undefined;
-        }
-      }
-    }
-
-    // Tier 2: Engine-native non-ACP compaction hook (`engine.compactSession`)
-    if (typeof engine.compactSession === 'function') {
-      try {
-        this.emitActivity(managed, {
-          sessionId: id,
-          status: 'thinking',
-          detail: `Compacting via native ${engine.name} CLI...`,
-        });
-
-        // Detach live ACP session before mutating session state via native CLI.
-        const prevModelId =
-          managed.engineSession?.currentModelId ?? managed.currentModelId;
-        if (managed.engineSession) {
-          managed.unsubscribe();
-          managed.unsubscribe = () => {};
-          const oldSession = managed.engineSession;
-          managed.engineSession = undefined;
-          await oldSession.close().catch(() => {});
-        }
-        if (managed.turnSeq !== myTurn) return;
-
-        const nativeResult = await engine.compactSession(
-          managed.record.engineRef.sessionId,
-          cwd,
-          {
-            ...(trimmed ? { instructions: trimmed } : {}),
-            ...(managed.record.engineRef.file
-              ? { file: managed.record.engineRef.file }
-              : {}),
-            ...(prevModelId ? { modelId: prevModelId } : {}),
-          },
-        );
-        if (managed.turnSeq !== myTurn) return;
-
-        await this.finalizeInPlaceCompaction(managed, {
-          summary: nativeResult?.summary,
-          tokensBefore: nativeResult?.tokensBefore,
-          fallbackText: `Context compacted via native ${engine.name} CLI.`,
-        });
-        return;
-      } catch (error: unknown) {
-        if (managed.turnSeq !== myTurn) return;
-        lastFailureReason =
-          error instanceof Error
-            ? error.message
-            : 'Native CLI compaction failed';
-        this.logger.warn(
-          `Tier 2 native compaction failed for ${engineId} (${id}), falling back to fresh session relay: ${lastFailureReason}`,
-        );
-      }
-    }
-
-    // Tier 3: Universal Morse same-engine fresh session relay
-    this.emitActivity(managed, {
-      sessionId: id,
-      status: 'thinking',
-      detail: 'Compacting context (fresh session relay)...',
-    });
-
-    const digestOptions = {
-      title: managed.record.title,
-      cwd: managed.record.cwd,
-      instructions: trimmed,
-    };
-    const compactionScan = scanCompactions(managed.messages);
-
-    let summary = '';
-    let tier: SessionHandoffTier = 'transcript-digest';
-    let fallbackReason = lastFailureReason;
-
-    if (compactionScan.isAtTip && compactionScan.latest) {
-      summary = compactionScan.latest.text.trim();
-      tier = 'existing-compaction';
-    } else {
-      try {
-        const generated = await this.runHiddenHandoffPrompt(
-          managed,
-          engineId,
-          trimmed,
-          { reuseTurn: true },
-        );
-        if (managed.turnSeq !== myTurn) return;
-        if (generated.trim().length > 0) {
-          summary = generated.trim();
-          tier = 'handoff-prompt';
-        }
-      } catch (error: unknown) {
-        if (managed.turnSeq !== myTurn) return;
-        const reason =
-          error instanceof Error ? error.message : 'Summary prompt failed';
-        fallbackReason = fallbackReason
-          ? `${fallbackReason}; ${reason}`
-          : reason;
-      }
-
-      if (!summary) {
-        if (compactionScan.latest) {
-          summary = buildCompactionPlusDigest(
-            compactionScan.latest.text,
-            compactionScan.afterLatest,
-            digestOptions,
-          );
-          tier = 'compaction-plus-digest';
-        } else {
-          summary = buildCompactDigest(managed.messages, digestOptions);
-          tier = 'transcript-digest';
-        }
-      }
-    }
-
-    if (managed.turnSeq !== myTurn) return;
-
-    await this.relayToEngineSegment(managed, {
-      targetEngineId: engineId,
-      summary,
-      tier,
-      fallbackReason,
-      model: managed.currentModelId,
-      mode: managed.currentModeId,
-      thinkingLevel: managed.currentThinkingLevel,
-    });
-  }
-
-  private async finalizeInPlaceCompaction(
-    managed: ManagedSession,
-    nativeResult?: {
-      summary?: string;
-      tokensBefore?: number;
-      fallbackText?: string;
-    },
-  ): Promise<void> {
-    const assistantId = managed.activeAssistantMessageId;
-    managed.activeAssistantMessageId = undefined;
-    const activeSegIdx = this.activeSegmentIndex(managed);
-    const engineId = managed.record.engineRef.engine;
-
-    let emittedCompaction = false;
-    const local = await this.enginesService.readSessionHistory?.(
-      engineId,
-      managed.record.engineRef.sessionId,
-      { file: managed.record.engineRef.file, cwd: managed.record.cwd },
+    await runTieredCompactionPipeline(
+      {
+        enginesService: this.enginesService,
+        logger: this.logger,
+        defaultCwd: this.defaultCwd,
+        activeSegmentIndex: (m) => computeActiveSegmentIndex(m.record),
+        ensureLiveEngineSession: (m) =>
+          this.ensureLiveEngineSession(m as ManagedSession),
+        emitActivity: (m, activity) =>
+          this.emitActivity(m as ManagedSession, activity),
+        runHiddenHandoffPrompt: (m, target, instr, opts) =>
+          this.runHiddenHandoffPrompt(
+            m as ManagedSession,
+            target,
+            instr,
+            opts,
+          ),
+        relayToEngineSegment: (m, dto) =>
+          this.relayToEngineSegment(m as ManagedSession, dto),
+      },
+      managed,
+      myTurn,
+      instructions,
     );
-    if (local) {
-      const decorated = decorateSegmentMessages(
-        local.messages,
-        activeSegIdx,
-        engineId,
-      );
-      const knownIds = new Set(managed.messages.map((m) => m.id));
-      for (const msg of decorated) {
-        if (msg.role === 'compaction' && !knownIds.has(msg.id)) {
-          managed.messages.push(msg);
-          managed.events$.next({
-            type: 'session/message',
-            data: cloneMessage(msg),
-          });
-          emittedCompaction = true;
-        }
-      }
-      if (local.usage) {
-        managed.usage = { ...managed.usage, ...local.usage };
-      }
-    }
-
-    if (!emittedCompaction && assistantId) {
-      const idx = managed.messages.findIndex((m) => m.id === assistantId);
-      if (idx !== -1) {
-        const existing = managed.messages[idx];
-        if (existing) {
-          const compacted: SessionMessage = {
-            id: existing.id,
-            role: 'compaction',
-            text: existing.text,
-            engineId,
-            segmentIndex: activeSegIdx,
-            createdAt: existing.createdAt,
-          };
-          managed.messages[idx] = compacted;
-          managed.events$.next({
-            type: 'session/message',
-            data: cloneMessage(compacted),
-          });
-          emittedCompaction = true;
-        }
-      }
-    }
-
-    if (!emittedCompaction && nativeResult) {
-      const text =
-        nativeResult.summary?.trim() || nativeResult.fallbackText || '';
-      const compacted: SessionMessage = {
-        id: namespaceSegmentMessageId(randomUUID(), activeSegIdx),
-        role: 'compaction',
-        text,
-        engineId,
-        segmentIndex: activeSegIdx,
-        ...(nativeResult.tokensBefore !== undefined
-          ? { tokensBefore: nativeResult.tokensBefore }
-          : {}),
-        createdAt: new Date().toISOString(),
-      };
-      managed.messages.push(compacted);
-      managed.events$.next({
-        type: 'session/message',
-        data: cloneMessage(compacted),
-      });
-    }
   }
 
   async prepareSwitchEngine(
@@ -1735,8 +1496,8 @@ export class SessionsRuntime {
   async abortSession(id: string): Promise<void> {
     const managed = this.requireHotSession(id);
     if (managed.streaming || managed.externalStreaming) {
-      this.queueStopRequested.add(id);
-      this.pauseQueue(id, 'stopped');
+      this.queueManager.requestStop(id);
+      this.queueManager.pause(id, 'stopped');
     }
     managed.turnSeq = (managed.turnSeq ?? 0) + 1;
     managed.streaming = false;
@@ -1981,8 +1742,8 @@ export class SessionsRuntime {
 
     await this.store.remove(id);
     await this.store.markDeleted(id);
-    await this.removeSavedUserAttachments(id);
-    this.forgetQueue(id);
+    await this.attachments.remove(id);
+    this.queueManager.forget(id);
     this.globalEvents$.next({
       type: 'session/deleted',
       data: { id },
@@ -2020,8 +1781,8 @@ export class SessionsRuntime {
       }
       await this.store.remove(record.id);
       await this.store.markDeleted(record.id);
-      await this.removeSavedUserAttachments(record.id);
-      this.forgetQueue(record.id);
+      await this.attachments.remove(record.id);
+      this.queueManager.forget(record.id);
       deletedIds.push(record.id);
       this.globalEvents$.next({
         type: 'session/deleted',
@@ -2108,7 +1869,7 @@ export class SessionsRuntime {
     await Promise.all(
       [...this.sessions.keys()].map((id) => this.closeHotSession(id)),
     );
-    await this.persistQueueChain;
+    await this.queueManager.flush();
   }
 
   private emitSessionUpsert(managed: ManagedSession): void {
@@ -2245,37 +2006,18 @@ export class SessionsRuntime {
       return;
     }
     managed.externalStreaming = Boolean(local.streaming);
-    const activePrevLen =
-      managed.messages.length - managed.activeSegmentStartIndex;
-    const prevLast =
-      activePrevLen > 0 ? managed.messages.at(-1) : undefined;
-    const nextLast = nextActiveMessages.at(-1);
-    const prevLastStep = prevLast?.steps?.at(-1);
-    const nextLastStep = nextLast?.steps?.at(-1);
-    const changed =
-      nextActiveMessages.length !== activePrevLen ||
-      prevLast?.text !== nextLast?.text ||
-      (prevLast?.steps?.length ?? 0) !== (nextLast?.steps?.length ?? 0) ||
-      prevLastStep?.status !== nextLastStep?.status ||
-      prevLastStep?.output !== nextLastStep?.output;
-    if (!changed) {
+    if (
+      !hasActiveSegmentChanged(
+        managed.messages,
+        managed.activeSegmentStartIndex,
+        nextActiveMessages,
+      )
+    ) {
       return;
     }
 
-    managed.messages.splice(
-      managed.activeSegmentStartIndex,
-      activePrevLen,
-      ...nextActiveMessages,
-    );
-    await this.hydrateSavedUserAttachments(managed);
-    if (local.currentModelId) managed.currentModelId = local.currentModelId;
-    if (local.currentModeId) managed.currentModeId = local.currentModeId;
-    if (local.currentThinkingLevel) {
-      managed.currentThinkingLevel = local.currentThinkingLevel;
-    }
-    if (local.usage) managed.usage = local.usage;
-    managed.activeAssistantMessageId = undefined;
-    managed.activeUserMessageId = undefined;
+    applyDiskHistorySnapshot(managed, local, nextActiveMessages);
+    await this.attachments.hydrate(managed.record.id, managed.messages);
 
     const prevCount = managed.record.messageCount;
     this.syncRecordMessageCounts(managed);
@@ -2316,16 +2058,13 @@ export class SessionsRuntime {
       const prevLast =
         activePrevLen > 0 ? managed.messages.at(-1) : undefined;
       const nextLast = nextActiveMessages.at(-1);
-      const prevLastStep = prevLast?.steps?.at(-1);
-      const nextLastStep = nextLast?.steps?.at(-1);
-
       const messagesChanged =
         nextActiveMessages.length > 0 &&
-        (nextActiveMessages.length !== activePrevLen ||
-          prevLast?.text !== nextLast?.text ||
-          (prevLast?.steps?.length ?? 0) !== (nextLast?.steps?.length ?? 0) ||
-          prevLastStep?.status !== nextLastStep?.status ||
-          prevLastStep?.output !== nextLastStep?.output);
+        hasActiveSegmentChanged(
+          managed.messages,
+          managed.activeSegmentStartIndex,
+          nextActiveMessages,
+        );
 
       if (!messagesChanged && prevExternal === nextExternal) {
         return;
@@ -2341,20 +2080,8 @@ export class SessionsRuntime {
         const sameLastId =
           activePrevLen === nextActiveMessages.length &&
           prevLast?.id === nextLast?.id;
-        managed.messages.splice(
-          managed.activeSegmentStartIndex,
-          activePrevLen,
-          ...nextActiveMessages,
-        );
-        await this.hydrateSavedUserAttachments(managed);
-        if (local.currentModelId) managed.currentModelId = local.currentModelId;
-        if (local.currentModeId) managed.currentModeId = local.currentModeId;
-        if (local.currentThinkingLevel) {
-          managed.currentThinkingLevel = local.currentThinkingLevel;
-        }
-        if (local.usage) managed.usage = local.usage;
-        managed.activeAssistantMessageId = undefined;
-        managed.activeUserMessageId = undefined;
+        applyDiskHistorySnapshot(managed, local, nextActiveMessages);
+        await this.attachments.hydrate(managed.record.id, managed.messages);
         managed.record.updatedAt = Date.now();
         this.syncRecordMessageCounts(managed);
         await this.store.write(managed.record);
@@ -2389,8 +2116,8 @@ export class SessionsRuntime {
           type: 'turn/done',
           data: { sessionId: id },
         });
-        if (!this.queueStates.get(id)?.paused) {
-          void this.drainQueue(id);
+        if (!this.queueManager.peekRaw(id)?.paused) {
+          void this.queueManager.drain(id);
         }
       }
     } finally {
@@ -2421,7 +2148,7 @@ export class SessionsRuntime {
         activeSeg.engine,
       );
       managed.messages.push(...decorated);
-      await this.hydrateSavedUserAttachments(managed);
+      await this.attachments.hydrate(managed.record.id, managed.messages);
       managed.currentModelId = local.currentModelId ?? activeSeg.modelId;
       managed.currentModeId = local.currentModeId;
       managed.currentThinkingLevel = local.currentThinkingLevel;
@@ -2452,7 +2179,7 @@ export class SessionsRuntime {
       activeRaw.length,
       ...decorated,
     );
-    await this.hydrateSavedUserAttachments(managed);
+    await this.attachments.hydrate(managed.record.id, managed.messages);
     managed.activeAssistantMessageId = undefined;
     managed.activeUserMessageId = undefined;
 
@@ -2489,25 +2216,15 @@ export class SessionsRuntime {
   }
 
   private activeSegmentIndex(managed: ManagedSession): number {
-    const segments = managed.record.segments;
-    return segments && segments.length > 0 ? segments.length - 1 : 0;
+    return computeActiveSegmentIndex(managed.record);
   }
 
   private unloadedPrefixCount(managed: ManagedSession): number {
-    let total = 0;
-    for (let i = 0; i < managed.loadedFromSegment; i += 1) {
-      total += managed.segmentEstimatedCounts[i] ?? 0;
-      // Each unloaded segment except `loadedFromSegment - 1` also has its
-      // following handoff divider not yet materialized in `managed.messages`.
-      if (i < managed.loadedFromSegment - 1) {
-        total += 1;
-      }
-    }
-    return total;
+    return computeUnloadedPrefixCount(managed);
   }
 
   private totalVirtualMessageCount(managed: ManagedSession): number {
-    return this.unloadedPrefixCount(managed) + managed.messages.length;
+    return computeTotalVirtualMessageCount(managed);
   }
 
   private syncRecordMessageCounts(managed: ManagedSession): void {
@@ -2687,44 +2404,7 @@ export class SessionsRuntime {
     managed: ManagedSession,
     options?: { limit?: number; before?: number; beforeId?: string },
   ): SessionMessagesPage {
-    const prefix = this.unloadedPrefixCount(managed);
-    const total = prefix + managed.messages.length;
-    const limit =
-      options?.limit !== undefined &&
-      Number.isFinite(options.limit) &&
-      options.limit > 0
-        ? Math.floor(options.limit)
-        : undefined;
-
-    let localEnd = managed.messages.length;
-    if (options?.beforeId) {
-      const found = managed.messages.findIndex((m) => m.id === options.beforeId);
-      if (found >= 0) {
-        localEnd = found;
-      }
-    } else if (
-      options?.before !== undefined &&
-      Number.isFinite(options.before)
-    ) {
-      const clampedVirtualEnd = Math.max(
-        0,
-        Math.min(total, Math.floor(options.before)),
-      );
-      localEnd = Math.max(
-        0,
-        Math.min(managed.messages.length, clampedVirtualEnd - prefix),
-      );
-    }
-
-    const localStart = limit !== undefined ? Math.max(0, localEnd - limit) : 0;
-    const virtualStart = prefix + localStart;
-
-    return {
-      messages: managed.messages.slice(localStart, localEnd),
-      totalMessages: total,
-      hasMoreMessages: virtualStart > 0,
-      firstMessageIndex: virtualStart,
-    };
+    return sliceVirtualMessages(managed, options);
   }
 
   private async ensureLiveEngineSession(
@@ -2823,66 +2503,11 @@ export class SessionsRuntime {
     record: MorseSessionRecord,
     managed?: ManagedSession,
   ): SessionSummary {
-    const engineSessionId =
-      extractLegacyPiUuid(record.engineRef.sessionId) ??
-      record.engineRef.sessionId;
-    const segments = recordSegments(record);
-    const engineIds: string[] = [];
-    for (const seg of segments) {
-      if (!engineIds.includes(seg.engine)) {
-        engineIds.push(seg.engine);
-      }
-    }
-    return {
-      id: record.id,
-      engineId: record.engineRef.engine,
-      engineSessionId,
-      cwd: record.cwd,
-      title: record.title,
-      ...(record.titlePinned ? { titlePinned: true } : {}),
-      messageCount: managed
-        ? Math.max(record.messageCount, this.totalVirtualMessageCount(managed))
-        : record.messageCount,
-      ...(segments.length > 1
-        ? { segmentCount: segments.length, engineIds }
-        : {}),
-      ...(record.parentId ? { parentId: record.parentId } : {}),
-      ...(record.subagent !== undefined ? { subagent: record.subagent } : {}),
-      ...(record.origin ? { origin: record.origin } : {}),
-      ...(managed
-        ? {
-            active: true,
-            streaming: managed.streaming || Boolean(managed.externalStreaming),
-          }
-        : {}),
-      createdAt: new Date(record.createdAt).toISOString(),
-      updatedAt: new Date(record.updatedAt).toISOString(),
-    };
+    return toSessionSummary(record, managed);
   }
 
   private computeUsage(managed: ManagedSession): SessionUsage {
-    let userMessages = 0;
-    let assistantMessages = 0;
-    let toolCalls = 0;
-    for (const msg of managed.messages) {
-      if (msg.role === 'user') {
-        userMessages += 1;
-      } else if (msg.role === 'assistant') {
-        assistantMessages += 1;
-        if (msg.steps) {
-          for (const step of msg.steps) {
-            if (step.kind === 'tool') toolCalls += 1;
-          }
-        }
-      }
-    }
-    return {
-      ...managed.usage,
-      totalMessages: managed.messages.length,
-      userMessages,
-      assistantMessages,
-      toolCalls,
-    };
+    return computeSessionUsage(managed);
   }
 
   private emitUsage(managed: ManagedSession): void {
@@ -2893,139 +2518,61 @@ export class SessionsRuntime {
   }
 
   private recordTurnSpeed(managed: ManagedSession): void {
-    const startedAt = managed.turnStartedAtMs;
-    if (startedAt === undefined) {
-      return;
-    }
-    const elapsedMs = Date.now() - startedAt;
-    if (elapsedMs <= 0) {
-      return;
-    }
-    const totalOut = managed.usage?.outputTokens ?? 0;
-    const baseOut = managed.turnStartOutputTokens ?? 0;
-    const deltaOut = totalOut - baseOut;
-    if (deltaOut < 25) {
-      return;
-    }
-    const secs = elapsedMs / 1000;
-    const rate = deltaOut / secs;
-    managed.speedTokensTotal = (managed.speedTokensTotal ?? 0) + deltaOut;
-    managed.speedSecondsTotal = (managed.speedSecondsTotal ?? 0) + secs;
-    const prevSpeed = managed.usage?.speed;
-    const avg =
-      managed.speedSecondsTotal > 0
-        ? managed.speedTokensTotal / managed.speedSecondsTotal
-        : rate;
-    managed.usage = {
-      ...(managed.usage ?? {}),
-      speed: {
-        avgTokensPerSecond: avg,
-        peakTokensPerSecond:
-          prevSpeed?.peakTokensPerSecond !== undefined
-            ? Math.max(prevSpeed.peakTokensPerSecond, rate)
-            : rate,
-        slowestTokensPerSecond:
-          prevSpeed?.slowestTokensPerSecond !== undefined
-            ? Math.min(prevSpeed.slowestTokensPerSecond, rate)
-            : rate,
-        lastTokensPerSecond: rate,
-      },
-    };
+    recordSessionTurnSpeed(managed);
   }
 
   private toDetail(
     managed: ManagedSession,
     options?: { limit?: number; before?: number; beforeId?: string },
   ): SessionDetail {
-    const page = this.sliceManagedMessages(managed, options);
-    const prefix = this.unloadedPrefixCount(managed);
-    const turns: SessionTurnSummary[] = [];
-    for (let idx = 0; idx < managed.messages.length; idx += 1) {
-      const msg = managed.messages[idx]!;
-      if (msg.role === 'user') {
-        turns.push({
-          id: msg.id,
-          text: formatTurnPreview(msg.text, msg.attachments),
-          messageIndex: prefix + idx,
-        });
-      }
+    return buildSessionDetail(managed, {
+      cachedCommands: this.enginesService.getCachedCommands?.(
+        managed.record.engineRef.engine,
+      ),
+      queue: this.queueManager.peekRaw(managed.record.id),
+      options,
+    });
+  }
+
+  private async completeTurn(managed: ManagedSession): Promise<void> {
+    const id = managed.record.id;
+    this.syncRecordMessageCounts(managed);
+    await this.store.write(managed.record);
+    this.emitUsage(managed);
+    this.emitActivity(managed, { sessionId: id, status: 'idle' });
+    this.emitSessionUpsert(managed);
+    managed.events$.next({ type: 'turn/done', data: { sessionId: id } });
+    this.globalEvents$.next({ type: 'turn/done', data: { sessionId: id } });
+    this.queueManager.clearStopRequest(id);
+    if (!this.queueManager.peekRaw(id)?.paused) {
+      void this.queueManager.drain(id);
     }
+  }
 
-    const segments: SessionSegmentSummary[] = recordSegments(
-      managed.record,
-    ).map((seg) => ({
-      engineId: seg.engine,
-      sessionId: extractLegacyPiUuid(seg.sessionId) ?? seg.sessionId,
-      ...(seg.modelId ? { modelId: seg.modelId } : {}),
-      startedAt: new Date(seg.startedAt).toISOString(),
-      ...(seg.endedAt !== undefined
-        ? { endedAt: new Date(seg.endedAt).toISOString() }
-        : {}),
-      ...(seg.messageCount !== undefined
-        ? { messageCount: seg.messageCount }
-        : {}),
-      ...(seg.handoff
-        ? {
-            handoff: {
-              tier: seg.handoff.tier,
-              estimatedTokens: seg.handoff.estimatedTokens,
-              ...(seg.handoff.fallbackReason
-                ? { fallbackReason: seg.handoff.fallbackReason }
-                : {}),
-            },
-          }
-        : {}),
-    }));
-
-    const usage = this.computeUsage(managed);
-
-    return {
-      ...this.toSummary(managed.record, managed),
-      messages: page.messages,
-      totalMessages: page.totalMessages,
-      hasMoreMessages: page.hasMoreMessages,
-      firstMessageIndex: page.firstMessageIndex,
-      turns,
-      segments,
-      usage,
-      ...(managed.currentActivity &&
-      (managed.streaming || managed.externalStreaming)
-        ? { activity: managed.currentActivity }
-        : {}),
-      models: managed.engineSession ? [...managed.engineSession.models] : [],
-      currentModelId:
-        managed.engineSession?.currentModelId ?? managed.currentModelId,
-      modes: managed.engineSession ? [...managed.engineSession.modes] : [],
-      currentModeId:
-        managed.engineSession?.currentModeId ?? managed.currentModeId,
-      thinkingLevels: managed.engineSession
-        ? [...managed.engineSession.thinkingLevels]
-        : [],
-      currentThinkingLevel:
-        managed.engineSession?.currentThinkingLevel ??
-        managed.currentThinkingLevel,
-      commands:
-        managed.engineSession && managed.engineSession.commands.length > 0
-          ? [...managed.engineSession.commands]
-          : (this.enginesService.getCachedCommands?.(
-              managed.record.engineRef.engine,
-            ) ?? []),
-      ...(() => {
-        const q = this.queueStates.get(managed.record.id);
-        if (!q || (q.queue.length === 0 && !q.paused)) return {};
-        return {
-          queue: q.queue.map((item) => ({ ...item })),
-          ...(q.paused ? { queuePaused: q.paused } : {}),
-        };
-      })(),
-      ...(() => {
-        const pending = managed.pendingInteractions;
-        if (!pending || pending.size === 0) return {};
-        return {
-          pendingInteractions: [...pending.values()].map((e) => e.interaction),
-        };
-      })(),
-    };
+  private failTurn(
+    managed: ManagedSession,
+    error: unknown,
+    fallbackMessage: string,
+    finalizeSteps: boolean,
+  ): void {
+    const id = managed.record.id;
+    managed.activeAssistantMessageId = undefined;
+    managed.streaming = false;
+    if (finalizeSteps) {
+      this.finalizeRunningSteps(managed, 'failed');
+    }
+    this.emitActivity(managed, { sessionId: id, status: 'idle' });
+    this.emitSessionUpsert(managed);
+    const message = error instanceof Error ? error.message : fallbackMessage;
+    managed.events$.next({
+      type: 'turn/error',
+      data: { sessionId: id, message },
+    });
+    this.globalEvents$.next({
+      type: 'turn/error',
+      data: { sessionId: id, message },
+    });
+    this.queueManager.consumeStopAndPause(id);
   }
 
   private requireHotSession(id: string): ManagedSession {
@@ -3260,146 +2807,19 @@ export class SessionsRuntime {
     });
   }
 
-  private async loadSavedUserAttachments(
-    sessionId: string,
-  ): Promise<SavedUserAttachmentEntry[]> {
-    if (!this.attachmentsDir) {
-      return this.memoryAttachments.get(sessionId) ?? [];
-    }
-    try {
-      const raw = await readFile(
-        join(this.attachmentsDir, `${sessionId}.json`),
-        'utf8',
-      );
-      const parsed = JSON.parse(raw) as unknown;
-      return Array.isArray(parsed)
-        ? (parsed as SavedUserAttachmentEntry[])
-        : [];
-    } catch {
-      return [];
-    }
-  }
-
-  private async appendSavedUserAttachments(
-    sessionId: string,
-    entry: SavedUserAttachmentEntry,
-  ): Promise<void> {
-    const existing = await this.loadSavedUserAttachments(sessionId);
-    const next = [
-      ...existing.filter((item) => item.userIndex !== entry.userIndex),
-      entry,
-    ];
-    if (!this.attachmentsDir) {
-      this.memoryAttachments.set(sessionId, next);
-      return;
-    }
-    try {
-      await mkdir(this.attachmentsDir, { recursive: true });
-      await writeFile(
-        join(this.attachmentsDir, `${sessionId}.json`),
-        JSON.stringify(next),
-        'utf8',
-      );
-    } catch {
-      // Best-effort local attachment persistence
-    }
-  }
-
-  private async removeSavedUserAttachments(sessionId: string): Promise<void> {
-    if (!this.attachmentsDir) {
-      this.memoryAttachments.delete(sessionId);
-      return;
-    }
-    try {
-      await rm(join(this.attachmentsDir, `${sessionId}.json`), { force: true });
-    } catch {
-      // Ignore cleanup errors
-    }
-  }
-
-  private async hydrateSavedUserAttachments(
-    managed: ManagedSession,
-  ): Promise<void> {
-    const saved = await this.loadSavedUserAttachments(managed.record.id);
-    if (saved.length === 0) return;
-    const byIndex = new Map<number, SavedUserAttachmentEntry>();
-    for (const item of saved) {
-      byIndex.set(item.userIndex, item);
-    }
-    let userIdx = 0;
-    for (const msg of managed.messages) {
-      if (msg.role !== 'user') continue;
-      const entry = byIndex.get(userIdx);
-      if (entry && (!msg.attachments || msg.attachments.length === 0)) {
-        msg.attachments = entry.attachments;
-      }
-      userIdx += 1;
-    }
-  }
-
   getQueueState(sessionId: string): SessionQueueState {
-    const state = this.queueStates.get(sessionId);
-    return {
-      sessionId,
-      queue: state ? state.queue.map((item) => ({ ...item })) : [],
-      ...(state?.paused ? { paused: state.paused } : {}),
-    };
+    return this.queueManager.getState(sessionId);
   }
 
   async enqueuePrompt(
     id: string,
     dto: EnqueuePromptRequest,
   ): Promise<SessionQueueState> {
-    const rawText = dto.text?.trim() ?? '';
-    const attachments = dto.attachments ?? [];
-    if (!rawText && attachments.length === 0 && !dto.compaction) {
-      throw new BadRequestError('text, attachments, or compaction is required');
-    }
-
-    const state = this.getOrCreateQueueState(id);
-    const item: QueuedPromptItem = {
-      id: randomUUID(),
-      text: dto.compaction ? 'Compact context' : (dto.text ?? ''),
-      ...(attachments.length > 0 ? { attachments } : {}),
-      ...(dto.compaction ? { compaction: dto.compaction } : {}),
-      ...(dto.model ? { model: dto.model } : {}),
-      ...(dto.mode ? { mode: dto.mode } : {}),
-      ...(dto.thinkingLevel ? { thinkingLevel: dto.thinkingLevel } : {}),
-      createdAt: new Date().toISOString(),
-    };
-    state.queue.push(item);
-    this.emitQueueState(id);
-    this.persistQueues();
-
-    const managed = this.sessions.get(id);
-    if (
-      !state.paused &&
-      !this.compactingSessions.has(id) &&
-      managed &&
-      !managed.streaming
-    ) {
-      void this.drainQueue(id);
-    }
-    return this.getQueueState(id);
+    return this.queueManager.enqueue(id, dto);
   }
 
   removeQueuedPrompt(id: string, itemId: string): SessionQueueState {
-    const state = this.queueStates.get(id);
-    if (!state) {
-      return this.getQueueState(id);
-    }
-    const next = state.queue.filter((item) => item.id !== itemId);
-    if (next.length === state.queue.length) {
-      return this.getQueueState(id);
-    }
-    state.queue = next;
-    if (next.length === 0) {
-      state.paused = undefined;
-      this.queueStates.delete(id);
-    }
-    this.emitQueueState(id);
-    this.persistQueues();
-    return this.getQueueState(id);
+    return this.queueManager.remove(id, itemId);
   }
 
   reorderQueue(
@@ -3407,1063 +2827,22 @@ export class SessionsRuntime {
     itemId: string,
     targetId: string,
   ): SessionQueueState {
-    const state = this.queueStates.get(id);
-    if (!state || itemId === targetId) {
-      return this.getQueueState(id);
-    }
-    const from = state.queue.findIndex((item) => item.id === itemId);
-    const to = state.queue.findIndex((item) => item.id === targetId);
-    if (from === -1 || to === -1) {
-      return this.getQueueState(id);
-    }
-    const [moved] = state.queue.splice(from, 1);
-    if (!moved) {
-      return this.getQueueState(id);
-    }
-    const target = state.queue.findIndex((item) => item.id === targetId);
-    state.queue.splice(from < to ? target + 1 : target, 0, moved);
-    this.emitQueueState(id);
-    this.persistQueues();
-    return this.getQueueState(id);
+    return this.queueManager.reorder(id, itemId, targetId);
   }
 
   async sendQueuedNow(id: string, itemId: string): Promise<SessionQueueState> {
-    if (this.compactingSessions.has(id)) {
-      return this.getQueueState(id);
-    }
-    const state = this.queueStates.get(id);
-    if (!state) {
-      return this.getQueueState(id);
-    }
-    const index = state.queue.findIndex((item) => item.id === itemId);
-    if (index === -1) {
-      return this.getQueueState(id);
-    }
-    const [item] = state.queue.splice(index, 1);
-    if (!item) {
-      return this.getQueueState(id);
-    }
-    state.paused = undefined;
-    if (state.queue.length === 0) {
-      this.queueStates.delete(id);
-    }
-    this.emitQueueState(id);
-    this.persistQueues();
-
-    const managed = await this.ensureHotSession(id);
-    if (managed.record.subagent === true) {
-      throw new BadRequestError('Subagent sessions are read-only.');
-    }
-    if (managed.streaming) {
-      this.queueStopRequested.delete(id);
-      managed.turnSeq = (managed.turnSeq ?? 0) + 1;
-      managed.streaming = false;
-      this.finalizeRunningSteps(managed, 'failed');
-      this.emitActivity(managed, { sessionId: id, status: 'idle' });
-      this.emitSessionUpsert(managed);
-      try {
-        await managed.engineSession?.abort();
-      } catch {
-        // Best-effort abort before sending queued override
-      }
-    }
-
-    try {
-      await this.dispatchQueueItem(id, item);
-    } catch {
-      const current = this.getOrCreateQueueState(id);
-      current.queue.splice(Math.min(index, current.queue.length), 0, item);
-      current.paused = 'failed';
-      this.emitQueueState(id);
-      this.persistQueues();
-    }
-    return this.getQueueState(id);
+    return this.queueManager.sendNow(id, itemId);
   }
 
   async continueQueue(id: string): Promise<SessionQueueState> {
-    const state = this.queueStates.get(id);
-    if (state) {
-      state.paused = undefined;
-      if (state.queue.length === 0) {
-        this.queueStates.delete(id);
-      }
-      this.emitQueueState(id);
-      this.persistQueues();
-    }
-    await this.drainQueue(id);
-    return this.getQueueState(id);
+    return this.queueManager.continue(id);
   }
 
   async continueInterruptedAnswer(id: string): Promise<SessionQueueState> {
-    const state = this.queueStates.get(id);
-    if (state) {
-      state.paused = undefined;
-      if (state.queue.length === 0) {
-        this.queueStates.delete(id);
-      }
-      this.emitQueueState(id);
-      this.persistQueues();
-    }
-    await this.sendPrompt(id, {
-      text: 'Continue from where you stopped.',
-    });
-    return this.getQueueState(id);
+    return this.queueManager.continueInterruptedAnswer(id);
   }
 
   resumeQueue(id: string): SessionQueueState {
-    const state = this.queueStates.get(id);
-    if (state && state.paused !== undefined) {
-      state.paused = undefined;
-      if (state.queue.length === 0) {
-        this.queueStates.delete(id);
-      }
-      this.emitQueueState(id);
-      this.persistQueues();
-    }
-    return this.getQueueState(id);
+    return this.queueManager.resume(id);
   }
-
-  private getOrCreateQueueState(sessionId: string): {
-    queue: QueuedPromptItem[];
-    paused?: QueuePauseReason;
-  } {
-    let state = this.queueStates.get(sessionId);
-    if (!state) {
-      state = { queue: [] };
-      this.queueStates.set(sessionId, state);
-    }
-    return state;
-  }
-
-  private pauseQueue(sessionId: string, reason: QueuePauseReason): void {
-    const state = this.queueStates.get(sessionId);
-    if (!state || state.queue.length === 0 || state.paused === reason) {
-      return;
-    }
-    state.paused = reason;
-    this.emitQueueState(sessionId);
-    this.persistQueues();
-  }
-
-  private forgetQueue(sessionId: string): void {
-    const existed = this.queueStates.delete(sessionId);
-    this.queueStopRequested.delete(sessionId);
-    this.queueDispatching.delete(sessionId);
-    this.compactingSessions.delete(sessionId);
-    if (existed) {
-      this.emitQueueState(sessionId);
-      this.persistQueues();
-    }
-  }
-
-  private async drainQueue(id: string): Promise<void> {
-    if (this.queueDispatching.has(id) || this.compactingSessions.has(id)) {
-      return;
-    }
-    const state = this.queueStates.get(id);
-    if (!state || state.paused !== undefined || state.queue.length === 0) {
-      return;
-    }
-    const managed = this.sessions.get(id);
-    if (!managed || managed.streaming) {
-      return;
-    }
-    const head = state.queue.shift();
-    if (!head) {
-      return;
-    }
-    if (state.queue.length === 0 && !state.paused) {
-      this.queueStates.delete(id);
-    }
-    this.queueDispatching.add(id);
-    this.emitQueueState(id);
-    this.persistQueues();
-
-    try {
-      await this.dispatchQueueItem(id, head);
-    } catch {
-      const current = this.getOrCreateQueueState(id);
-      current.queue.unshift(head);
-      current.paused = 'failed';
-      this.emitQueueState(id);
-      this.persistQueues();
-    } finally {
-      this.queueDispatching.delete(id);
-    }
-    const nextState = this.queueStates.get(id);
-    const nextManaged = this.sessions.get(id);
-    if (
-      nextState &&
-      nextState.queue.length > 0 &&
-      !nextState.paused &&
-      nextManaged &&
-      !nextManaged.streaming
-    ) {
-      void this.drainQueue(id);
-    }
-  }
-
-  private async dispatchQueueItem(
-    id: string,
-    item: QueuedPromptItem,
-  ): Promise<void> {
-    if (item.compaction) {
-      await this.compactSession(id, item.compaction.instructions);
-      return;
-    }
-    await this.sendPrompt(id, {
-      text: item.text,
-      ...(item.attachments?.length ? { attachments: item.attachments } : {}),
-      ...(item.model ? { model: item.model } : {}),
-      ...(item.mode ? { mode: item.mode } : {}),
-      ...(item.thinkingLevel ? { thinkingLevel: item.thinkingLevel } : {}),
-    });
-  }
-
-  private emitQueueState(sessionId: string): void {
-    const payload = this.getQueueState(sessionId);
-    const managed = this.sessions.get(sessionId);
-    if (managed) {
-      managed.events$.next({
-        type: 'session/queue',
-        data: payload,
-      });
-    }
-    this.globalEvents$.next({
-      type: 'session/queue',
-      data: payload,
-    });
-  }
-
-  private loadQueuesSync(): void {
-    if (!this.queuesFilePath || !existsSync(this.queuesFilePath)) {
-      return;
-    }
-    try {
-      const raw = readFileSync(this.queuesFilePath, 'utf8');
-      const parsed = JSON.parse(raw) as {
-        version?: number;
-        sessions?: Record<
-          string,
-          { queue?: QueuedPromptItem[]; paused?: QueuePauseReason }
-        >;
-      };
-      if (!parsed?.sessions || typeof parsed.sessions !== 'object') {
-        return;
-      }
-      for (const [sessionId, entry] of Object.entries(parsed.sessions)) {
-        const queue = Array.isArray(entry?.queue) ? entry.queue : [];
-        const paused =
-          entry?.paused === 'stopped' || entry?.paused === 'failed'
-            ? entry.paused
-            : undefined;
-        if (queue.length > 0 || paused !== undefined) {
-          this.queueStates.set(sessionId, {
-            queue,
-            ...(paused ? { paused } : {}),
-          });
-        }
-      }
-    } catch {
-      // Ignore corrupt persisted queue file
-    }
-  }
-
-  private persistQueues(): void {
-    if (!this.queuesFilePath) {
-      return;
-    }
-    const targetPath = this.queuesFilePath;
-    const targetDir = join(targetPath, '..');
-    const snapshot: Record<
-      string,
-      { queue: QueuedPromptItem[]; paused?: QueuePauseReason }
-    > = {};
-    for (const [sessionId, state] of this.queueStates.entries()) {
-      if (state.queue.length > 0 || state.paused !== undefined) {
-        snapshot[sessionId] = {
-          queue: state.queue,
-          ...(state.paused ? { paused: state.paused } : {}),
-        };
-      }
-    }
-    const payload = JSON.stringify({ version: 1, sessions: snapshot });
-    this.persistQueueChain = this.persistQueueChain
-      .then(async () => {
-        await mkdir(targetDir, { recursive: true });
-        await writeFile(targetPath, payload, 'utf8');
-      })
-      .catch(() => {
-        // Best-effort persistence
-      });
-  }
-}
-
-function extractUpdateKind(payload: unknown): string | undefined {
-  if (!payload || typeof payload !== 'object') {
-    return undefined;
-  }
-  const record = payload as Record<string, unknown>;
-  const kind = record['sessionUpdate'] ?? record['type'];
-  return typeof kind === 'string' ? kind : undefined;
-}
-
-function extractUpdateImage(payload: unknown): PromptAttachment | undefined {
-  if (!payload || typeof payload !== 'object') {
-    return undefined;
-  }
-  const record = payload as Record<string, unknown>;
-  const content = record['content'];
-  if (!content || typeof content !== 'object') {
-    return undefined;
-  }
-  const c = content as Record<string, unknown>;
-  if (c['type'] !== 'image' || typeof c['data'] !== 'string' || !c['data']) {
-    return undefined;
-  }
-  const mimeType =
-    typeof c['mimeType'] === 'string' && c['mimeType'].trim()
-      ? c['mimeType'].trim()
-      : 'image/png';
-  const ext = mimeType.split('/')[1]?.split('+')[0] || 'png';
-  return {
-    id: `replay-img-${randomUUID()}`,
-    name: `image.${ext}`,
-    mimeType,
-    size: Math.floor((c['data'].length * 3) / 4),
-    dataUrl: `data:${mimeType};base64,${c['data']}`,
-  };
-}
-
-function extractUpdateText(payload: unknown): string | undefined {
-  if (!payload || typeof payload !== 'object') {
-    return undefined;
-  }
-
-  const record = payload as Record<string, unknown>;
-  if (typeof record['text'] === 'string') {
-    return record['text'];
-  }
-
-  const content = record['content'];
-  if (
-    content &&
-    typeof content === 'object' &&
-    typeof (content as Record<string, unknown>)['text'] === 'string'
-  ) {
-    return (content as Record<string, unknown>)['text'] as string;
-  }
-
-  return undefined;
-}
-
-function appendAssistantText(message: SessionMessage, chunk: string): void {
-  appendAssistantTextSegment(message, chunk);
-}
-
-function cloneMessage(message: SessionMessage): SessionMessage {
-  return {
-    ...message,
-    ...(message.steps ? { steps: message.steps.map((s) => ({ ...s })) } : {}),
-    ...(message.segments
-      ? {
-          segments: message.segments.map((seg) =>
-            seg.kind === 'steps'
-              ? { kind: 'steps', steps: seg.steps.map((s) => ({ ...s })) }
-              : { ...seg },
-          ),
-        }
-      : {}),
-  };
-}
-
-function markRunningThoughtsCompleted(
-  message: SessionMessage,
-  nowMs?: number,
-): void {
-  if (!message.steps) return;
-  for (const step of message.steps) {
-    if (step.kind === 'thought' && step.status === 'running') {
-      step.status = 'completed';
-      if (
-        step.startedAt !== undefined &&
-        step.durationMs === undefined &&
-        nowMs !== undefined
-      ) {
-        step.durationMs = Math.max(0, nowMs - step.startedAt);
-      }
-    }
-  }
-}
-
-function appendThoughtStep(
-  message: SessionMessage,
-  chunk: string,
-  status: TraceStepStatus = 'completed',
-  nowMs?: number,
-): void {
-  const last = trailingThoughtStep(message);
-  if (last) {
-    last.content = (last.content ?? '') + chunk;
-    last.preview = summarizeLine(last.content);
-    last.status = status;
-    if (last.startedAt === undefined && nowMs !== undefined) {
-      last.startedAt = nowMs;
-    }
-    return;
-  }
-  appendAssistantStepSegment(message, {
-    id: randomUUID(),
-    kind: 'thought',
-    title: 'Thinking',
-    content: chunk,
-    preview: summarizeLine(chunk),
-    ...(nowMs !== undefined ? { startedAt: nowMs } : {}),
-    status,
-  });
-}
-
-function upsertToolStep(
-  message: SessionMessage,
-  payload: unknown,
-  isInitial: boolean,
-  nowMs?: number,
-): SessionTraceStep {
-  const record =
-    payload && typeof payload === 'object'
-      ? (payload as Record<string, unknown>)
-      : {};
-  const toolId =
-    asNonEmptyString(record['toolCallId']) ??
-    asNonEmptyString(record['id']) ??
-    randomUUID();
-  const existing = message.steps?.find(
-    (s) => s.kind === 'tool' && s.id === toolId,
-  );
-
-  const { title, preview } = extractToolTitleAndPreview(record);
-  const status = parseToolStatus(record['status'], isInitial);
-  const inputText = extractToolInputText(record);
-  const output = extractToolOutput(record);
-
-  if (existing) {
-    if (
-      title &&
-      (existing.title === 'Tool' || title.length < existing.title.length)
-    ) {
-      existing.title = title;
-    }
-    if (
-      preview &&
-      (!existing.preview ||
-        existing.preview.includes('partialArgs') ||
-        preview.length > existing.preview.length)
-    ) {
-      existing.preview = preview;
-    }
-    if (
-      inputText &&
-      (!existing.input ||
-        existing.input.includes('"partialArgs"') ||
-        (!inputText.includes('"partialArgs"') &&
-          inputText.length >= existing.input.length))
-    ) {
-      existing.input = inputText;
-    }
-    if (output.text) {
-      if (output.mode === 'append') {
-        existing.output = (existing.output ?? '') + output.text;
-      } else {
-        existing.output = output.text;
-      }
-    }
-    if (output.exitCode !== undefined && output.exitCode !== 0) {
-      const currentOut = existing.output ?? '';
-      if (!currentOut.includes('Command exited with code')) {
-        existing.output =
-          (currentOut ? `${currentOut}\n\n` : '') +
-          `Command exited with code ${output.exitCode}`;
-      }
-    }
-    if (status) {
-      existing.status = status;
-      if (
-        (status === 'completed' || status === 'failed') &&
-        existing.startedAt !== undefined &&
-        existing.durationMs === undefined &&
-        nowMs !== undefined
-      ) {
-        existing.durationMs = Math.max(0, nowMs - existing.startedAt);
-      }
-    }
-    return existing;
-  }
-
-  let initialOutput = output.text;
-  if (output.exitCode !== undefined && output.exitCode !== 0) {
-    const base = initialOutput ?? '';
-    if (!base.includes('Command exited with code')) {
-      initialOutput =
-        (base ? `${base}\n\n` : '') +
-        `Command exited with code ${output.exitCode}`;
-    }
-  }
-
-  const resolvedStatus = status ?? 'running';
-  const step: SessionTraceStep = {
-    id: toolId,
-    kind: 'tool',
-    title: title ?? 'Tool',
-    ...(preview ? { preview } : {}),
-    ...(inputText ? { input: inputText } : {}),
-    ...(initialOutput ? { output: initialOutput } : {}),
-    ...(nowMs !== undefined ? { startedAt: nowMs } : {}),
-    status: resolvedStatus,
-  };
-  appendAssistantStepSegment(message, step);
-  return step;
-}
-
-function extractToolTitleAndPreview(record: Record<string, unknown>): {
-  title?: string;
-  preview?: string;
-} {
-  const rawTitle = asNonEmptyString(record['title']);
-  const rawName = asNonEmptyString(record['name']);
-  const rawKind = asNonEmptyString(record['kind']);
-  const inputSummary = extractToolInputSummary(record['rawInput']);
-
-  const shortKind = rawName ?? mapToolKindLabel(rawKind);
-
-  // If the ACP title is itself a long command/path (e.g. "cd /work && flutter test ..."),
-  // keep the badge short ("Run" / kind) and put the full command in preview without duplicating.
-  if (rawTitle && (rawTitle.length > 28 || rawTitle.includes(' '))) {
-    const firstWord = rawTitle.split(/\s+/)[0] ?? '';
-    const isShortActionPrefix =
-      firstWord.length <= 14 &&
-      /^[a-zA-Z_-]+$/.test(firstWord) &&
-      ['read', 'edit', 'write', 'run', 'bash', 'grep', 'glob', 'find', 'search', 'delete'].includes(
-        firstWord.toLowerCase(),
-      );
-    if (isShortActionPrefix) {
-      const rest = rawTitle.slice(firstWord.length).trim();
-      return {
-        title: capitalize(firstWord),
-        preview: summarizeLine(rest || inputSummary || ''),
-      };
-    }
-    return {
-      title: shortKind ?? 'Run',
-      preview: summarizeLine(rawTitle),
-    };
-  }
-
-  const title = rawTitle ?? shortKind;
-  const preview =
-    inputSummary && inputSummary !== title ? inputSummary : undefined;
-  return {
-    ...(title ? { title: capitalize(title) } : {}),
-    ...(preview ? { preview } : {}),
-  };
-}
-
-function mapToolKindLabel(kind: string | undefined): string | undefined {
-  if (!kind) return undefined;
-  const map: Record<string, string> = {
-    execute: 'Run',
-    shell: 'Run',
-    bash: 'Run',
-    read: 'Read',
-    edit: 'Edit',
-    write: 'Write',
-    search: 'Search',
-    fetch: 'Fetch',
-  };
-  return map[kind.toLowerCase()] ?? capitalize(kind);
-}
-
-function capitalize(value: string): string {
-  return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
-}
-
-function parseToolStatus(
-  raw: unknown,
-  isInitial: boolean,
-): TraceStepStatus | undefined {
-  if (typeof raw !== 'string') {
-    return isInitial ? 'running' : undefined;
-  }
-  const lower = raw.toLowerCase();
-  if (lower === 'completed' || lower === 'done' || lower === 'success') {
-    return 'completed';
-  }
-  if (
-    lower === 'failed' ||
-    lower === 'error' ||
-    lower === 'cancelled' ||
-    lower === 'canceled'
-  ) {
-    return 'failed';
-  }
-  return 'running';
-}
-
-function extractToolInputSummary(rawInput: unknown): string | undefined {
-  if (typeof rawInput === 'string' && rawInput.trim()) {
-    return summarizeLine(rawInput);
-  }
-  if (!rawInput || typeof rawInput !== 'object') {
-    return undefined;
-  }
-  const obj = rawInput as Record<string, unknown>;
-  const preferred =
-    asNonEmptyString(obj['command']) ??
-    asNonEmptyString(obj['CommandLine']) ??
-    asNonEmptyString(obj['path']) ??
-    asNonEmptyString(obj['file_path']) ??
-    asNonEmptyString(obj['query']) ??
-    asNonEmptyString(obj['url']);
-  if (preferred) {
-    return summarizeLine(preferred);
-  }
-  try {
-    const json = JSON.stringify(obj);
-    return json && json !== '{}' ? summarizeLine(json) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function extractToolInputText(record: Record<string, unknown>): string | undefined {
-  const rawInput = record['rawInput'];
-  if (typeof rawInput === 'string' && rawInput.trim()) {
-    return rawInput.trim();
-  }
-  if (rawInput && typeof rawInput === 'object') {
-    try {
-      const json = JSON.stringify(rawInput, null, 2);
-      if (json && json !== '{}') {
-        return json;
-      }
-    } catch {
-      // ignore
-    }
-  }
-  const rawTitle = asNonEmptyString(record['title']);
-  const rawKind = asNonEmptyString(record['kind'])?.toLowerCase();
-  if (
-    rawTitle &&
-    (rawKind === 'execute' ||
-      rawKind === 'shell' ||
-      rawKind === 'bash' ||
-      rawTitle.includes(' '))
-  ) {
-    return JSON.stringify({ command: rawTitle }, null, 2);
-  }
-  return undefined;
-}
-
-interface ExtractedToolOutput {
-  text?: string;
-  mode: 'replace' | 'append';
-  exitCode?: number;
-}
-
-function extractToolOutput(
-  record: Record<string, unknown>,
-): ExtractedToolOutput {
-  const meta = record['_meta'];
-  let exitCode: number | undefined;
-  if (meta && typeof meta === 'object') {
-    const metaObj = meta as Record<string, unknown>;
-    const termExit = metaObj['terminal_exit'];
-    if (termExit && typeof termExit === 'object') {
-      const code = (termExit as Record<string, unknown>)['exit_code'];
-      if (typeof code === 'number' && Number.isFinite(code)) {
-        exitCode = code;
-      }
-    }
-    const termOut = metaObj['terminal_output'];
-    if (termOut && typeof termOut === 'object') {
-      const data = (termOut as Record<string, unknown>)['data'];
-      if (typeof data === 'string' && data.length > 0) {
-        return { text: data, mode: 'append', exitCode };
-      }
-    }
-  }
-
-  const rawOutput = record['rawOutput'];
-  if (typeof rawOutput === 'string' && rawOutput.trim()) {
-    return { text: rawOutput.trim(), mode: 'replace', exitCode };
-  }
-  if (rawOutput && typeof rawOutput === 'object') {
-    const rawObj = rawOutput as Record<string, unknown>;
-    if (Array.isArray(rawObj['content'])) {
-      const parts: string[] = [];
-      for (const item of rawObj['content']) {
-        if (
-          item &&
-          typeof item === 'object' &&
-          (item as Record<string, unknown>)['type'] === 'text' &&
-          typeof (item as Record<string, unknown>)['text'] === 'string'
-        ) {
-          parts.push((item as Record<string, unknown>)['text'] as string);
-        }
-      }
-      if (parts.length > 0) {
-        const joined = parts.join('\n').trim();
-        if (joined) {
-          return { text: joined, mode: 'replace', exitCode };
-        }
-      }
-    }
-    const details = rawObj['details'];
-    if (
-      details &&
-      typeof details === 'object' &&
-      typeof (details as Record<string, unknown>)['diff'] === 'string'
-    ) {
-      const diff = ((details as Record<string, unknown>)['diff'] as string).trim();
-      if (diff) {
-        return { text: diff, mode: 'replace', exitCode };
-      }
-    }
-    try {
-      const json = JSON.stringify(rawOutput, null, 2);
-      if (json && json !== '{}') {
-        return { text: json, mode: 'replace', exitCode };
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  const content = record['content'];
-  if (Array.isArray(content)) {
-    const texts: string[] = [];
-    for (const item of content) {
-      if (!item || typeof item !== 'object') continue;
-      const obj = item as Record<string, unknown>;
-      if (obj['type'] === 'diff') {
-        const diffText = formatAcpDiffBlock(obj);
-        if (diffText) texts.push(diffText);
-        continue;
-      }
-      const inner = obj['content'];
-      if (
-        inner &&
-        typeof inner === 'object' &&
-        typeof (inner as Record<string, unknown>)['text'] === 'string'
-      ) {
-        texts.push((inner as Record<string, unknown>)['text'] as string);
-      } else if (typeof obj['text'] === 'string') {
-        texts.push(obj['text'] as string);
-      }
-    }
-    if (texts.length > 0) {
-      return { text: texts.join('\n').trim(), mode: 'replace', exitCode };
-    }
-  }
-  return { mode: 'replace', exitCode };
-}
-
-function formatAcpDiffBlock(diff: Record<string, unknown>): string | undefined {
-  const path = asNonEmptyString(diff['path']);
-  const oldText = typeof diff['oldText'] === 'string' ? diff['oldText'] : undefined;
-  const newText = typeof diff['newText'] === 'string' ? diff['newText'] : undefined;
-  if (oldText === undefined && newText === undefined) {
-    return undefined;
-  }
-  const header = path ? `--- ${path}\n+++ ${path}` : '';
-  const body =
-    oldText === null || oldText === undefined
-      ? (newText ?? '')
-      : `--- old\n${oldText}\n+++ new\n${newText ?? ''}`;
-  return header ? `${header}\n${body}` : body;
-}
-
-function summarizeLine(text: string): string {
-  return text.replace(/\s+/g, ' ').trim().slice(0, 140);
-}
-
-function asNonEmptyString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0
-    ? value.trim()
-    : undefined;
-}
-
-const TURN_ATTACHED_TAG_RE =
-  /<attached_[a-z_]+\b([^>]*?)(?:\/>|>([\s\S]*?)<\/attached_[a-z_]+>)/gi;
-const TURN_TRUNCATED_ATTACHED_TAG_RE = /<attached_[a-z_]+\b[^>]*$/i;
-const TURN_DISPLAY_BADGE_RE = /`📎\s+([^`]+)`/g;
-const TURN_LEADING_BADGES_RE = /^(?:`📎\s+[^`]+`\s*)+/;
-
-function shortAttachmentLabel(name: string): string {
-  const normalized = name.replace(/\\/g, '/').trim();
-  const slash = normalized.lastIndexOf('/');
-  return slash >= 0 ? normalized.slice(slash + 1) : normalized;
-}
-
-function formatTurnPreview(
-  rawText: string,
-  attachments?: readonly PromptAttachment[],
-): string {
-  const fileNames: string[] = [];
-  const seenFiles = new Set<string>();
-  let imageCount = 0;
-
-  for (const att of attachments ?? []) {
-    if (att.mimeType.startsWith('image/')) {
-      imageCount += 1;
-    } else if (att.name && !seenFiles.has(att.name)) {
-      seenFiles.add(att.name);
-      fileNames.push(att.name);
-    }
-  }
-
-  let cleaned = (rawText ?? '').replace(
-    TURN_ATTACHED_TAG_RE,
-    (_full, rawAttrs: string) => {
-      const nameMatch = /name="([^"]*)"/i.exec(rawAttrs);
-      const pathMatch = /path="([^"]*)"/i.exec(rawAttrs);
-      const rangeMatch = /range="([^"]*)"/i.exec(rawAttrs);
-      const path = pathMatch?.[1]?.trim();
-      const range = rangeMatch?.[1]?.trim();
-      const name =
-        nameMatch?.[1]?.trim() ||
-        (path ? (range ? `${path} (${range})` : path) : undefined);
-      if (name && !seenFiles.has(name)) {
-        seenFiles.add(name);
-        fileNames.push(name);
-      }
-      return ' ';
-    },
-  );
-
-  cleaned = cleaned.replace(TURN_TRUNCATED_ATTACHED_TAG_RE, ' ');
-
-  const leadingBadges = TURN_LEADING_BADGES_RE.exec(cleaned.trimStart());
-  if (leadingBadges) {
-    for (const match of leadingBadges[0].matchAll(TURN_DISPLAY_BADGE_RE)) {
-      const name = match[1]?.trim();
-      if (name && !seenFiles.has(name)) {
-        seenFiles.add(name);
-        fileNames.push(name);
-      }
-    }
-    cleaned = cleaned.trimStart().slice(leadingBadges[0].length);
-  }
-
-  cleaned = cleaned.replace(/\s+/g, ' ').trim();
-  if (cleaned) {
-    return cleaned.slice(0, 160);
-  }
-
-  const parts: string[] = [];
-  if (imageCount > 0) {
-    parts.push(imageCount === 1 ? '1 image' : `${imageCount} images`);
-  }
-  if (fileNames.length === 1 && imageCount === 0) {
-    parts.push(shortAttachmentLabel(fileNames[0]!));
-  } else if (fileNames.length > 1 && imageCount === 0) {
-    parts.push(
-      `${shortAttachmentLabel(fileNames[0]!)} +${fileNames.length - 1}`,
-    );
-  } else if (fileNames.length > 0) {
-    parts.push(
-      fileNames.length === 1 ? '1 file' : `${fileNames.length} files`,
-    );
-  }
-
-  return parts.join(', ').slice(0, 160);
-}
-
-function formatDisplayPrompt(
-  rawText: string,
-  attachments: readonly PromptAttachment[],
-): string {
-  const nonPreviewable = attachments.filter(
-    (a) => !(a.mimeType.startsWith('image/') && a.dataUrl),
-  );
-  if (nonPreviewable.length === 0) return rawText;
-  const badges = nonPreviewable.map((a) => `\`📎 ${a.name}\``).join(' ');
-  return rawText ? `${badges}\n\n${rawText}` : badges;
-}
-
-function extractEnginePromptMedia(
-  attachments: readonly PromptAttachment[],
-): EnginePromptMedia[] {
-  const media: EnginePromptMedia[] = [];
-  for (const att of attachments) {
-    if (!att.dataUrl) continue;
-    const kind = att.mimeType.startsWith('image/')
-      ? 'image'
-      : att.mimeType.startsWith('audio/')
-        ? 'audio'
-        : att.mimeType.startsWith('video/')
-          ? 'video'
-          : undefined;
-    if (!kind) continue;
-    const match = /^data:([^;,]+);base64,(.+)$/s.exec(att.dataUrl);
-    if (match) {
-      media.push({
-        kind,
-        mimeType: match[1] || att.mimeType,
-        data: match[2]!,
-        name: att.name,
-      });
-    }
-  }
-  return media;
-}
-
-function formatEnginePrompt(
-  rawText: string,
-  attachments: readonly PromptAttachment[],
-): string {
-  if (attachments.length === 0) return rawText;
-  const sections: string[] = [];
-  for (const att of attachments) {
-    if (
-      (att.mimeType.startsWith('image/') ||
-        att.mimeType.startsWith('audio/') ||
-        att.mimeType.startsWith('video/')) &&
-      att.dataUrl
-    ) {
-      continue;
-    }
-    if (att.textContent) {
-      sections.push(
-        `<attached_file name="${att.name}" mime="${att.mimeType}">\n${att.textContent}\n</attached_file>`,
-      );
-    } else {
-      sections.push(
-        `<attached_file name="${att.name}" mime="${att.mimeType}" size="${att.size}" />`,
-      );
-    }
-  }
-  if (rawText) {
-    sections.push(rawText);
-  }
-  return sections.join('\n\n');
-}
-
-function applyUsageUpdate(managed: ManagedSession, payload: unknown): void {
-  if (!payload || typeof payload !== 'object') return;
-  const record = payload as Record<string, unknown>;
-  const current: Partial<SessionUsage> = { ...(managed.usage ?? {}) };
-
-  // ACP session/update usage_update shape: { used, size, cost?: { amount } }
-  const used = asFiniteNumber(record['used']);
-  const size = asFiniteNumber(record['size']);
-  if (used !== undefined) {
-    current.contextTokens = used;
-    managed.sawContextUsedInTurn = true;
-  }
-  if (size !== undefined && size > 0) current.contextWindow = size;
-
-  const costObj = record['cost'] as Record<string, unknown> | undefined;
-  const costAmount = asFiniteNumber(costObj?.['amount'] ?? record['cost']);
-  if (costAmount !== undefined) {
-    current.cost = costAmount;
-  }
-
-  // ACP PromptResponse.usage shape: { inputTokens, outputTokens, thoughtTokens, cachedReadTokens, cachedWriteTokens, totalTokens }
-  const nested = record['usage'] as Record<string, unknown> | undefined;
-  if (nested && typeof nested === 'object') {
-    const inp = asFiniteNumber(nested['inputTokens'] ?? nested['input']);
-    const out = asFiniteNumber(nested['outputTokens'] ?? nested['output']);
-    const thought = asFiniteNumber(
-      nested['thoughtTokens'] ?? nested['reasoningTokens'],
-    );
-    const cacheRead = asFiniteNumber(
-      nested['cachedReadTokens'] ?? nested['cacheReadTokens'],
-    );
-    const cacheWrite = asFiniteNumber(
-      nested['cachedWriteTokens'] ?? nested['cacheWriteTokens'],
-    );
-    const total = asFiniteNumber(nested['totalTokens']);
-
-    if (inp !== undefined) current.inputTokens = (current.inputTokens ?? 0) + inp;
-    if (out !== undefined) current.outputTokens = (current.outputTokens ?? 0) + out;
-    if (thought !== undefined) {
-      current.reasoningTokens = (current.reasoningTokens ?? 0) + thought;
-    }
-    if (cacheRead !== undefined) {
-      current.cacheReadTokens = (current.cacheReadTokens ?? 0) + cacheRead;
-    }
-    if (cacheWrite !== undefined) {
-      current.cacheWriteTokens = (current.cacheWriteTokens ?? 0) + cacheWrite;
-    }
-    if (used === undefined && !managed.sawContextUsedInTurn) {
-      const ctx =
-        inp !== undefined || cacheRead !== undefined || cacheWrite !== undefined
-          ? (inp ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0)
-          : (total ?? 0);
-      if (ctx > 0) {
-        current.contextTokens = ctx;
-      }
-    }
-  }
-
-  managed.usage = current;
-}
-
-function asFiniteNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
-
-function deriveExternalActivity(
-  sessionId: string,
-  lastMessage: SessionMessage | undefined,
-): SessionActivity {
-  const lastStep = lastMessage?.steps?.at(-1);
-  if (lastStep?.status === 'running') {
-    if (lastStep.kind === 'tool') {
-      return {
-        sessionId,
-        status: 'tool',
-        detail: lastStep.title ? `Running ${lastStep.title}...` : 'Running tool...',
-      };
-    }
-    return {
-      sessionId,
-      status: 'thinking',
-      detail: 'Thinking...',
-    };
-  }
-  return {
-    sessionId,
-    status: 'thinking',
-    detail: 'Working...',
-  };
-}
-
-function normalizeDisplayCwd(cwd: string | undefined): string {
-  if (!cwd) return '';
-  let value = cwd.trim();
-  if (!value) return '';
-  value = value.replace(/^\/+([a-zA-Z]:(?:[\\/]|$))/, '$1');
-  if (/^[a-zA-Z]:(?:[\\/]|$)/.test(value)) {
-    const drive = value[0]!.toUpperCase();
-    const rest = value.slice(2).replace(/\//g, '\\').replace(/\\+$/, '');
-    return rest ? `${drive}:${rest}` : `${drive}:\\`;
-  }
-  return value.length > 1 ? value.replace(/\/+$/, '') : value;
-}
-
-function canonicalCwdKey(cwd: string | undefined): string {
-  if (!cwd) return '';
-  let value = cwd.trim();
-  if (!value) return '';
-  value = value.replace(/^\/+([a-zA-Z]:(?:[\\/]|$))/, '$1');
-  value = value.replace(/\\/g, '/');
-  if (value.length > 1) {
-    value = value.replace(/\/+$/, '');
-  }
-  return /^[a-zA-Z]:/.test(value) ? value.toLowerCase() : value;
-}
-
-function stripSegmentIdPrefix(messageId: string): string {
-  return messageId.replace(/^seg\d+:/, '');
 }

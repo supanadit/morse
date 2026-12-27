@@ -2,23 +2,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { DirectoryEntry, DirectoryListing } from '@morse/protocol';
-
-const SKIPPED_DIRECTORIES = new Set([
-  'node_modules',
-  '.git',
-  'dist',
-  'build',
-  'out',
-  '.next',
-  '.nuxt',
-  '.angular',
-  '.turbo',
-  '.cache',
-  'coverage',
-  '__pycache__',
-  '.venv',
-  'venv',
-]);
+import { DEFAULT_SKIP_DIRS } from './workspace-common.js';
 
 export interface BrowseOptions {
   /** Directories offered as quick-jump chips in the modal. */
@@ -88,7 +72,7 @@ export async function browseDirectory(
 }
 
 function shouldSkip(name: string): boolean {
-  return name.startsWith('.') || SKIPPED_DIRECTORIES.has(name);
+  return name.startsWith('.') || DEFAULT_SKIP_DIRS.has(name);
 }
 
 async function hasGitDir(path: string): Promise<boolean> {

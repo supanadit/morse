@@ -5,14 +5,14 @@ import {
   InvalidDirectoryPathError,
   UnreadableDirectoryError,
   browseDirectory,
-} from './directory-browser.js';
-import { EnginesRuntime } from './engines-runtime.js';
+} from './workspace/directory-browser.js';
+import { EnginesRuntime } from './engines/engines-runtime.js';
 import {
   BadRequestError,
   NotFoundError,
   type RuntimeLogger,
 } from './errors.js';
-import { SessionsRuntime } from './sessions-runtime.js';
+import { SessionsRuntime } from './sessions/sessions-runtime.js';
 
 export interface MorseRuntimeOptions {
   registry?: EngineRegistry;

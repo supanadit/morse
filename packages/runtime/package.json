@@ -13,6 +13,7 @@
     "build": "tsc",
     "dev": "tsc --watch --preserveWatchOutput",
     "check-types": "tsc --noEmit",
+    "lint": "eslint src",
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {

@@ -7,8 +7,8 @@ import type {
   TerminalSessionInfo,
   TerminalStreamEvent,
 } from '@morse/protocol';
-import type { EnginesRuntime } from './engines-runtime.js';
-import { BadRequestError, NotFoundError } from './errors.js';
+import type { EnginesRuntime } from '../engines/engines-runtime.js';
+import { BadRequestError, NotFoundError } from '../errors.js';
 
 const MAX_BUFFER_CHARS = 128 * 1024;
 const EXIT_RETAIN_MS = 30_000;

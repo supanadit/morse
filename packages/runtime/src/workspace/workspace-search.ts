@@ -6,7 +6,8 @@ import type {
   WorkspaceSearchResponse,
   WorkspaceSearchResult,
 } from '@morse/protocol';
-import { BadRequestError } from './errors.js';
+import { BadRequestError } from '../errors.js';
+import { isBinaryBuffer } from './workspace-common.js';
 import {
   ensureWorkspaceRoot,
   listWorkspaceFiles,
@@ -22,9 +23,6 @@ export const DEFAULT_MAX_SEARCH_MATCHES = 500;
 
 /** Hard upper bound on matching lines returned by a single search request. */
 export const HARD_MAX_SEARCH_MATCHES = 2_000;
-
-/** Leading bytes checked for NUL to skip binary files. */
-const SNIFF_BYTES = 8 * 1024;
 
 /** Maximum concurrent file reads while scanning a workspace. */
 const SEARCH_CONCURRENCY = 16;
@@ -313,7 +311,7 @@ async function readTextIfSearchable(
     const buffer = Buffer.alloc(info.size);
     const { bytesRead } = await handle.read(buffer, 0, info.size, 0);
     const slice = buffer.subarray(0, bytesRead);
-    if (slice.subarray(0, Math.min(bytesRead, SNIFF_BYTES)).includes(0)) {
+    if (isBinaryBuffer(slice, bytesRead)) {
       return undefined;
     }
     return slice.toString('utf8');

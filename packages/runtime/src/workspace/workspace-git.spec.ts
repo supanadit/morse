@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BadRequestError } from './errors.js';
+import { BadRequestError } from '../errors.js';
 import { getGitStatus } from './workspace-files.js';
 import {
   addGitWorktree,

@@ -3,11 +3,11 @@ export {
   UnreadableDirectoryError,
   browseDirectory,
   type BrowseOptions,
-} from './directory-browser.js';
+} from './workspace/directory-browser.js';
 export {
   EnginesRuntime,
   type EnginesRuntimeOptions,
-} from './engines-runtime.js';
+} from './engines/engines-runtime.js';
 export {
   BadGatewayError,
   BadRequestError,
@@ -28,7 +28,7 @@ export {
   SessionsRuntime,
   type ListSessionsFilter,
   type SessionsRuntimeOptions,
-} from './sessions-runtime.js';
+} from './sessions/sessions-runtime.js';
 export {
   HANDOFF_CONTEXT_END,
   HANDOFF_CONTEXT_START,
@@ -47,11 +47,11 @@ export {
   scanCompactions,
   stripHandoffContextBlock,
   wrapPromptWithHandoff,
-} from './session-handoff.js';
+} from './sessions/session-handoff.js';
 export {
   TerminalsRuntime,
   type TerminalsRuntimeOptions,
-} from './terminals-runtime.js';
+} from './terminals/terminals-runtime.js';
 export {
   MAX_PREVIEW_BYTES,
   clearWorkspaceFilesCache,
@@ -65,8 +65,8 @@ export {
   readWorkspaceFile,
   resolveWithin,
   toPosixPath,
-} from './workspace-files.js';
-export { resolvePromptMentions } from './workspace-mentions.js';
+} from './workspace/workspace-files.js';
+export { resolvePromptMentions } from './workspace/workspace-mentions.js';
 export {
   DEFAULT_MAX_SEARCH_MATCHES,
   HARD_MAX_SEARCH_MATCHES,
@@ -75,7 +75,7 @@ export {
   matchesFileMask,
   parseFileMask,
   searchWorkspaceText,
-} from './workspace-search.js';
+} from './workspace/workspace-search.js';
 export {
   addGitWorktree,
   checkoutGitBranch,
@@ -99,4 +99,4 @@ export {
   unstageGitPaths,
   type GitExecResult,
   type GitLogOptions,
-} from './workspace-git.js';
+} from './workspace/workspace-git.js';

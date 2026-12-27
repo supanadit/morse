@@ -10,13 +10,11 @@ import type {
   WorkspaceFilesListing,
   WorkspaceGitDiff,
 } from '@morse/protocol';
-import { BadRequestError, NotFoundError } from './errors.js';
+import { BadRequestError, NotFoundError } from '../errors.js';
+import { DEFAULT_SKIP_DIRS, isBinaryBuffer } from './workspace-common.js';
 
 /** Maximum bytes loaded for a single code-viewer preview tab (512 KB). */
 export const MAX_PREVIEW_BYTES = 512 * 1024;
-
-/** How many leading bytes are inspected for NUL bytes to detect binary files. */
-const SNIFF_BYTES = 8 * 1024;
 
 /** Maximum flat file paths returned for search/quick-open indexing. */
 const MAX_INDEX_FILES = 5_000;
@@ -46,22 +44,7 @@ export function clearWorkspaceFilesCache(cwd?: string): void {
 }
 
 /** Directories skipped during non-git fallback recursive file indexing. */
-const FALLBACK_SKIP_DIRS = new Set([
-  '.git',
-  'node_modules',
-  'dist',
-  'build',
-  'out',
-  '.next',
-  '.nuxt',
-  '.angular',
-  '.turbo',
-  '.cache',
-  'coverage',
-  '__pycache__',
-  '.venv',
-  'venv',
-]);
+const FALLBACK_SKIP_DIRS = DEFAULT_SKIP_DIRS;
 
 /** Convert platform path separators to POSIX `/` for wire consistency. */
 export function toPosixPath(path: string): string {
@@ -145,9 +128,7 @@ export async function readWorkspaceFile(
     const buffer = Buffer.alloc(length);
     const { bytesRead } = await handle.read(buffer, 0, length, 0);
     const slice = buffer.subarray(0, bytesRead);
-    const binary = slice
-      .subarray(0, Math.min(bytesRead, SNIFF_BYTES))
-      .includes(0);
+    const binary = isBinaryBuffer(slice, bytesRead);
     return {
       path: toPosixPath(relative(root, target)),
       content: binary ? '' : slice.toString('utf8'),

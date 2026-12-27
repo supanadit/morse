@@ -19,7 +19,7 @@ import {
   BadGatewayError,
   NotFoundError,
   UnauthorizedError,
-} from './errors.js';
+} from '../errors.js';
 
 const ENGINE_ID_ALIASES: Record<string, string> = {
   antigravity: 'agy',
@@ -206,6 +206,16 @@ export class EnginesRuntime {
     this.commandCache.set(resolvedId, [...commands]);
   }
 
+  private resolveEngineCandidate(engineId: string): Engine | undefined {
+    const resolvedId = ENGINE_ID_ALIASES[engineId] ?? engineId;
+    return (
+      this.running.get(resolvedId) ??
+      (this.registry.has(resolvedId)
+        ? this.registry.create(resolvedId)
+        : undefined)
+    );
+  }
+
   async getEngineQuota(
     engineId: string,
     refresh = false,
@@ -226,11 +236,7 @@ export class EnginesRuntime {
       return inflight;
     }
 
-    const engine =
-      this.running.get(resolvedId) ??
-      (this.registry.has(resolvedId)
-        ? this.registry.create(resolvedId)
-        : undefined);
+    const engine = this.resolveEngineCandidate(resolvedId);
     if (!engine?.getQuota) {
       return undefined;
     }
@@ -257,12 +263,7 @@ export class EnginesRuntime {
   }
 
   getTuiActions(engineId: string): EngineTuiAction[] {
-    const resolvedId = ENGINE_ID_ALIASES[engineId] ?? engineId;
-    const engine =
-      this.running.get(resolvedId) ??
-      (this.registry.has(resolvedId)
-        ? this.registry.create(resolvedId)
-        : undefined);
+    const engine = this.resolveEngineCandidate(engineId);
     if (!engine?.getTuiActions) {
       return [];
     }
@@ -289,11 +290,7 @@ export class EnginesRuntime {
     options?: EngineSessionListOptions,
   ): Promise<EngineSessionSummary[]> {
     const resolvedId = ENGINE_ID_ALIASES[engineId] ?? engineId;
-    const candidate =
-      this.running.get(resolvedId) ??
-      (this.registry.has(resolvedId)
-        ? this.registry.create(resolvedId)
-        : undefined);
+    const candidate = this.resolveEngineCandidate(resolvedId);
     if (candidate?.listNativeSessions) {
       try {
         const nativeSessions = await candidate.listNativeSessions(options);
@@ -313,12 +310,7 @@ export class EnginesRuntime {
     sessionId: string,
     options?: EngineReadHistoryOptions,
   ): Promise<EngineSessionHistory | undefined> {
-    const resolvedId = ENGINE_ID_ALIASES[engineId] ?? engineId;
-    const engine =
-      this.running.get(resolvedId) ??
-      (this.registry.has(resolvedId)
-        ? this.registry.create(resolvedId)
-        : undefined);
+    const engine = this.resolveEngineCandidate(engineId);
     if (!engine?.readHistory) {
       return undefined;
     }
