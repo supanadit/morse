@@ -11,6 +11,11 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { resolveHomeDir } from './adapter.js';
 import { JsonlSummaryCache, readJsonlHead } from './jsonl-head.js';
+import {
+  asFiniteNumber as asNumber,
+  asObject as asRecord,
+  asString,
+} from './shared/json.js';
 
 const codexSummaryCache = new JsonlSummaryCache<EngineSessionSummary | undefined>();
 
@@ -611,22 +616,4 @@ function summarize(text: string): string {
 
 function summarizeTitle(text: string): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, 80);
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0
-    ? value.trim()
-    : undefined;
-}
-
-function asNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value)
-    ? value
-    : undefined;
 }

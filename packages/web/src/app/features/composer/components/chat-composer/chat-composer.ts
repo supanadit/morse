@@ -27,7 +27,20 @@ import type {
 import { ComposerStateService } from '@features/composer/services/composer-state.service';
 import { MentionIndexService } from '@features/composer/services/mention-index.service';
 import {
-  BUILTIN_SLASH_COMMANDS,
+  computeThroughputSample,
+  formatSpeedSummary,
+  formatWorkingElapsed,
+  type ThroughputSample,
+} from '@features/composer/utils/composer-metrics';
+import {
+  buildEngineDropdownOptions,
+  buildModelDropdownOptions,
+  computeAttachmentWarnings,
+  filterPaletteCommands,
+  mergePaletteCommands,
+  type ComposerModelOption,
+} from '@features/composer/utils/composer-options';
+import {
   highlightSlashMatch,
   parseSlashSubmit,
   resolveBuiltinSlashCommand,
@@ -67,15 +80,7 @@ import {
   type PaneResizeDelta,
 } from '@shared/directives/pane-resize.directive';
 
-export interface ModelOption {
-  id: string;
-  label: string;
-  provider?: string;
-  description?: string;
-  contextWindow?: number;
-  outputLimit?: number;
-  capabilities?: string[];
-}
+export type ModelOption = ComposerModelOption;
 
 export interface ComposerSubmitEvent {
   text: string;
@@ -173,7 +178,7 @@ export class ChatComposer {
 
   private readonly tick = signal(0);
   protected readonly tokensPerSecond = signal<number | undefined>(undefined);
-  private readonly throughputSamples: Array<{ at: number; chars: number }> = [];
+  private readonly throughputSamples: ThroughputSample[] = [];
 
   protected readonly streamedTokens = computed(() =>
     Math.round(Math.max(0, this.outputChars() - this.baselineChars()) / 4),
@@ -181,16 +186,7 @@ export class ChatComposer {
 
   protected readonly workingElapsedLabel = computed(() => {
     this.tick();
-    const start = this.workingStartedAt();
-    if (start === undefined) return '0.0s';
-    const ms = Math.max(0, Date.now() - start);
-    if (ms < 1000) return `${(ms / 1000).toFixed(1)}s`;
-    const seconds = ms / 1000;
-    if (seconds < 60) {
-      return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)}s`;
-    }
-    const minutes = Math.floor(seconds / 60);
-    return `${minutes}m ${Math.round(seconds % 60)}s`;
+    return formatWorkingElapsed(this.workingStartedAt());
   });
 
   readonly engineChange = output<string>();
@@ -261,35 +257,14 @@ export class ChatComposer {
     return this.manualHeight();
   });
 
-  protected readonly attachmentWarnings = computed<string[]>(() => {
-    const atts = this.attachments();
-    if (atts.length === 0) return [];
-    const model = this.selectedModelOption();
-    const modelCaps = model?.capabilities;
-    const promptMedia = this.engineCapabilities()?.promptMedia;
-    const engineName = this.engineLabel() || 'Current';
-    const warnings = new Set<string>();
-
-    for (const att of atts) {
-      const kind = mediaKindOf(att);
-      if (!kind) continue;
-      const modelKnown = Array.isArray(modelCaps) && modelCaps.length > 0;
-      const modelSupports = !modelKnown || modelCaps.includes(kind);
-      if (!modelSupports) {
-        warnings.add(
-          `Selected model (${model?.label ?? 'current'}) does not support ${kind} input.`,
-        );
-      }
-      if (promptMedia && promptMedia[kind] === false) {
-        warnings.add(
-          modelSupports && modelKnown
-            ? `${engineName} ACP agent does not support ${kind} input (even though the selected model supports it).`
-            : `${engineName} ACP agent does not support ${kind} input.`,
-        );
-      }
-    }
-    return [...warnings];
-  });
+  protected readonly attachmentWarnings = computed<string[]>(() =>
+    computeAttachmentWarnings(
+      this.attachments(),
+      this.selectedModelOption(),
+      this.engineCapabilities(),
+      this.engineLabel(),
+    ),
+  );
 
   protected readonly canSend = computed(
     () =>
@@ -411,68 +386,26 @@ export class ChatComposer {
   }
 
   private sampleThroughput(): void {
-    const now = Date.now();
-    const chars = untracked(() => this.outputChars());
-    this.throughputSamples.push({ at: now, chars });
-    while (this.throughputSamples.length > 0) {
-      const oldest = this.throughputSamples[0];
-      if (!oldest || now - oldest.at <= 2000) {
-        break;
-      }
-      this.throughputSamples.shift();
-    }
-    const first = this.throughputSamples[0];
-    if (!first) return;
-    const elapsed = now - first.at;
-    if (elapsed < 500) return;
-    const tokens = (chars - first.chars) / 4;
-    this.tokensPerSecond.set(
-      Math.max(0, Math.round((tokens / elapsed) * 10_000) / 10),
+    const rate = computeThroughputSample(
+      this.throughputSamples,
+      Date.now(),
+      untracked(() => this.outputChars()),
     );
+    if (rate !== undefined) {
+      this.tokensPerSecond.set(rate);
+    }
   }
 
-  protected readonly speedSummary = computed<string | null>(() => {
-    const u = this.usage();
-    if (!u) return null;
-    const rate = u.speed?.lastTokensPerSecond ?? u.speed?.avgTokensPerSecond;
-    const parts: string[] = [];
-    if (u.outputTokens && u.outputTokens > 0) {
-      parts.push(`↓${Math.round(u.outputTokens)}`);
-    }
-    if (rate !== undefined && Number.isFinite(rate) && rate > 0) {
-      const formatted = rate >= 100 ? `${Math.round(rate)}` : rate.toFixed(1);
-      parts.push(`${formatted} t/s`);
-    }
-    return parts.length > 0 ? parts.join(' · ') : null;
-  });
+  protected readonly speedSummary = computed<string | null>(() =>
+    formatSpeedSummary(this.usage()),
+  );
 
   protected readonly engineOptions = computed<DropdownOption[]>(() =>
-    this.engines().map((e) => ({
-      id: e.id,
-      label: e.name,
-      badge: e.available ? undefined : 'Unavailable',
-      disabled: !e.available,
-    })),
+    buildEngineDropdownOptions(this.engines()),
   );
 
   protected readonly modelOptions = computed<DropdownOption[]>(() =>
-    this.models().map((m) => {
-      const slash = !m.provider && m.id.includes('/') ? m.id.indexOf('/') : -1;
-      const group =
-        m.provider ?? (slash > 0 ? m.id.slice(0, slash) : undefined);
-      const cleanLabel =
-        group && m.label.startsWith(`${group}/`)
-          ? m.label.slice(group.length + 1)
-          : m.label;
-      return {
-        id: m.id,
-        label: cleanLabel,
-        group,
-        description: m.description,
-        tags: m.capabilities,
-        meta: formatContextLimit(m.contextWindow),
-      };
-    }),
+    buildModelDropdownOptions(this.models()),
   );
 
   protected readonly modeOptions = computed<DropdownOption[]>(() =>
@@ -525,29 +458,9 @@ export class ChatComposer {
   protected readonly mentionTruncated = this.mentionIndex.truncated;
   protected readonly composerNotice = signal<string | null>(null);
 
-  protected readonly allCommands = computed<PaletteCommand[]>(() => {
-    const merged = new Map<string, PaletteCommand>();
-    for (const cmd of BUILTIN_SLASH_COMMANDS) {
-      merged.set(cmd.name, cmd);
-    }
-    for (const action of this.tuiActions()) {
-      const slash = action.slashCommand?.trim();
-      if (!slash || merged.has(slash)) {
-        continue;
-      }
-      merged.set(slash, {
-        name: slash,
-        description: action.description ?? action.label,
-        tuiAction: action,
-      });
-    }
-    for (const cmd of this.commands()) {
-      if (!merged.has(cmd.name)) {
-        merged.set(cmd.name, cmd);
-      }
-    }
-    return [...merged.values()];
-  });
+  protected readonly allCommands = computed<PaletteCommand[]>(() =>
+    mergePaletteCommands(this.tuiActions(), this.commands()),
+  );
 
   protected readonly slashQuery = computed<string | null>(() => {
     if (this.slashDismissed() || this.allCommands().length === 0) {
@@ -557,31 +470,9 @@ export class ChatComposer {
     return match ? (match[1] ?? '') : null;
   });
 
-  protected readonly filteredCommands = computed<PaletteCommand[]>(() => {
-    const query = this.slashQuery();
-    if (query === null) {
-      return [];
-    }
-    const all = this.allCommands();
-    if (!query) {
-      return all;
-    }
-    const q = query.toLowerCase();
-    const prefix: PaletteCommand[] = [];
-    const nameMatch: PaletteCommand[] = [];
-    const descMatch: PaletteCommand[] = [];
-    for (const cmd of all) {
-      const nameLower = cmd.name.toLowerCase();
-      if (nameLower.startsWith(q)) {
-        prefix.push(cmd);
-      } else if (nameLower.includes(q)) {
-        nameMatch.push(cmd);
-      } else if (cmd.description?.toLowerCase().includes(q)) {
-        descMatch.push(cmd);
-      }
-    }
-    return [...prefix, ...nameMatch, ...descMatch];
-  });
+  protected readonly filteredCommands = computed<PaletteCommand[]>(() =>
+    filterPaletteCommands(this.allCommands(), this.slashQuery()),
+  );
 
   protected readonly slashMenuOpen = computed(
     () => this.slashQuery() !== null && this.filteredCommands().length > 0,
@@ -1165,24 +1056,4 @@ export class ChatComposer {
       this.attachments(),
     );
   }
-}
-
-function mediaKindOf(
-  att: PromptAttachment,
-): 'image' | 'audio' | 'video' | undefined {
-  if (att.mimeType.startsWith('image/')) return 'image';
-  if (att.mimeType.startsWith('audio/')) return 'audio';
-  if (att.mimeType.startsWith('video/')) return 'video';
-  return undefined;
-}
-
-function formatContextLimit(tokens: number | undefined): string | undefined {
-  if (!tokens || tokens <= 0) return undefined;
-  if (tokens >= 1_000_000) {
-    return `${(tokens / 1_000_000).toFixed(1)}M`;
-  }
-  if (tokens >= 1_000) {
-    return `${Math.round(tokens / 1_000)}k`;
-  }
-  return String(tokens);
 }

@@ -1,5 +1,5 @@
-import { spawn } from 'node:child_process';
 import { join } from 'node:path';
+import { spawnCli } from '../../transport/spawn-cli.js';
 import type {
   EngineCompactOptions,
   EngineCompactResult,
@@ -189,13 +189,10 @@ function runOpenCodeApi(
   cwd: string,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(context.command, args, {
+    const child = spawnCli(context.command, args, {
       cwd,
       env: context.env,
       stdio: ['ignore', 'pipe', 'pipe'],
-      ...(process.platform === 'win32'
-        ? { shell: true, windowsHide: true }
-        : {}),
     });
     let stdout = '';
     let stderr = '';

@@ -12,6 +12,7 @@ import type {
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { resolveHomeDir } from './adapter.js';
+import { asFiniteNumber as asNumber } from './shared/json.js';
 
 const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_TOOL_OUTPUT_CHARS = 16_000;
@@ -508,8 +509,4 @@ function summarize(text: string): string {
 
 function asString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
-}
-
-function asNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }

@@ -1,5 +1,5 @@
-import { spawn } from 'node:child_process';
 import type { EngineCompactResult } from '@morse/core';
+import { spawnCli } from '../transport/spawn-cli.js';
 
 const DEFAULT_COMPACT_TIMEOUT_MS = 90_000;
 
@@ -20,13 +20,10 @@ export function runHeadlessCliCompact(
 ): Promise<EngineCompactResult> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_COMPACT_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
-    const child = spawn(options.command, options.args, {
+    const child = spawnCli(options.command, options.args, {
       cwd: options.cwd,
       env: options.env ?? process.env,
       stdio: ['ignore', 'pipe', 'pipe'],
-      ...(process.platform === 'win32'
-        ? { shell: true, windowsHide: true }
-        : {}),
     });
 
     let stdout = '';
@@ -94,13 +91,10 @@ export function runPiRpcCompact(options: {
   const requestId = 'morse-compact';
 
   return new Promise((resolve, reject) => {
-    const child = spawn(options.command, options.args, {
+    const child = spawnCli(options.command, options.args, {
       cwd: options.cwd,
       env: options.env ?? process.env,
       stdio: ['pipe', 'pipe', 'pipe'],
-      ...(process.platform === 'win32'
-        ? { shell: true, windowsHide: true }
-        : {}),
     });
 
     let buffer = '';

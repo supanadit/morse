@@ -1,6 +1,5 @@
-import { execFile } from 'node:child_process';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
+import { execCliFile } from '../transport/spawn-cli.js';
 import type {
   EngineCompactOptions,
   EngineCompactResult,
@@ -37,7 +36,6 @@ import {
   resolvePiJsonlPath,
 } from './pi/history.js';
 
-const execFileAsync = promisify(execFile);
 const OMP_CLI_TIMEOUT_MS = 15_000;
 const OMP_CLI_MAX_BUFFER_BYTES = 2 * 1024 * 1024;
 
@@ -268,17 +266,13 @@ export class OmpNative extends EngineNative {
   override async getQuota(
     context: EngineNativeContext,
   ): Promise<EngineQuota | undefined> {
-    const { stdout } = await execFileAsync(
+    const { stdout } = await execCliFile(
       context.command,
       ['usage', '--json', '--redact'],
       {
         env: context.env,
         timeout: OMP_CLI_TIMEOUT_MS,
         maxBuffer: OMP_CLI_MAX_BUFFER_BYTES,
-        windowsHide: true,
-        ...(process.platform === 'win32' && /\.(cmd|bat)$/i.test(context.command)
-          ? { shell: true }
-          : {}),
       },
     );
     return parseOmpUsageOutput(stdout);
@@ -287,17 +281,13 @@ export class OmpNative extends EngineNative {
   async fetchModels(
     context: EngineNativeContext,
   ): Promise<EngineModelOption[]> {
-    const { stdout } = await execFileAsync(
+    const { stdout } = await execCliFile(
       context.command,
       ['models', '--json'],
       {
         env: context.env,
         timeout: OMP_CLI_TIMEOUT_MS,
         maxBuffer: OMP_CLI_MAX_BUFFER_BYTES,
-        windowsHide: true,
-        ...(process.platform === 'win32' && /\.(cmd|bat)$/i.test(context.command)
-          ? { shell: true }
-          : {}),
       },
     );
     return parseOmpModelsOutput(stdout);

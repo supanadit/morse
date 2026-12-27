@@ -1,17 +1,14 @@
-import { execFile } from 'node:child_process';
+import { execCliFile } from '../../transport/spawn-cli.js';
 import { asFiniteNumber, asObject, asString } from '../shared/json.js';
 import { clamp01, parseIsoTime } from '../shared/quota.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import type {
   EngineQuota,
   EngineQuotaBucket,
   EngineQuotaGroup,
 } from '@morse/protocol';
 import { resolveXdgDataHome } from '../adapter.js';
-
-const execFileAsync = promisify(execFile);
 
 const OPENCODE_GO_USAGE_URL = 'https://opencode.ai/inference/go/v1/usage';
 const OPENCODE_QUOTA_TIMEOUT_MS = 15_000;
@@ -141,15 +138,7 @@ export async function fetchOpenCodeQuota(
   const env = options.env ?? process.env;
   const command = options.command ?? 'opencode';
   const execFn: OpenCodeQuotaExec =
-    options.execFileFn ??
-    ((file, args, opts) =>
-      execFileAsync(file, args, {
-        ...opts,
-        windowsHide: true,
-        ...(process.platform === 'win32' && /\.(cmd|bat)$/i.test(file)
-          ? { shell: true }
-          : {}),
-      }));
+    options.execFileFn ?? ((file, args, opts) => execCliFile(file, args, opts));
 
   let apiResponded = false;
   try {

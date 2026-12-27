@@ -1,5 +1,6 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface, type Interface } from 'node:readline';
+import { spawnCli } from './spawn-cli.js';
 
 const DEFAULT_MAX_STDERR_CHARS = 4_000;
 
@@ -48,18 +49,11 @@ export class StdioJsonClient {
     }
 
     this.stderrTail = '';
-    const useShell =
-      process.platform === 'win32' && !/\.exe$/i.test(this.options.command);
-    const child = spawn(this.options.command, [...(this.options.args ?? [])], {
+    const child = spawnCli(this.options.command, [...(this.options.args ?? [])], {
       cwd: this.options.cwd,
       env: this.options.env ?? process.env,
       stdio: ['pipe', 'pipe', 'pipe'],
-      ...(useShell
-        ? { shell: true, windowsHide: true }
-        : process.platform === 'win32'
-          ? { windowsHide: true }
-          : {}),
-    });
+    }) as ChildProcessWithoutNullStreams;
     this.child = child;
 
     child.stderr.on('data', (chunk: Buffer) => {

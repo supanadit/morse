@@ -395,12 +395,16 @@ describe('SessionsService', () => {
       },
     ];
 
-    const enginesService = {
-      ...createFakeEnginesService(fakeEngine),
-      readSessionHistory: async () => ({
-        messages: diskMessages.map((m) => ({ ...m })),
-      }),
-    } as unknown as EnginesService;
+    const baseEnginesService = createFakeEnginesService(fakeEngine);
+    const enginesService = Object.assign(
+      Object.create(Object.getPrototypeOf(baseEnginesService)),
+      baseEnginesService,
+      {
+        readSessionHistory: async () => ({
+          messages: diskMessages.map((m) => ({ ...m })),
+        }),
+      },
+    ) as unknown as EnginesService;
 
     const store = new InMemorySessionStore();
     const service = new SessionsService(enginesService, store);
@@ -573,7 +577,7 @@ describe('SessionsService', () => {
     expect(resumedSame.messages[0]?.attachments?.[0]?.dataUrl).toBe(
       'data:image/png;base64,iVBORw==',
     );
-    void service2;
+    expect(service2).toBeDefined();
   });
 
   it('auto-drains queued prompts on natural turn completion and respects reorder', async () => {

@@ -5,7 +5,6 @@ import {
   isInternalHandoffTitle,
   morseDataDir,
   morseSessionsDir,
-  reconcileSessions,
   recordSegments,
   type EngineEvent,
   type EngineInteractionRequest,
@@ -13,14 +12,8 @@ import {
   type EnginePromptMention,
   type EngineSession,
   type MorseSessionRecord,
-  type SessionHandoffTier,
-  type SessionSegmentRecord,
   type SessionStore,
 } from '@morse/core';
-import {
-  DEFAULT_ENGINE_IDENTITY_NORMALIZERS,
-  extractLegacyPiUuid,
-} from '@morse/engines';
 import type {
   CreateSessionRequest,
   EditMessageRequest,
@@ -28,10 +21,8 @@ import type {
   EnqueuePromptRequest,
   ForkMessageRequest,
   ForkMessageResponse,
-  PendingInteraction,
   PrepareSwitchEngineRequest,
   PrepareSwitchEngineResponse,
-  ReconcileEngineSummary,
   ReconcileSessionsResponse,
   RenameSessionRequest,
   ResolveInteractionRequest,
@@ -46,7 +37,6 @@ import type {
   SetSessionModeRequest,
   SetSessionModelRequest,
   SetSessionThinkingRequest,
-  SwitchEngineContextMode,
   SwitchEngineRequest,
   SwitchEngineResponse,
   TraceStepStatus,
@@ -63,44 +53,18 @@ import {
   type RuntimeLogger,
 } from '../errors.js';
 import {
-  buildCompactDigest,
-  buildCompactionPlusDigest,
-  buildFullTranscriptHandoff,
-  buildHandoffRequestPrompt,
-  createHandoffDividerMessage,
-  decorateSegmentMessages,
-  estimateTokens,
-  handoffTierLabel,
-  isHighCostHandoff,
   namespaceSegmentMessageId,
-  scanCompactions,
   wrapPromptWithHandoff,
 } from './session-handoff.js';
 import { SessionAttachmentStore } from './session-attachment-store.js';
 import { runTieredCompactionPipeline } from './session-compaction.js';
-import {
-  applyDiskHistorySnapshot,
-  hasActiveSegmentChanged,
-} from './session-disk-sync.js';
-import {
-  appendAssistantText,
-  appendThoughtStep,
-  applyUsageUpdate,
-  cloneMessage,
-  deriveExternalActivity,
-  extractUpdateImage,
-  extractUpdateKind,
-  extractUpdateText,
-  markRunningThoughtsCompleted,
-  upsertToolStep,
-} from './session-event-parser.js';
+import { cloneMessage } from './session-event-parser.js';
 import {
   canonicalCwdKey,
   extractEnginePromptMedia,
   formatDisplayPrompt,
   formatEnginePrompt,
   normalizeDisplayCwd,
-  stripSegmentIdPrefix,
 } from './session-formatting.js';
 import {
   buildSessionDetail,
@@ -113,6 +77,42 @@ import {
   toSessionSummary,
 } from './session-projection.js';
 import { SessionQueueManager } from './session-queue-manager.js';
+import {
+  refreshHotSessionFromDisk as refreshHotFromDisk,
+  resumeColdSession as resumeColdFromStore,
+  runReconcileAllSessions,
+  syncHotSessionFromDisk as syncHotFromDisk,
+  type ReconcilerDeps,
+} from './session-reconciler.js';
+import {
+  applyReplayEvent as applySessionReplayEvent,
+  cancelPendingInteractions as cancelSessionInteractions,
+  findHotSessionByEngineSessionId as findHotSessionByEngId,
+  handleEngineEvent as handleSessionEngineEvent,
+  handleEngineInteraction as handleSessionEngineInteraction,
+  type PendingInteractionEntry,
+} from './session-stream-handler.js';
+import {
+  prepareSwitchEngineForSession,
+  relayToEngineSegment as relaySessionToEngineSegment,
+  runHiddenHandoffPrompt as runSessionHiddenHandoffPrompt,
+  switchEngineForSession,
+  type EngineSwitchDeps,
+} from './session-engine-switch.js';
+import {
+  editSessionMessage,
+  forkSessionMessage,
+  type MutationDeps,
+} from './session-mutations.js';
+import {
+  ensureSegmentsLoadedForPage,
+  initializeMultiSegmentPrefix as initMultiSegmentPrefix,
+  loadAllRemainingSegments as loadAllArchivedSegments,
+  loadPreviousSegment as loadPrevArchivedSegment,
+  readArchivedSegmentMessages as readArchivedSegMessages,
+  syncRecordMessageCounts as syncManagedRecordCounts,
+  type SegmentDeps,
+} from './session-segments.js';
 import { resolvePromptMentions } from '../workspace/workspace-mentions.js';
 
 export interface SessionsRuntimeOptions {
@@ -127,11 +127,6 @@ export interface ListSessionsFilter {
   cwd?: string;
   engine?: string;
   includeSubagents?: boolean;
-}
-
-interface PendingInteractionEntry {
-  interaction: PendingInteraction;
-  resolve: (resolution: ResolveInteractionRequest) => void;
 }
 
 interface ManagedSession {
@@ -448,273 +443,35 @@ export class SessionsRuntime {
     return summary;
   }
 
+  private mutationDeps(): MutationDeps {
+    return {
+      enginesService: this.enginesService,
+      store: this.store,
+      defaultCwd: this.defaultCwd,
+      ensureHotSession: (id) => this.ensureHotSession(id),
+      refreshHotSessionFromDisk: (m) =>
+        this.refreshHotSessionFromDisk(m as ManagedSession),
+      attachHotSession: (record, engineSession) =>
+        this.attachHotSession(record, engineSession),
+      emitSessionUpsert: (m) => this.emitSessionUpsert(m as ManagedSession),
+      toDetail: (m) => this.toDetail(m as ManagedSession),
+      sendPrompt: (id, dto) => this.sendPrompt(id, dto),
+    };
+  }
+
   async forkMessage(
     id: string,
     dto: ForkMessageRequest,
     origin: 'fork' | 'edit' = 'fork',
   ): Promise<ForkMessageResponse> {
-    const messageId = dto.messageId?.trim();
-    if (!messageId) {
-      throw new BadRequestError('messageId is required');
-    }
-
-    const managed = await this.ensureHotSession(id);
-    await this.refreshHotSessionFromDisk(managed);
-    if (managed.streaming || managed.externalStreaming) {
-      throw new BadRequestError(
-        'Cannot fork while a turn is running in this session.',
-      );
-    }
-
-    const targetIndex = managed.messages.findIndex(
-      (msg) => msg.id === messageId && msg.role === 'user',
-    );
-    if (targetIndex === -1) {
-      throw new NotFoundError(`User message not found: ${messageId}`);
-    }
-    if (targetIndex < managed.activeSegmentStartIndex) {
-      throw new BadRequestError(
-        'Only messages in the current engine segment can be forked.',
-      );
-    }
-
-    const target = managed.messages[targetIndex]!;
-    const activeRelativeIndex = targetIndex - managed.activeSegmentStartIndex;
-    const prefixMessages = managed.messages.slice(0, targetIndex);
-    const engine = await this.enginesService.getOrStartEngine(
-      managed.record.engineRef.engine,
-    );
-    const cwd = managed.record.cwd || this.defaultCwd();
-
-    let forkedEngineSession: EngineSession;
-    if (activeRelativeIndex === 0) {
-      forkedEngineSession = await engine.createSession({ cwd });
-    } else {
-      if (
-        !engine.capabilities.messageFork ||
-        typeof engine.forkSession !== 'function'
-      ) {
-        throw new BadRequestError(
-          `${engine.name} does not support forking messages.`,
-        );
-      }
-      const nativeMessageId = stripSegmentIdPrefix(messageId);
-      try {
-        forkedEngineSession = await engine.forkSession(
-          managed.record.engineRef.sessionId,
-          cwd,
-          { messageId: nativeMessageId },
-        );
-      } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : String(error);
-        throw new BadRequestError(`Failed to fork session: ${msg}`);
-      }
-    }
-
-    const desiredModel = managed.currentModelId;
-    if (
-      desiredModel &&
-      desiredModel !== 'default' &&
-      forkedEngineSession.setModel &&
-      (forkedEngineSession.models.length === 0 ||
-        forkedEngineSession.models.some((m) => m.id === desiredModel))
-    ) {
-      await forkedEngineSession.setModel(desiredModel).catch(() => {});
-    }
-
-    const desiredMode = managed.currentModeId;
-    if (
-      desiredMode &&
-      forkedEngineSession.setMode &&
-      forkedEngineSession.modes.some((m) => m.id === desiredMode)
-    ) {
-      await forkedEngineSession.setMode(desiredMode).catch(() => {});
-    }
-
-    const desiredThinking = managed.currentThinkingLevel;
-    if (
-      desiredThinking &&
-      forkedEngineSession.setThinkingLevel &&
-      forkedEngineSession.thinkingLevels.some((t) => t.id === desiredThinking)
-    ) {
-      await forkedEngineSession
-        .setThinkingLevel(desiredThinking)
-        .catch(() => {});
-    }
-
-    const nowMs = Date.now();
-    const engineRef = {
-      engine: engine.id,
-      sessionId: forkedEngineSession.id,
-    };
-    const forkedId = deriveSessionId(engineRef);
-    const record: MorseSessionRecord = {
-      version: 2,
-      id: forkedId,
-      title: managed.record.title,
-      ...(managed.record.titlePinned ? { titlePinned: true as const } : {}),
-      cwd,
-      parentId: managed.record.id,
-      origin,
-      engineRef,
-      createdAt: nowMs,
-      updatedAt: nowMs,
-      messageCount: prefixMessages.length,
-    };
-
-    await this.store.write(record);
-    const forkedManaged = this.attachHotSession(record, forkedEngineSession);
-    forkedManaged.messages.push(...structuredClone(prefixMessages));
-    if (desiredModel) forkedManaged.currentModelId = desiredModel;
-    if (desiredMode) forkedManaged.currentModeId = desiredMode;
-    if (desiredThinking) {
-      forkedManaged.currentThinkingLevel = desiredThinking;
-    }
-    this.emitSessionUpsert(forkedManaged);
-
-    return {
-      session: this.toDetail(forkedManaged),
-      seedText: target.text,
-      ...(target.attachments?.length
-        ? { seedAttachments: structuredClone(target.attachments) }
-        : {}),
-    };
+    return forkSessionMessage(this.mutationDeps(), id, dto, origin);
   }
 
   async editMessage(
     id: string,
     dto: EditMessageRequest,
   ): Promise<EditMessageResponse> {
-    const messageId = dto.messageId?.trim();
-    if (!messageId) {
-      throw new BadRequestError('messageId is required');
-    }
-    const text = dto.text?.trim() ?? '';
-
-    const managed = await this.ensureHotSession(id);
-    if (managed.record.subagent === true) {
-      throw new BadRequestError('Subagent sessions are read-only.');
-    }
-    if (managed.streaming) {
-      throw new BadRequestError(
-        'A turn is already running in this session.',
-      );
-    }
-
-    const engine = await this.enginesService.getOrStartEngine(
-      managed.record.engineRef.engine,
-    );
-    if (
-      !engine.capabilities.messageEdit ||
-      typeof engine.revertSession !== 'function'
-    ) {
-      throw new BadRequestError(
-        `${engine.name} does not support in-place message editing.`,
-      );
-    }
-
-    const preRefreshIdx = managed.messages.findIndex(
-      (msg) => msg.id === messageId && msg.role === 'user',
-    );
-    const userOrdinal =
-      preRefreshIdx >= 0
-        ? managed.messages
-            .slice(0, preRefreshIdx + 1)
-            .filter((m) => m.role === 'user').length - 1
-        : -1;
-
-    await this.refreshHotSessionFromDisk(managed);
-
-    let targetIndex = managed.messages.findIndex(
-      (msg) => msg.id === messageId && msg.role === 'user',
-    );
-    if (targetIndex === -1 && userOrdinal >= 0) {
-      let seenUsers = 0;
-      targetIndex = managed.messages.findIndex((msg) => {
-        if (msg.role !== 'user') return false;
-        const match = seenUsers === userOrdinal;
-        seenUsers += 1;
-        return match;
-      });
-    }
-    if (targetIndex === -1) {
-      throw new NotFoundError(`User message not found: ${messageId}`);
-    }
-    if (targetIndex < managed.activeSegmentStartIndex) {
-      throw new BadRequestError(
-        'Only messages in the current engine segment can be edited.',
-      );
-    }
-
-    const target = managed.messages[targetIndex]!;
-    if (!text && !(target.attachments?.length)) {
-      throw new BadRequestError('text is required');
-    }
-
-    const cwd = managed.record.cwd || this.defaultCwd();
-    const nativeTargetId = stripSegmentIdPrefix(target.id);
-    let engineMessageId = nativeTargetId;
-    if (typeof engine.readHistory === 'function') {
-      const history = await engine
-        .readHistory(managed.record.engineRef.sessionId, {
-          ...(managed.record.engineRef.file
-            ? { file: managed.record.engineRef.file }
-            : {}),
-          cwd,
-        })
-        .catch(() => undefined);
-      if (history?.messages?.length) {
-        const byId = history.messages.find(
-          (msg) => msg.id === nativeTargetId && msg.role === 'user',
-        );
-        if (byId) {
-          engineMessageId = byId.id;
-        } else {
-          const targetOrdinal =
-            managed.messages
-              .slice(managed.activeSegmentStartIndex, targetIndex + 1)
-              .filter((m) => m.role === 'user').length - 1;
-          const historyUsers = history.messages.filter((m) => m.role === 'user');
-          const byOrdinal = historyUsers[targetOrdinal];
-          if (byOrdinal) {
-            engineMessageId = byOrdinal.id;
-          }
-        }
-      }
-    }
-
-    try {
-      await engine.revertSession(
-        managed.record.engineRef.sessionId,
-        engineMessageId,
-        cwd,
-      );
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : String(error);
-      throw new BadRequestError(`Failed to edit message: ${msg}`);
-    }
-
-    managed.messages.splice(targetIndex);
-    managed.record.messageCount = managed.messages.length;
-    managed.record.updatedAt = Date.now();
-    await this.store.write(managed.record);
-
-    managed.unsubscribe();
-    managed.unsubscribe = () => {};
-    if (managed.engineSession) {
-      await managed.engineSession.close().catch(() => {});
-      managed.engineSession = undefined;
-    }
-
-    await this.sendPrompt(id, {
-      text,
-      ...(target.attachments?.length
-        ? { attachments: structuredClone(target.attachments) }
-        : {}),
-    });
-    return {
-      session: this.toDetail(managed),
-    };
+    return editSessionMessage(this.mutationDeps(), id, dto);
   }
 
   async reconcileAllSessions(): Promise<ReconcileSessionsResponse> {
@@ -1097,357 +854,50 @@ export class SessionsRuntime {
     );
   }
 
+  private engineSwitchDeps(): EngineSwitchDeps {
+    return {
+      enginesService: this.enginesService,
+      store: this.store,
+      logger: this.logger,
+      defaultCwd: this.defaultCwd,
+      ensureHotSession: (id) => this.ensureHotSession(id),
+      refreshHotSessionFromDisk: (m) =>
+        this.refreshHotSessionFromDisk(m as ManagedSession),
+      loadAllRemainingSegments: (m) =>
+        this.loadAllRemainingSegments(m as ManagedSession),
+      ensureLiveEngineSession: (m) =>
+        this.ensureLiveEngineSession(m as ManagedSession),
+      cancelPendingInteractions: (m) =>
+        this.cancelPendingInteractions(m as ManagedSession),
+      handleEngineEvent: (m, ev) =>
+        this.handleEngineEvent(m as ManagedSession, ev),
+      syncRecordMessageCounts: (m) =>
+        this.syncRecordMessageCounts(m as ManagedSession),
+      emitUsage: (m) => this.emitUsage(m as ManagedSession),
+      emitSessionUpsert: (m) => this.emitSessionUpsert(m as ManagedSession),
+      toDetail: (m) => this.toDetail(m as ManagedSession),
+    };
+  }
+
   async prepareSwitchEngine(
     id: string,
     dto: PrepareSwitchEngineRequest,
   ): Promise<PrepareSwitchEngineResponse> {
-    const targetEngineId = dto.targetEngineId?.trim();
-    if (!targetEngineId) {
-      throw new BadRequestError('targetEngineId is required');
-    }
-
-    const managed = await this.ensureHotSession(id);
-    await this.refreshHotSessionFromDisk(managed);
-    if (managed.record.subagent === true) {
-      throw new BadRequestError('Subagent sessions are read-only.');
-    }
-    if (managed.streaming || managed.externalStreaming) {
-      throw new BadRequestError(
-        'Cannot switch engine while a turn is currently running.',
-      );
-    }
-
-    const contextMode: SwitchEngineContextMode = dto.contextMode ?? 'auto';
-    const fromEngineId = managed.record.engineRef.engine;
-
-    // Ensure full transcript is loaded when building full-transcript or when
-    // the active segment has no turns yet (e.g., consecutive switches).
-    const activeSegmentHasTurns = managed.messages
-      .slice(managed.activeSegmentStartIndex)
-      .some((m) => m.role === 'user' || m.role === 'assistant');
-    if (
-      contextMode === 'full-transcript' ||
-      (!activeSegmentHasTurns && managed.loadedFromSegment > 0)
-    ) {
-      await this.loadAllRemainingSegments(managed);
-    }
-
-    const digestOptions = {
-      title: managed.record.title,
-      cwd: managed.record.cwd,
-      instructions: dto.instructions,
-    };
-
-    const fullTranscriptText = buildFullTranscriptHandoff(
-      managed.messages,
-      digestOptions,
-    );
-    const fullTranscriptTokens = estimateTokens(fullTranscriptText);
-    const compactionScan = scanCompactions(managed.messages);
-    const hasExistingCompaction = Boolean(compactionScan.latest);
-
-    const buildResponse = (
-      tier: SessionHandoffTier,
-      summary: string,
-      fallbackReason?: string,
-    ): PrepareSwitchEngineResponse => {
-      const estimatedTokens = estimateTokens(summary);
-      return {
-        fromEngineId,
-        toEngineId: targetEngineId,
-        contextMode,
-        tier,
-        tierLabel: handoffTierLabel(tier),
-        summary,
-        estimatedTokens,
-        fullTranscriptTokens,
-        hasExistingCompaction,
-        ...(fallbackReason ? { fallbackReason } : {}),
-        ...(isHighCostHandoff(estimatedTokens) ||
-        (tier === 'full-transcript' && estimatedTokens >= 2_000)
-          ? { highCostWarning: true }
-          : {}),
-      };
-    };
-
-    if (contextMode === 'none' || managed.messages.length === 0) {
-      return buildResponse('none', '');
-    }
-
-    if (contextMode === 'full-transcript') {
-      return buildResponse('full-transcript', fullTranscriptText);
-    }
-
-    const buildOfflineDigestFallback = (
-      fallbackReason?: string,
-    ): PrepareSwitchEngineResponse => {
-      if (compactionScan.latest) {
-        if (compactionScan.isAtTip) {
-          return buildResponse(
-            'existing-compaction',
-            compactionScan.latest.text.trim(),
-            fallbackReason,
-          );
-        }
-        const combined = buildCompactionPlusDigest(
-          compactionScan.latest.text,
-          compactionScan.afterLatest,
-          digestOptions,
-        );
-        return buildResponse('compaction-plus-digest', combined, fallbackReason);
-      }
-      const digest = buildCompactDigest(managed.messages, digestOptions);
-      return buildResponse('transcript-digest', digest, fallbackReason);
-    };
-
-    if (contextMode === 'digest') {
-      return buildOfflineDigestFallback();
-    }
-
-    // Tier 1 (Auto only): reuse an existing compaction at the tip of the transcript
-    if (
-      contextMode === 'auto' &&
-      compactionScan.isAtTip &&
-      compactionScan.latest
-    ) {
-      return buildResponse(
-        'existing-compaction',
-        compactionScan.latest.text.trim(),
-      );
-    }
-
-    // Tier 2: ask the outgoing engine for a structured compact handoff summary
-    try {
-      const summary = await this.runHiddenHandoffPrompt(
-        managed,
-        targetEngineId,
-        dto.instructions,
-      );
-      if (summary.trim().length > 0) {
-        return buildResponse('handoff-prompt', summary.trim());
-      }
-      return buildOfflineDigestFallback(
-        `${fromEngineId} returned an empty handoff summary`,
-      );
-    } catch (error: unknown) {
-      const reason =
-        error instanceof Error ? error.message : 'Outgoing engine unavailable';
-      this.logger.warn(
-        `Switch-engine Tier 2 handoff failed for ${fromEngineId} -> ${targetEngineId}: ${reason}`,
-      );
-      return buildOfflineDigestFallback(reason);
-    }
+    return prepareSwitchEngineForSession(this.engineSwitchDeps(), id, dto);
   }
 
   async switchEngine(
     id: string,
     dto: SwitchEngineRequest,
   ): Promise<SwitchEngineResponse> {
-    const targetEngineId = dto.targetEngineId?.trim();
-    if (!targetEngineId) {
-      throw new BadRequestError('targetEngineId is required');
-    }
-
-    const managed = await this.ensureHotSession(id);
-    await this.refreshHotSessionFromDisk(managed);
-    if (managed.record.subagent === true) {
-      throw new BadRequestError('Subagent sessions are read-only.');
-    }
-    if (managed.streaming || managed.externalStreaming) {
-      throw new BadRequestError(
-        'Cannot switch engine while a turn is currently running.',
-      );
-    }
-
-    const handoffMessage = await this.relayToEngineSegment(managed, {
-      ...dto,
-      targetEngineId,
-    });
-
-    return {
-      session: this.toDetail(managed),
-      handoffMessage,
-    };
+    return switchEngineForSession(this.engineSwitchDeps(), id, dto);
   }
 
   private async relayToEngineSegment(
     managed: ManagedSession,
     dto: SwitchEngineRequest,
   ): Promise<SessionMessage> {
-    const id = managed.record.id;
-    const targetEngineId = dto.targetEngineId.trim();
-    const cwd = managed.record.cwd || this.defaultCwd();
-    const targetEngine =
-      await this.enginesService.getOrStartEngine(targetEngineId);
-    const newEngineSession = await targetEngine.createSession({ cwd });
-
-    try {
-      if (
-        dto.model &&
-        dto.model !== 'default' &&
-        newEngineSession.setModel &&
-        (newEngineSession.models.length === 0 ||
-          newEngineSession.models.some((m) => m.id === dto.model))
-      ) {
-        await newEngineSession.setModel(dto.model);
-      }
-      if (
-        dto.mode &&
-        newEngineSession.setMode &&
-        newEngineSession.modes.some((m) => m.id === dto.mode)
-      ) {
-        await newEngineSession.setMode(dto.mode);
-      }
-      if (
-        dto.thinkingLevel &&
-        newEngineSession.setThinkingLevel &&
-        newEngineSession.thinkingLevels.some(
-          (t) => t.id === dto.thinkingLevel,
-        )
-      ) {
-        await newEngineSession.setThinkingLevel(dto.thinkingLevel);
-      }
-    } catch {
-      // Best-effort initial preference selection on the target engine.
-    }
-
-    const nowMs = Date.now();
-    const trimmedSummary = dto.summary?.trim() ?? '';
-    const tier: SessionHandoffTier =
-      dto.tier ?? (trimmedSummary ? 'handoff-prompt' : 'none');
-    const estimatedTokens = estimateTokens(trimmedSummary);
-    const prevEngineId = managed.record.engineRef.engine;
-    const prevModelId =
-      managed.engineSession?.currentModelId ?? managed.currentModelId;
-    const activeSegMsgCount =
-      managed.messages.length - managed.activeSegmentStartIndex;
-
-    const existingSegments = recordSegments(managed.record).map((seg) => ({
-      ...seg,
-    }));
-    const outgoingSegIdx = existingSegments.length - 1;
-    const outgoingSegment = existingSegments[outgoingSegIdx]!;
-    outgoingSegment.endedAt = nowMs;
-    outgoingSegment.messageCount = activeSegMsgCount;
-    if (prevModelId) {
-      outgoingSegment.modelId = prevModelId;
-    }
-    outgoingSegment.handoff = {
-      summary: trimmedSummary,
-      tier,
-      ...(dto.fallbackReason ? { fallbackReason: dto.fallbackReason } : {}),
-      estimatedTokens,
-      createdAt: nowMs,
-    };
-
-    const incomingModelId =
-      newEngineSession.currentModelId ??
-      (dto.model && dto.model !== 'default' ? dto.model : undefined);
-    const incomingSegment: SessionSegmentRecord = {
-      engine: targetEngine.id,
-      sessionId: newEngineSession.id,
-      ...(incomingModelId ? { modelId: incomingModelId } : {}),
-      startedAt: nowMs,
-      messageCount: 0,
-      ...(trimmedSummary
-        ? {
-            pendingHandoff: trimmedSummary,
-            handoffFromEngine: prevEngineId,
-            handoffInjected: false,
-          }
-        : {}),
-    };
-    existingSegments.push(incomingSegment);
-
-    // Tear down old live engine session after the target session is ready.
-    this.cancelPendingInteractions(managed);
-    managed.unsubscribe();
-    managed.unsubscribe = () => {};
-    const oldEngineSession = managed.engineSession;
-    managed.engineSession = newEngineSession;
-    managed.unsubscribe = newEngineSession.onEvent((event) => {
-      this.handleEngineEvent(managed, event);
-    });
-    if (oldEngineSession) {
-      void oldEngineSession.close().catch(() => {});
-    }
-
-    managed.record.engineRef = {
-      engine: targetEngine.id,
-      sessionId: newEngineSession.id,
-    };
-    managed.record.segments = existingSegments;
-    managed.record.updatedAt = nowMs;
-    managed.segmentEstimatedCounts = existingSegments.map((seg) =>
-      Math.max(0, seg.messageCount ?? 0),
-    );
-
-    const handoffMessage = createHandoffDividerMessage(
-      outgoingSegIdx,
-      outgoingSegment,
-      incomingSegment,
-    );
-    managed.messages.push(handoffMessage);
-    managed.activeSegmentStartIndex = managed.messages.length;
-
-    managed.currentModelId = newEngineSession.currentModelId ?? incomingModelId;
-    managed.currentModeId = newEngineSession.currentModeId ?? dto.mode;
-    managed.currentThinkingLevel =
-      newEngineSession.currentThinkingLevel ?? dto.thinkingLevel;
-    managed.usage = undefined;
-    managed.activeAssistantMessageId = undefined;
-    managed.activeUserMessageId = undefined;
-    managed.externalStreaming = false;
-    this.syncRecordMessageCounts(managed);
-
-    await this.registerSegmentContinuation(outgoingSegment, id);
-    await this.registerSegmentContinuation(incomingSegment, id);
-    await this.store.write(managed.record);
-    managed.events$.next({
-      type: 'session/message',
-      data: cloneMessage(handoffMessage),
-    });
-    this.emitUsage(managed);
-    managed.events$.next({
-      type: 'session/sync',
-      data: { sessionId: id },
-    });
-    this.emitSessionUpsert(managed);
-
-    return handoffMessage;
-  }
-
-  private async registerSegmentContinuation(
-    segment: Pick<SessionSegmentRecord, 'engine' | 'sessionId' | 'file'>,
-    parentSessionId: string,
-  ): Promise<void> {
-    const directId = deriveSessionId({
-      engine: segment.engine,
-      sessionId: segment.sessionId,
-    });
-    if (directId !== parentSessionId) {
-      await this.store.markContinuation?.(directId, parentSessionId);
-      if (await this.store.read(directId)) {
-        await this.store.remove(directId);
-      }
-    }
-    if (segment.engine === 'pi') {
-      const uuid =
-        extractLegacyPiUuid(segment.sessionId) ??
-        (segment.file ? extractLegacyPiUuid(segment.file) : undefined);
-      if (uuid) {
-        const uuidDerived = deriveSessionId({
-          engine: 'pi',
-          sessionId: uuid,
-        });
-        if (uuidDerived !== parentSessionId) {
-          await this.store.markContinuation?.(uuidDerived, parentSessionId);
-          if (await this.store.read(uuidDerived)) {
-            await this.store.remove(uuidDerived);
-          }
-        }
-      }
-    }
+    return relaySessionToEngineSegment(this.engineSwitchDeps(), managed, dto);
   }
 
   private async runHiddenHandoffPrompt(
@@ -1456,41 +906,13 @@ export class SessionsRuntime {
     instructions?: string,
     options?: { reuseTurn?: boolean },
   ): Promise<string> {
-    const promptText = buildHandoffRequestPrompt(
-      managed.record.engineRef.engine,
+    return runSessionHiddenHandoffPrompt(
+      this.engineSwitchDeps(),
+      managed,
       targetEngineId,
       instructions,
+      options,
     );
-    const engineSession = await this.ensureLiveEngineSession(managed);
-    const capture = { text: '' };
-    const reuseTurn = options?.reuseTurn === true;
-    const myTurn = reuseTurn ? managed.turnSeq : (managed.turnSeq ?? 0) + 1;
-    if (!reuseTurn) {
-      managed.turnSeq = myTurn;
-      managed.streaming = true;
-    }
-    managed.handoffCapture = capture;
-
-    const TIMEOUT_MS = 45_000;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        engineSession.prompt(promptText),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            void engineSession.abort().catch(() => {});
-            reject(new Error('Handoff compaction timed out'));
-          }, TIMEOUT_MS);
-        }),
-      ]);
-      return capture.text.trim();
-    } finally {
-      if (timer) clearTimeout(timer);
-      managed.handoffCapture = undefined;
-      if (!reuseTurn && managed.turnSeq === myTurn) {
-        managed.streaming = false;
-      }
-    }
   }
 
   async abortSession(id: string): Promise<void> {
@@ -1535,80 +957,20 @@ export class SessionsRuntime {
   private handleEngineInteraction(
     request: EngineInteractionRequest,
   ): Promise<ResolveInteractionRequest> {
-    const managed = this.findHotSessionByEngineSessionId(request.sessionId);
-    if (!managed) {
-      return Promise.resolve({ action: 'cancel' });
-    }
-
-    const interaction: PendingInteraction = {
-      id: randomUUID(),
-      sessionId: managed.record.id,
-      kind: request.kind,
-      title: request.title,
-      ...(request.description ? { description: request.description } : {}),
-      ...(request.toolCallId ? { toolCallId: request.toolCallId } : {}),
-      ...(request.toolTitle ? { toolTitle: request.toolTitle } : {}),
-      ...(request.toolKind ? { toolKind: request.toolKind } : {}),
-      ...(request.rawInput !== undefined ? { rawInput: request.rawInput } : {}),
-      ...(request.options ? { options: request.options } : {}),
-      ...(request.fields ? { fields: request.fields } : {}),
-      createdAt: new Date().toISOString(),
-    };
-
-    if (!managed.pendingInteractions) {
-      managed.pendingInteractions = new Map();
-    }
-
-    return new Promise<ResolveInteractionRequest>((resolve) => {
-      managed.pendingInteractions!.set(interaction.id, {
-        interaction,
-        resolve,
-      });
-      managed.events$.next({
-        type: 'interaction/requested',
-        data: interaction,
-      });
-      this.globalEvents$.next({
-        type: 'interaction/requested',
-        data: interaction,
-      });
-    });
+    return handleSessionEngineInteraction(
+      { sessions: this.sessions, globalEvents$: this.globalEvents$ },
+      request,
+    );
   }
 
   private findHotSessionByEngineSessionId(
     engineSessionId: string | undefined,
   ): ManagedSession | undefined {
-    if (engineSessionId) {
-      for (const managed of this.sessions.values()) {
-        if (
-          managed.engineSession?.id === engineSessionId ||
-          managed.record.engineRef.sessionId === engineSessionId
-        ) {
-          return managed;
-        }
-      }
-    }
-    // Fallback when an ACP request omits sessionId: match the sole streaming session.
-    const streamingSessions = [...this.sessions.values()].filter(
-      (m) => m.streaming,
-    );
-    return streamingSessions.length === 1 ? streamingSessions[0] : undefined;
+    return findHotSessionByEngId(this.sessions, engineSessionId);
   }
 
   private cancelPendingInteractions(managed: ManagedSession): void {
-    const pending = managed.pendingInteractions;
-    if (!pending || pending.size === 0) {
-      return;
-    }
-    const entries = [...pending.entries()];
-    pending.clear();
-    for (const [interactionId, entry] of entries) {
-      entry.resolve({ action: 'cancel' });
-      managed.events$.next({
-        type: 'interaction/resolved',
-        data: { interactionId },
-      });
-    }
+    cancelSessionInteractions(managed);
   }
 
   private async runEnginePromptWithRetry(
@@ -1879,83 +1241,34 @@ export class SessionsRuntime {
     });
   }
 
-  private async runReconcileAll(): Promise<ReconcileSessionsResponse> {
-    const discovered = await this.enginesService.listEngines();
-    const availableEngines = discovered.filter((e) => e.available);
-    const runningIds = new Set(this.sessions.keys());
-    const results: ReconcileEngineSummary[] = [];
-
-    // Backfill continuations registry for any existing multi-segment records so
-    // sibling Morse processes and subsequent reconciles never duplicate them.
-    for (const record of await this.store.list()) {
-      if (record.segments && record.segments.length > 1) {
-        for (const seg of record.segments) {
-          await this.registerSegmentContinuation(seg, record.id);
-        }
-      }
-    }
-
-    const scans = await Promise.all(
-      availableEngines.map(async (info) => {
-        try {
-          const reported = this.enginesService.listEngineSessions
-            ? await this.enginesService.listEngineSessions(info.id)
-            : await (
-                await this.enginesService.getOrStartEngine(info.id)
-              ).listSessions();
-          return { engineId: info.id, reported };
-        } catch (error: unknown) {
-          const message =
-            error instanceof Error ? error.message : String(error);
-          this.logger.warn(`Reconcile failed for engine ${info.id}: ${message}`);
-          return { engineId: info.id, error: message };
-        }
-      }),
-    );
-
-    const tombstones = await this.store.tombstones();
-    const continuations = await this.store.continuations?.();
-
-    for (const scan of scans) {
-      if ('error' in scan && scan.error !== undefined) {
-        results.push({
-          engineId: scan.engineId,
-          reported: 0,
-          upserted: 0,
-          removed: 0,
-          error: scan.error,
-        });
-        continue;
-      }
-      const res = await reconcileSessions({
-        engineId: scan.engineId,
-        scan: async () => scan.reported,
-        store: this.store,
-        running: runningIds,
-        pruneMissing: false,
-        tombstones,
-        continuations,
-        identityNormalizers: DEFAULT_ENGINE_IDENTITY_NORMALIZERS,
-      });
-      results.push({
-        engineId: scan.engineId,
-        reported: res.reported,
-        upserted: res.upserts.length,
-        removed: res.removals.length,
-      });
-    }
-
-    const totalSessions = (await this.store.list()).length;
-    const response: ReconcileSessionsResponse = {
-      totalSessions,
-      engines: results,
-      reconciledAt: new Date().toISOString(),
+  private reconcilerDeps(): ReconcilerDeps {
+    return {
+      enginesService: this.enginesService,
+      store: this.store,
+      attachments: this.attachments,
+      queueManager: this.queueManager,
+      globalEvents$: this.globalEvents$,
+      logger: this.logger,
+      defaultCwd: this.defaultCwd,
+      isShuttingDown: () => this.shuttingDown,
+      getRunningIds: () => new Set(this.sessions.keys()),
+      attachHotSession: (record, engineSession) =>
+        this.attachHotSession(record, engineSession),
+      initializeMultiSegmentPrefix: (m) =>
+        this.initializeMultiSegmentPrefix(m as ManagedSession),
+      applyReplayEvent: (m, ev) =>
+        this.applyReplayEvent(m as ManagedSession, ev),
+      syncRecordMessageCounts: (m) =>
+        this.syncRecordMessageCounts(m as ManagedSession),
+      emitActivity: (m, activity) =>
+        this.emitActivity(m as ManagedSession, activity),
+      emitUsage: (m) => this.emitUsage(m as ManagedSession),
+      emitSessionUpsert: (m) => this.emitSessionUpsert(m as ManagedSession),
     };
-    this.globalEvents$.next({
-      type: 'sessions/reconciled',
-      data: response,
-    });
-    return response;
+  }
+
+  private async runReconcileAll(): Promise<ReconcileSessionsResponse> {
+    return runReconcileAllSessions(this.reconcilerDeps());
   }
 
   private async ensureHotSession(id: string): Promise<ManagedSession> {
@@ -1984,235 +1297,36 @@ export class SessionsRuntime {
   private async refreshHotSessionFromDisk(
     managed: ManagedSession,
   ): Promise<void> {
-    if (managed.streaming) {
-      return;
-    }
-    const local = await this.enginesService.readSessionHistory?.(
-      managed.record.engineRef.engine,
-      managed.record.engineRef.sessionId,
-      { file: managed.record.engineRef.file, cwd: managed.record.cwd },
-    );
-    if (!local) {
-      return;
-    }
-    const activeIdx = this.activeSegmentIndex(managed);
-    const nextActiveMessages = decorateSegmentMessages(
-      local.messages,
-      activeIdx,
-      managed.record.engineRef.engine,
-    );
-    if (nextActiveMessages.length === 0) {
-      managed.externalStreaming = Boolean(local.streaming);
-      return;
-    }
-    managed.externalStreaming = Boolean(local.streaming);
-    if (
-      !hasActiveSegmentChanged(
-        managed.messages,
-        managed.activeSegmentStartIndex,
-        nextActiveMessages,
-      )
-    ) {
-      return;
-    }
-
-    applyDiskHistorySnapshot(managed, local, nextActiveMessages);
-    await this.attachments.hydrate(managed.record.id, managed.messages);
-
-    const prevCount = managed.record.messageCount;
-    this.syncRecordMessageCounts(managed);
-    if (managed.record.messageCount !== prevCount) {
-      await this.store.write(managed.record);
-    }
+    return refreshHotFromDisk(this.reconcilerDeps(), managed);
   }
 
   private async syncHotSessionFromDisk(
     managed: ManagedSession,
   ): Promise<void> {
-    if (managed.streaming || managed.diskSyncInFlight || this.shuttingDown) {
-      return;
-    }
-    managed.diskSyncInFlight = true;
-    try {
-      const local = await this.enginesService.readSessionHistory?.(
-        managed.record.engineRef.engine,
-        managed.record.engineRef.sessionId,
-        { file: managed.record.engineRef.file, cwd: managed.record.cwd },
-      );
-      if (!local) {
-        return;
-      }
-
-      const id = managed.record.id;
-      const prevExternal = Boolean(managed.externalStreaming);
-      const nextExternal = Boolean(local.streaming);
-
-      const activeIdx = this.activeSegmentIndex(managed);
-      const nextActiveMessages = decorateSegmentMessages(
-        local.messages,
-        activeIdx,
-        managed.record.engineRef.engine,
-      );
-      const activePrevLen =
-        managed.messages.length - managed.activeSegmentStartIndex;
-      const prevLast =
-        activePrevLen > 0 ? managed.messages.at(-1) : undefined;
-      const nextLast = nextActiveMessages.at(-1);
-      const messagesChanged =
-        nextActiveMessages.length > 0 &&
-        hasActiveSegmentChanged(
-          managed.messages,
-          managed.activeSegmentStartIndex,
-          nextActiveMessages,
-        );
-
-      if (!messagesChanged && prevExternal === nextExternal) {
-        return;
-      }
-
-      if (nextExternal && !prevExternal) {
-        managed.externalStreaming = true;
-        this.emitSessionUpsert(managed);
-        this.emitActivity(managed, deriveExternalActivity(id, nextLast));
-      }
-
-      if (messagesChanged) {
-        const sameLastId =
-          activePrevLen === nextActiveMessages.length &&
-          prevLast?.id === nextLast?.id;
-        applyDiskHistorySnapshot(managed, local, nextActiveMessages);
-        await this.attachments.hydrate(managed.record.id, managed.messages);
-        managed.record.updatedAt = Date.now();
-        this.syncRecordMessageCounts(managed);
-        await this.store.write(managed.record);
-
-        if (sameLastId && nextLast) {
-          managed.events$.next({
-            type: 'session/message',
-            data: cloneMessage(nextLast),
-          });
-        } else {
-          managed.events$.next({
-            type: 'session/sync',
-            data: { sessionId: id },
-          });
-        }
-        this.emitUsage(managed);
-        if (nextExternal) {
-          this.emitActivity(managed, deriveExternalActivity(id, nextLast));
-        }
-        this.emitSessionUpsert(managed);
-      }
-
-      if (!nextExternal && prevExternal) {
-        managed.externalStreaming = false;
-        this.emitActivity(managed, { sessionId: id, status: 'idle' });
-        this.emitSessionUpsert(managed);
-        managed.events$.next({
-          type: 'turn/done',
-          data: { sessionId: id },
-        });
-        this.globalEvents$.next({
-          type: 'turn/done',
-          data: { sessionId: id },
-        });
-        if (!this.queueManager.peekRaw(id)?.paused) {
-          void this.queueManager.drain(id);
-        }
-      }
-    } finally {
-      managed.diskSyncInFlight = false;
-    }
+    return syncHotFromDisk(this.reconcilerDeps(), managed);
   }
 
   private async resumeColdSession(
     record: MorseSessionRecord,
   ): Promise<ManagedSession> {
-    const segments = recordSegments(record);
-    const activeIdx = segments.length - 1;
-    const activeSeg = segments[activeIdx]!;
+    return resumeColdFromStore(
+      this.reconcilerDeps(),
+      record,
+    ) as Promise<ManagedSession>;
+  }
 
-    // Fast path: ask the engine adapter for persisted history without starting
-    // an ACP process or replaying over stdio.
-    const local = await this.enginesService.readSessionHistory?.(
-      activeSeg.engine,
-      activeSeg.sessionId,
-      { file: activeSeg.file, cwd: record.cwd },
-    );
-    if (local) {
-      const managed = this.attachHotSession(record, undefined);
-      this.initializeMultiSegmentPrefix(managed);
-      const decorated = decorateSegmentMessages(
-        local.messages,
-        activeIdx,
-        activeSeg.engine,
-      );
-      managed.messages.push(...decorated);
-      await this.attachments.hydrate(managed.record.id, managed.messages);
-      managed.currentModelId = local.currentModelId ?? activeSeg.modelId;
-      managed.currentModeId = local.currentModeId;
-      managed.currentThinkingLevel = local.currentThinkingLevel;
-      managed.usage = local.usage;
-      managed.externalStreaming = Boolean(local.streaming);
-      return managed;
-    }
-
-    const engine = await this.enginesService.getOrStartEngine(activeSeg.engine);
-    const engineSession = await engine.loadSession(
-      activeSeg.sessionId,
-      record.cwd || this.defaultCwd(),
-    );
-
-    const managed = this.attachHotSession(record, engineSession);
-    this.initializeMultiSegmentPrefix(managed);
-    for (const replayEvent of engineSession.replayEvents) {
-      this.applyReplayEvent(managed, replayEvent);
-    }
-    const activeRaw = managed.messages.slice(managed.activeSegmentStartIndex);
-    const decorated = decorateSegmentMessages(
-      activeRaw,
-      activeIdx,
-      activeSeg.engine,
-    );
-    managed.messages.splice(
-      managed.activeSegmentStartIndex,
-      activeRaw.length,
-      ...decorated,
-    );
-    await this.attachments.hydrate(managed.record.id, managed.messages);
-    managed.activeAssistantMessageId = undefined;
-    managed.activeUserMessageId = undefined;
-
-    const prevCount = managed.record.messageCount;
-    this.syncRecordMessageCounts(managed);
-    if (
-      managed.messages.length > 0 &&
-      managed.record.messageCount !== prevCount
-    ) {
-      await this.store.write(managed.record);
-    }
-
-    return managed;
+  private segmentDeps(): SegmentDeps {
+    return {
+      enginesService: this.enginesService,
+      store: this.store,
+      defaultCwd: this.defaultCwd,
+      applyReplayEvent: (target, ev) =>
+        this.applyReplayEvent(target as ManagedSession, ev),
+    };
   }
 
   private initializeMultiSegmentPrefix(managed: ManagedSession): void {
-    const segments = recordSegments(managed.record);
-    const activeIdx = segments.length - 1;
-    managed.loadedFromSegment = activeIdx;
-    managed.segmentEstimatedCounts = segments.map((seg) =>
-      Math.max(0, seg.messageCount ?? 0),
-    );
-    if (segments.length > 1) {
-      const divider = createHandoffDividerMessage(
-        activeIdx - 1,
-        segments[activeIdx - 1]!,
-        segments[activeIdx]!,
-      );
-      managed.messages.push(divider);
-      managed.activeSegmentStartIndex = 1;
-    } else {
-      managed.activeSegmentStartIndex = 0;
-    }
+    initMultiSegmentPrefix(managed);
   }
 
   private activeSegmentIndex(managed: ManagedSession): number {
@@ -2228,176 +1342,31 @@ export class SessionsRuntime {
   }
 
   private syncRecordMessageCounts(managed: ManagedSession): void {
-    const activeLen = managed.messages.length - managed.activeSegmentStartIndex;
-    const activeIdx = this.activeSegmentIndex(managed);
-    managed.segmentEstimatedCounts[activeIdx] = activeLen;
-    if (managed.record.segments && managed.record.segments.length > 0) {
-      const activeSeg = managed.record.segments[activeIdx];
-      if (activeSeg) {
-        activeSeg.messageCount = activeLen;
-      }
-    }
-    managed.record.messageCount = this.totalVirtualMessageCount(managed);
+    syncManagedRecordCounts(managed);
   }
 
   private async readArchivedSegmentMessages(
     record: MorseSessionRecord,
     segIdx: number,
   ): Promise<SessionMessage[]> {
-    const segments = recordSegments(record);
-    const seg = segments[segIdx];
-    if (!seg) return [];
-
-    const local = await this.enginesService.readSessionHistory?.(
-      seg.engine,
-      seg.sessionId,
-      { file: seg.file, cwd: record.cwd },
-    );
-    if (local) {
-      return decorateSegmentMessages(local.messages, segIdx, seg.engine);
-    }
-
-    try {
-      const engine = await this.enginesService.getOrStartEngine(seg.engine);
-      const loaded = await engine.loadSession(
-        seg.sessionId,
-        record.cwd || this.defaultCwd(),
-      );
-      const tempManaged: ManagedSession = {
-        record: {
-          ...record,
-          engineRef: { engine: seg.engine, sessionId: seg.sessionId },
-        },
-        engineSession: loaded,
-        messages: [],
-        loadedFromSegment: segIdx,
-        activeSegmentStartIndex: 0,
-        segmentEstimatedCounts: [],
-        events$: new EventChannel<RuntimeEvent>(),
-        unsubscribe: () => {},
-        streaming: false,
-      };
-      for (const ev of loaded.replayEvents) {
-        this.applyReplayEvent(tempManaged, ev);
-      }
-      await loaded.close().catch(() => {});
-      return decorateSegmentMessages(tempManaged.messages, segIdx, seg.engine);
-    } catch {
-      return [];
-    }
+    return readArchivedSegMessages(this.segmentDeps(), record, segIdx);
   }
 
   private async loadPreviousSegment(managed: ManagedSession): Promise<number> {
-    if (managed.loadedFromSegment <= 0) {
-      return 0;
-    }
-    const targetIdx = managed.loadedFromSegment - 1;
-    const segments = recordSegments(managed.record);
-    const segMsgs = await this.readArchivedSegmentMessages(
-      managed.record,
-      targetIdx,
-    );
-
-    const toPrepend: SessionMessage[] = [];
-    if (targetIdx > 0) {
-      toPrepend.push(
-        createHandoffDividerMessage(
-          targetIdx - 1,
-          segments[targetIdx - 1]!,
-          segments[targetIdx]!,
-        ),
-      );
-    }
-    toPrepend.push(...segMsgs);
-
-    managed.messages.unshift(...toPrepend);
-    managed.activeSegmentStartIndex += toPrepend.length;
-    managed.loadedFromSegment = targetIdx;
-    managed.segmentEstimatedCounts[targetIdx] = segMsgs.length;
-
-    const recordSeg = managed.record.segments?.[targetIdx];
-    if (recordSeg && recordSeg.messageCount !== segMsgs.length) {
-      recordSeg.messageCount = segMsgs.length;
-      managed.record.messageCount = this.totalVirtualMessageCount(managed);
-      void this.store.write(managed.record).catch(() => {});
-    }
-    return toPrepend.length;
+    return loadPrevArchivedSegment(this.segmentDeps(), managed);
   }
 
   private async loadAllRemainingSegments(
     managed: ManagedSession,
   ): Promise<void> {
-    while (managed.loadedFromSegment > 0) {
-      await this.loadPreviousSegment(managed);
-    }
+    return loadAllArchivedSegments(this.segmentDeps(), managed);
   }
 
   private async ensureSegmentsLoadedForPage(
     managed: ManagedSession,
     options?: { limit?: number; before?: number; beforeId?: string },
   ): Promise<void> {
-    if (managed.loadedFromSegment <= 0) {
-      return;
-    }
-    const limit =
-      options?.limit !== undefined &&
-      Number.isFinite(options.limit) &&
-      options.limit > 0
-        ? Math.floor(options.limit)
-        : undefined;
-
-    if (options?.beforeId) {
-      let idx = managed.messages.findIndex((m) => m.id === options.beforeId);
-      while (idx === -1 && managed.loadedFromSegment > 0) {
-        await this.loadPreviousSegment(managed);
-        idx = managed.messages.findIndex((m) => m.id === options.beforeId);
-      }
-      if (idx >= 0) {
-        while (
-          (limit === undefined || idx < limit) &&
-          managed.loadedFromSegment > 0
-        ) {
-          const added = await this.loadPreviousSegment(managed);
-          idx += added;
-        }
-        return;
-      }
-    }
-
-    if (options?.before === undefined) {
-      if (limit === undefined) {
-        await this.loadAllRemainingSegments(managed);
-        return;
-      }
-      while (
-        managed.messages.length < limit &&
-        managed.loadedFromSegment > 0
-      ) {
-        await this.loadPreviousSegment(managed);
-      }
-      return;
-    }
-
-    const numericBefore = Math.max(0, Math.floor(options.before));
-    let prefix = this.unloadedPrefixCount(managed);
-    let localEnd = numericBefore - prefix;
-    const anchorId =
-      localEnd >= 0 && localEnd < managed.messages.length
-        ? managed.messages[localEnd]?.id
-        : undefined;
-
-    while (
-      (limit === undefined || localEnd < limit) &&
-      managed.loadedFromSegment > 0
-    ) {
-      const added = await this.loadPreviousSegment(managed);
-      prefix = this.unloadedPrefixCount(managed);
-      if (anchorId) {
-        localEnd = managed.messages.findIndex((m) => m.id === anchorId);
-      } else {
-        localEnd += added;
-      }
-    }
+    return ensureSegmentsLoadedForPage(this.segmentDeps(), managed, options);
   }
 
   private sliceManagedMessages(
@@ -2595,216 +1564,21 @@ export class SessionsRuntime {
     });
   }
 
-  private getOrCreateAssistantMessage(
-    managed: ManagedSession,
-    now: string,
-  ): SessionMessage {
-    const existing = managed.activeAssistantMessageId
-      ? managed.messages.find((m) => m.id === managed.activeAssistantMessageId)
-      : undefined;
-    if (existing) {
-      return existing;
-    }
-
-    managed.activeUserMessageId = undefined;
-    const activeModel =
-      managed.engineSession?.currentModelId ?? managed.currentModelId;
-    const activeThinking =
-      managed.engineSession?.currentThinkingLevel ??
-      managed.currentThinkingLevel;
-    const activeSegIdx = this.activeSegmentIndex(managed);
-    const created: SessionMessage = {
-      id: namespaceSegmentMessageId(randomUUID(), activeSegIdx),
-      role: 'assistant',
-      text: '',
-      engineId: managed.record.engineRef.engine,
-      segmentIndex: activeSegIdx,
-      ...(activeModel ? { model: activeModel } : {}),
-      ...(activeThinking ? { thinkingLevel: activeThinking } : {}),
-      createdAt: now,
-    };
-    managed.activeAssistantMessageId = created.id;
-    managed.messages.push(created);
-    return created;
-  }
-
-  private getOrCreateUserMessage(
-    managed: ManagedSession,
-    now: string,
-  ): SessionMessage {
-    const existing = managed.activeUserMessageId
-      ? managed.messages.find((m) => m.id === managed.activeUserMessageId)
-      : undefined;
-    if (existing) {
-      return existing;
-    }
-
-    managed.activeAssistantMessageId = undefined;
-    const activeSegIdx = this.activeSegmentIndex(managed);
-    const created: SessionMessage = {
-      id: namespaceSegmentMessageId(randomUUID(), activeSegIdx),
-      role: 'user',
-      text: '',
-      engineId: managed.record.engineRef.engine,
-      segmentIndex: activeSegIdx,
-      createdAt: now,
-    };
-    managed.activeUserMessageId = created.id;
-    managed.messages.push(created);
-    return created;
-  }
-
   private applyReplayEvent(managed: ManagedSession, event: EngineEvent): void {
-    const updateKind = extractUpdateKind(event.payload);
-    const now = new Date(managed.record.updatedAt).toISOString();
-
-    if (updateKind === 'user_message_chunk') {
-      const textChunk = extractUpdateText(event.payload);
-      const imageAtt = extractUpdateImage(event.payload);
-      if (textChunk !== undefined || imageAtt !== undefined) {
-        const userMsg = this.getOrCreateUserMessage(managed, now);
-        if (textChunk !== undefined) {
-          userMsg.text += textChunk;
-        }
-        if (imageAtt !== undefined) {
-          userMsg.attachments = [...(userMsg.attachments ?? []), imageAtt];
-        }
-      }
-    } else if (updateKind === 'agent_message_chunk') {
-      const textChunk = extractUpdateText(event.payload);
-      if (textChunk !== undefined) {
-        const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
-        appendAssistantText(assistantMsg, textChunk);
-      }
-    } else if (updateKind === 'agent_thought_chunk') {
-      const thoughtChunk = extractUpdateText(event.payload);
-      if (thoughtChunk !== undefined) {
-        const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
-        assistantMsg.thinking = (assistantMsg.thinking ?? '') + thoughtChunk;
-        appendThoughtStep(assistantMsg, thoughtChunk);
-      }
-    } else if (
-      updateKind === 'tool_call' ||
-      updateKind === 'tool_call_update'
-    ) {
-      const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
-      upsertToolStep(assistantMsg, event.payload, updateKind === 'tool_call');
-    } else if (updateKind === 'usage_update') {
-      applyUsageUpdate(managed, event.payload);
-    }
+    applySessionReplayEvent(managed, event);
   }
 
   private handleEngineEvent(managed: ManagedSession, event: EngineEvent): void {
-    const updateKind = extractUpdateKind(event.payload);
-    const nowMs = Date.now();
-    const now = new Date(nowMs).toISOString();
-
-    if (updateKind === 'usage_update') {
-      applyUsageUpdate(managed, event.payload);
-      this.emitUsage(managed);
-      managed.events$.next({
-        type: event.type,
-        data: event,
-      });
-      return;
-    }
-
-    if (updateKind === 'available_commands_update') {
-      const commands = managed.engineSession?.commands ?? [];
-      this.enginesService.cacheEngineCommands?.(
-        managed.record.engineRef.engine,
-        commands,
-      );
-      managed.events$.next({
-        type: 'commands',
-        data: { commands },
-      });
-      return;
-    }
-
-    // Ignore unsolicited startup banners (e.g. pi-acp's Skills/Prompts/Extensions
-    // splash emitted right after session/new) when no prompt turn is active.
-    if (!managed.streaming) {
-      return;
-    }
-
-    // Hidden handoff compaction turn: collect assistant text silently without
-    // polluting the visible transcript.
-    if (managed.handoffCapture) {
-      if (updateKind === 'agent_message_chunk') {
-        const textChunk = extractUpdateText(event.payload);
-        if (textChunk !== undefined) {
-          managed.handoffCapture.text += textChunk;
-        }
-      }
-      return;
-    }
-
-    if (updateKind === 'agent_message_chunk') {
-      const textChunk = extractUpdateText(event.payload);
-      if (textChunk !== undefined) {
-        const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
-        markRunningThoughtsCompleted(assistantMsg, nowMs);
-        appendAssistantText(assistantMsg, textChunk);
-        managed.record.updatedAt = nowMs;
-        this.emitActivity(managed, {
-          sessionId: managed.record.id,
-          status: 'typing',
-          detail: 'Writing...',
-        });
-        managed.events$.next({
-          type: 'session/message',
-          data: cloneMessage(assistantMsg),
-        });
-      }
-    } else if (updateKind === 'agent_thought_chunk') {
-      const thoughtChunk = extractUpdateText(event.payload);
-      if (thoughtChunk !== undefined) {
-        const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
-        assistantMsg.thinking = (assistantMsg.thinking ?? '') + thoughtChunk;
-        appendThoughtStep(assistantMsg, thoughtChunk, 'running', nowMs);
-        managed.record.updatedAt = nowMs;
-        this.emitActivity(managed, {
-          sessionId: managed.record.id,
-          status: 'thinking',
-          detail: 'Thinking...',
-        });
-        managed.events$.next({
-          type: 'session/message',
-          data: cloneMessage(assistantMsg),
-        });
-      }
-    } else if (
-      updateKind === 'tool_call' ||
-      updateKind === 'tool_call_update'
-    ) {
-      const assistantMsg = this.getOrCreateAssistantMessage(managed, now);
-      markRunningThoughtsCompleted(assistantMsg, nowMs);
-      const step = upsertToolStep(
-        assistantMsg,
-        event.payload,
-        updateKind === 'tool_call',
-        nowMs,
-      );
-      managed.record.updatedAt = nowMs;
-      this.emitActivity(managed, {
-        sessionId: managed.record.id,
-        status: 'tool',
-        detail: step.title ? `Running ${step.title}...` : 'Running tool...',
-      });
-      managed.events$.next({
-        type: 'session/message',
-        data: cloneMessage(assistantMsg),
-      });
-      if (updateKind === 'tool_call') {
-        this.emitUsage(managed);
-      }
-    }
-
-    managed.events$.next({
-      type: event.type,
-      data: event,
-    });
+    handleSessionEngineEvent(
+      {
+        enginesService: this.enginesService,
+        emitActivity: (m, activity) =>
+          this.emitActivity(m as ManagedSession, activity),
+        emitUsage: (m) => this.emitUsage(m as ManagedSession),
+      },
+      managed,
+      event,
+    );
   }
 
   getQueueState(sessionId: string): SessionQueueState {

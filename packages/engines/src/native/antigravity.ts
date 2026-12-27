@@ -1,5 +1,4 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { execCliFile } from '../transport/spawn-cli.js';
 import type {
   EngineCompactOptions,
   EngineCompactResult,
@@ -30,7 +29,6 @@ export {
   resolveAntigravityTranscriptPath,
 };
 
-const execFileAsync = promisify(execFile);
 const QUOTA_TIMEOUT_MS = 15_000;
 const QUOTA_MAX_BUFFER_BYTES = 1024 * 1024;
 
@@ -171,17 +169,13 @@ export class AntigravityNative extends EngineNative {
   override async getQuota(
     context: EngineNativeContext,
   ): Promise<EngineQuota | undefined> {
-    const { stdout } = await execFileAsync(
+    const { stdout } = await execCliFile(
       context.command,
       ['usage', '--json'],
       {
         env: context.env,
         timeout: QUOTA_TIMEOUT_MS,
         maxBuffer: QUOTA_MAX_BUFFER_BYTES,
-        windowsHide: true,
-        ...(process.platform === 'win32' && /\.(cmd|bat)$/i.test(context.command)
-          ? { shell: true }
-          : {}),
       },
     );
     return parseAntigravityQuotaOutput(stdout);

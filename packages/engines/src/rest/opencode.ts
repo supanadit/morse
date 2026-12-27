@@ -1,4 +1,5 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { spawnCli } from '../transport/spawn-cli.js';
 import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import type {
@@ -18,6 +19,7 @@ import {
   OpenCodeNative,
   parseOpenCodeUsagePayload,
 } from '../native/opencode/index.js';
+import { asObject as asRecord, asString } from '../native/shared/json.js';
 import { collectPromptImages } from '../session.js';
 import { RestEngine, type RestEngineOptions } from './engine.js';
 import { RestSession } from './session.js';
@@ -91,12 +93,9 @@ export class EngineOpenCodeRest extends RestEngine {
     }
 
     const password = randomBytes(24).toString('base64url');
-    const child = spawn(this.executableCommand, [...this.args], {
+    const child = spawnCli(this.executableCommand, [...this.args], {
       env: { ...env, OPENCODE_SERVER_PASSWORD: password },
       stdio: ['ignore', 'pipe', 'pipe'],
-      ...(process.platform === 'win32'
-        ? { shell: true, windowsHide: true }
-        : {}),
     });
 
     try {
@@ -510,10 +509,11 @@ function buildOpenCodePromptParts(
 
 function extractServerModels(raw: unknown): EngineModelOption[] {
   const out: EngineModelOption[] = [];
+  const rawObj = asRecord(raw);
   const providers = Array.isArray(raw)
     ? raw
-    : isRecord(raw) && Array.isArray(raw['providers'])
-      ? raw['providers']
+    : rawObj && Array.isArray(rawObj['providers'])
+      ? rawObj['providers']
       : [];
 
   for (const item of providers) {
@@ -522,10 +522,11 @@ function extractServerModels(raw: unknown): EngineModelOption[] {
     const models = provider?.['models'];
     if (!providerId || !models) continue;
 
+    const modelsObj = asRecord(models);
     const entries = Array.isArray(models)
       ? models
-      : isRecord(models)
-        ? Object.values(models)
+      : modelsObj
+        ? Object.values(modelsObj)
         : [];
     for (const rawModel of entries) {
       const m = asRecord(rawModel);
@@ -602,18 +603,4 @@ async function stopChild(child: ChildProcess): Promise<void> {
     return;
   }
   child.kill('SIGTERM');
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return isRecord(value) ? value : undefined;
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0
-    ? value.trim()
-    : undefined;
 }
