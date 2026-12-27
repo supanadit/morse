@@ -27,6 +27,12 @@ describe('WorkbenchLayoutService', () => {
     layout.toggleRightPanel('files');
     expect(layout.filesPanelOpen()).toBe(true);
     expect(layout.gitPanelOpen()).toBe(false);
+    expect(layout.usagePanelOpen()).toBe(false);
+
+    layout.toggleRightPanel('usage');
+    expect(layout.usagePanelOpen()).toBe(true);
+    expect(layout.filesPanelOpen()).toBe(false);
+    expect(layout.gitPanelOpen()).toBe(false);
 
     layout.closeRightPanel();
     expect(layout.rightPanel()).toBeNull();

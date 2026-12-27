@@ -2,7 +2,7 @@ import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core'
 import { readStorage, readStorageNumber, writeStorage } from '@core/utils/storage';
 import { VsCodeBridgeService } from '@core/host/vscode-bridge.service';
 
-export type RightPanelMode = 'files' | 'git' | null;
+export type RightPanelMode = 'files' | 'git' | 'usage' | null;
 export type GitDrawerTab = 'log' | 'worktrees';
 
 export const STORAGE_SIDEBAR_WIDTH_KEY = 'morse.v2.sidebarWidth';
@@ -54,7 +54,9 @@ export class WorkbenchLayoutService {
   readonly useSidebarDrawer = computed(
     () => this.vscode.isVsCode || this.isCompactViewport(),
   );
-  readonly useRightPanelDrawer = computed(() => this.isCompactViewport());
+  readonly useRightPanelDrawer = computed(
+    () => this.vscode.isVsCode || this.isCompactViewport(),
+  );
   readonly rightPanelDrawerDragging = signal(false);
 
   readonly sidebarOpen = signal(
@@ -75,6 +77,7 @@ export class WorkbenchLayoutService {
   );
   readonly gitPanelOpen = computed(() => this.rightPanel() === 'git');
   readonly filesPanelOpen = computed(() => this.rightPanel() === 'files');
+  readonly usagePanelOpen = computed(() => this.rightPanel() === 'usage');
   readonly rightPanelWidth = signal(
     readStorageNumber(
       STORAGE_GIT_PANEL_WIDTH_KEY,
@@ -153,7 +156,7 @@ export class WorkbenchLayoutService {
     }
   }
 
-  toggleRightPanel(target: 'files' | 'git'): RightPanelMode {
+  toggleRightPanel(target: 'files' | 'git' | 'usage'): RightPanelMode {
     const next: RightPanelMode = this.rightPanel() === target ? null : target;
     if (next && this.useSidebarDrawer()) {
       this.sidebarOpen.set(false);
@@ -314,7 +317,7 @@ export class WorkbenchLayoutService {
 
 function readStoredRightPanel(): RightPanelMode {
   const raw = readStorage(STORAGE_RIGHT_PANEL_KEY);
-  if (raw === 'files' || raw === 'git') return raw;
+  if (raw === 'files' || raw === 'git' || raw === 'usage') return raw;
   if (raw === 'none' || raw === '') return null;
   return readStorage(STORAGE_GIT_PANEL_OPEN_KEY) === '1' ? 'git' : null;
 }

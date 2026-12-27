@@ -167,6 +167,7 @@ export class ChatComposer {
   readonly sessionId = input<string | undefined>(undefined);
   readonly sessionTitle = input<string | undefined>(undefined);
   readonly usage = input<SessionUsage | undefined>(undefined);
+  readonly showQuota = input<boolean>(false);
   readonly quota = input<EngineQuota | null>(null);
   readonly quotaLoading = input<boolean>(false);
   readonly quotaError = input<string | null>(null);

@@ -131,6 +131,7 @@ import {
   type ShortcutHelpRow,
 } from '@shared/ui/shortcuts-help-modal/shortcuts-help-modal';
 import { SwitchEngineModal } from '@features/sessions/components/switch-engine-modal/switch-engine-modal';
+import { UsagePanel } from '@features/sessions/components/usage-panel/usage-panel';
 import { SwitchEngineFlowService } from '@features/sessions/services/switch-engine-flow.service';
 import { TranscriptScrollService } from '@features/transcript/services/transcript-scroll.service';
 import { WorkbenchOverlayService } from './workbench-overlay.service';
@@ -160,6 +161,7 @@ export type OpenTab = SessionTabItem;
     ImageLightboxModal,
     ShortcutsHelpModal,
     SwitchEngineModal,
+    UsagePanel,
     TranscriptView,
     CommandPalette,
     FindInFilesModal,
@@ -343,6 +345,14 @@ export class App implements OnInit, OnDestroy {
     });
 
     effect(() => {
+      if (!this.usagePanelOpen()) return;
+      if (this.loadingEngines() || this.engines().length === 0) return;
+      untracked(() => {
+        void this.engineCatalog.loadAllEngineQuotas(false);
+      });
+    });
+
+    effect(() => {
       if (!this.vscode.isVsCode) return;
       const active = this.activeSession();
       if (
@@ -383,6 +393,7 @@ export class App implements OnInit, OnDestroy {
   protected readonly rightPanel = this.layout.rightPanel;
   protected readonly gitPanelOpen = this.layout.gitPanelOpen;
   protected readonly filesPanelOpen = this.layout.filesPanelOpen;
+  protected readonly usagePanelOpen = this.layout.usagePanelOpen;
   protected readonly rightPanelWidth = this.layout.rightPanelWidth;
   protected readonly activeWorkspaceCwd = computed(
     () => this.activeSession()?.cwd || this.selectedCwd() || undefined,
@@ -393,6 +404,12 @@ export class App implements OnInit, OnDestroy {
       this.activeFileTab() !== undefined ||
       this.activeSession() !== null,
   );
+  protected readonly showRightPanel = computed(() => {
+    const panel = this.rightPanel();
+    if (!panel) return false;
+    if (panel === 'usage') return true;
+    return this.showWebChrome() && this.hasWorkspaceContext();
+  });
   protected readonly activeGitCwd = computed(
     () => this.gitRepos.activeRepoCwd() ?? this.activeWorkspaceCwd(),
   );
@@ -462,8 +479,9 @@ export class App implements OnInit, OnDestroy {
     this.engineCatalog.engineThinkingLevels;
   protected readonly engineCommands = this.engineCatalog.engineCommands;
   protected readonly engineQuotaById = this.engineCatalog.engineQuotaById;
-  protected readonly quotaLoading = this.engineCatalog.quotaLoading;
-  protected readonly quotaError = this.engineCatalog.quotaError;
+  protected readonly quotaLoadingById = this.engineCatalog.quotaLoadingById;
+  protected readonly quotaErrorById = this.engineCatalog.quotaErrorById;
+  protected readonly quotaCheckedById = this.engineCatalog.quotaCheckedById;
   protected readonly tuiActionsByEngine = this.engineCatalog.tuiActionsByEngine;
   protected readonly activeTuiModal = this.overlays.activeTuiModal;
   protected readonly editingComposerPin = this.overlays.editingComposerPin;
@@ -676,22 +694,59 @@ export class App implements OnInit, OnDestroy {
       : [];
   });
 
+  protected readonly activeEngineId = computed<string | null>(
+    () => this.activeSession()?.engineId ?? this.selectedEngineId(),
+  );
+
+  protected readonly hasRealActiveSession = computed(() => {
+    const active = this.activeSession();
+    return (
+      active !== null &&
+      !active.id.startsWith(DRAFT_TAB_PREFIX) &&
+      !active.id.startsWith(PENDING_SESSION_PREFIX)
+    );
+  });
+
+  protected readonly usageSwitchDisabled = computed(
+    () => this.streaming() || this.activeSession()?.subagent === true,
+  );
+
+  protected readonly usageSwitchDisabledReason = computed<string | null>(() => {
+    if (this.activeSession()?.subagent) {
+      return 'Subagent sessions are read-only.';
+    }
+    if (this.streaming()) {
+      return 'Wait for the current response to finish before switching engines.';
+    }
+    return null;
+  });
+
   protected readonly activeEngineLabel = computed(() => {
-    const id = this.activeSession()?.engineId ?? this.selectedEngineId();
+    const id = this.activeEngineId();
     if (!id) return undefined;
     return this.engines().find((e) => e.id === id)?.name ?? id;
   });
 
   protected readonly activeEngineCapabilities = computed(() => {
-    const id = this.activeSession()?.engineId ?? this.selectedEngineId();
+    const id = this.activeEngineId();
     if (!id) return undefined;
     return this.engines().find((e) => e.id === id)?.capabilities;
   });
 
   protected readonly activeEngineQuota = computed<EngineQuota | null>(() => {
-    const id = this.activeSession()?.engineId ?? this.selectedEngineId();
+    const id = this.activeEngineId();
     if (!id) return null;
     return this.engineQuotaById().get(id) ?? null;
+  });
+
+  protected readonly activeEngineQuotaLoading = computed(() => {
+    const id = this.activeEngineId();
+    return id ? this.quotaLoadingById().has(id) : false;
+  });
+
+  protected readonly activeEngineQuotaError = computed<string | null>(() => {
+    const id = this.activeEngineId();
+    return id ? (this.quotaErrorById().get(id) ?? null) : null;
   });
 
   protected readonly activeTuiActions = computed<EngineTuiAction[]>(() => {
@@ -773,6 +828,8 @@ export class App implements OnInit, OnDestroy {
       toggleSidebar: () => this.toggleSidebar(),
       showWebChrome: this.showWebChrome(),
       hasWorkspaceContext: this.hasWorkspaceContext(),
+      usagePanelOpen: this.usagePanelOpen(),
+      toggleUsagePanel: () => this.toggleUsagePanel(),
       filesPanelOpen: this.filesPanelOpen(),
       toggleFilesPanel: () => this.toggleFilesPanel(),
       gitPanelOpen: this.gitPanelOpen(),
@@ -957,6 +1014,17 @@ export class App implements OnInit, OnDestroy {
   protected toggleSidebar(): void {
     if (this.isEmbeddedTab()) return;
     this.layout.toggleSidebar();
+  }
+
+  protected toggleUsagePanel(): void {
+    this.layout.toggleRightPanel('usage');
+  }
+
+  protected onUsageSelectEngine(engineId: string): void {
+    if (this.useRightPanelDrawer()) {
+      this.closeRightPanel();
+    }
+    this.onSelectEngine(engineId);
   }
 
   protected toggleFilesPanel(): void {
@@ -1563,8 +1631,16 @@ export class App implements OnInit, OnDestroy {
     void this.loadEngineQuota(refresh);
   }
 
+  protected onRefreshAllQuotas(): void {
+    void this.engineCatalog.loadAllEngineQuotas(true);
+  }
+
+  protected onRefreshEngineQuota(engineId: string): void {
+    void this.engineCatalog.loadEngineQuota(engineId, true);
+  }
+
   private async loadEngineQuota(refresh: boolean): Promise<void> {
-    const engineId = this.activeSession()?.engineId ?? this.selectedEngineId();
+    const engineId = this.activeEngineId();
     if (!engineId || this.activeEngineCapabilities()?.quota !== true) {
       return;
     }

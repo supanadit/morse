@@ -1,4 +1,4 @@
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
 import type {
   EngineInfo,
   EngineQuota,
@@ -39,11 +39,15 @@ export class EngineCatalogService {
   readonly engineQuotaById = signal<ReadonlyMap<string, EngineQuota>>(
     new Map(),
   );
-  readonly quotaLoading = signal(false);
-  readonly quotaError = signal<string | null>(null);
+  readonly quotaLoadingById = signal<ReadonlySet<string>>(new Set());
+  readonly quotaErrorById = signal<ReadonlyMap<string, string>>(new Map());
+  readonly quotaCheckedById = signal<ReadonlySet<string>>(new Set());
+  readonly quotaLoading = computed(() => this.quotaLoadingById().size > 0);
   readonly tuiActionsByEngine = signal<ReadonlyMap<string, EngineTuiAction[]>>(
     new Map(),
   );
+
+  private readonly quotaCheckedAtById = new Map<string, number>();
 
   private readonly engineCatalogDefaults = new Map<
     string,
@@ -161,7 +165,7 @@ export class EngineCatalogService {
   }
 
   async loadEngineQuota(engineId: string, refresh: boolean): Promise<void> {
-    if (this.quotaLoading()) {
+    if (this.quotaLoadingById().has(engineId)) {
       return;
     }
     if (!refresh) {
@@ -171,26 +175,77 @@ export class EngineCatalogService {
         if (Number.isFinite(ageMs) && ageMs < QUOTA_FRESH_MS) {
           return;
         }
+      } else {
+        const checkedAt = this.quotaCheckedAtById.get(engineId);
+        if (
+          checkedAt !== undefined &&
+          !this.quotaErrorById().has(engineId) &&
+          Date.now() - checkedAt < QUOTA_FRESH_MS
+        ) {
+          return;
+        }
       }
     }
-    this.quotaLoading.set(true);
-    this.quotaError.set(null);
+    this.quotaLoadingById.update((prev) => {
+      const next = new Set(prev);
+      next.add(engineId);
+      return next;
+    });
+    this.quotaErrorById.update((prev) => {
+      if (!prev.has(engineId)) return prev;
+      const next = new Map(prev);
+      next.delete(engineId);
+      return next;
+    });
     try {
       const quota = await this.engineApi.getEngineQuota(engineId, refresh);
+      this.quotaCheckedAtById.set(engineId, Date.now());
+      this.quotaCheckedById.update((prev) => {
+        if (prev.has(engineId)) return prev;
+        const next = new Set(prev);
+        next.add(engineId);
+        return next;
+      });
       if (quota) {
         this.engineQuotaById.update((prev) => {
           const next = new Map(prev);
           next.set(engineId, quota);
           return next;
         });
+      } else {
+        this.engineQuotaById.update((prev) => {
+          if (!prev.has(engineId)) return prev;
+          const next = new Map(prev);
+          next.delete(engineId);
+          return next;
+        });
       }
     } catch (error) {
-      this.quotaError.set(
-        extractApiErrorMessage(error, 'Failed to load quota'),
-      );
+      this.quotaErrorById.update((prev) => {
+        const next = new Map(prev);
+        next.set(
+          engineId,
+          extractApiErrorMessage(error, 'Failed to load quota'),
+        );
+        return next;
+      });
     } finally {
-      this.quotaLoading.set(false);
+      this.quotaLoadingById.update((prev) => {
+        if (!prev.has(engineId)) return prev;
+        const next = new Set(prev);
+        next.delete(engineId);
+        return next;
+      });
     }
+  }
+
+  async loadAllEngineQuotas(refresh: boolean): Promise<void> {
+    const quotaEngines = this.engines().filter(
+      (engine) => engine.available && engine.capabilities?.quota === true,
+    );
+    await Promise.allSettled(
+      quotaEngines.map((engine) => this.loadEngineQuota(engine.id, refresh)),
+    );
   }
 
   async loadEngineTuiActions(engineId: string): Promise<void> {

@@ -152,6 +152,9 @@
                     <span>{{ bucket.name }}</span>
                     <span class="mono">{{ quotaPercentLabel(bucket.remainingFraction) }}</span>
                   </div>
+                  @if (bucket.description) {
+                    <div class="quota-desc">{{ bucket.description }}</div>
+                  }
                   <div class="bar">
                     <span
                       class="fill"

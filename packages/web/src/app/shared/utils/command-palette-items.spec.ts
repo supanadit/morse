@@ -5,6 +5,7 @@ describe('buildPaletteItems', () => {
   it('builds workspace, session, project, and composer control palette entries', () => {
     const openWorkspaceFile = vi.fn();
     const selectModel = vi.fn();
+    const toggleUsagePanel = vi.fn();
     const items = buildPaletteItems({
       shortcutAvailability: new Map(),
       runShortcut: vi.fn(),
@@ -15,6 +16,8 @@ describe('buildPaletteItems', () => {
       toggleSidebar: vi.fn(),
       showWebChrome: true,
       hasWorkspaceContext: true,
+      usagePanelOpen: false,
+      toggleUsagePanel,
       filesPanelOpen: false,
       toggleFilesPanel: vi.fn(),
       gitPanelOpen: false,
@@ -63,6 +66,11 @@ describe('buildPaletteItems', () => {
       selectedThinking: 'high',
       selectThinking: vi.fn(),
     });
+
+    const usageItem = items.find((i) => i.id === 'command:usage.toggle');
+    expect(usageItem?.label).toBe('Show Usage sidebar');
+    usageItem?.run();
+    expect(toggleUsagePanel).toHaveBeenCalledTimes(1);
 
     const fileItem = items.find((i) => i.id === 'file:src/app.ts');
     expect(fileItem).toBeDefined();

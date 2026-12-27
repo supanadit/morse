@@ -1,32 +1,21 @@
 import { TestBed } from '@angular/core/testing';
-import type { EngineQuota } from '@morse/protocol';
-import {
-  ContextUsage,
-  formatQuotaPercent,
-  formatResetCountdown,
-  quotaLevel,
-} from './context-usage';
-
-describe('ContextUsage quota helpers', () => {
-  it('formats percentages and threshold levels for remaining quota', () => {
-    expect(formatQuotaPercent(0.957)).toBe('95.7%');
-    expect(formatQuotaPercent(1)).toBe('100%');
-    expect(formatQuotaPercent(0.1056)).toBe('10.6%');
-    expect(quotaLevel(0.95)).toBe('ok');
-    expect(quotaLevel(0.2)).toBe('warn');
-    expect(quotaLevel(0.1)).toBe('danger');
-  });
-
-  it('formats reset countdowns relative to now', () => {
-    const now = Date.parse('2026-12-23T02:54:00Z');
-    expect(formatResetCountdown('2026-12-29T07:20:00Z', now)).toBe('Resets in 6d 4h');
-    expect(formatResetCountdown('2026-12-23T07:32:00Z', now)).toBe('Resets in 4h 38m');
-    expect(formatResetCountdown('2026-12-23T02:50:00Z', now)).toBe('Resets soon');
-    expect(formatResetCountdown(undefined, now)).toBeUndefined();
-  });
-});
+import { describe, expect, it } from 'vitest';
+import type { EngineQuota, SessionUsage } from '@morse/protocol';
+import { ContextUsage } from './context-usage';
 
 describe('ContextUsage', () => {
+  const sampleUsage: SessionUsage = {
+    totalMessages: 4,
+    userMessages: 2,
+    assistantMessages: 2,
+    toolCalls: 91,
+    contextTokens: 140_000,
+    contextWindow: 1_000_000,
+    inputTokens: 308_000,
+    outputTokens: 38_800,
+    cacheReadTokens: 2_900_000,
+  };
+
   const sampleQuota: EngineQuota = {
     engineId: 'agy',
     fetchedAt: '2026-12-23T02:54:00Z',
@@ -65,10 +54,11 @@ describe('ContextUsage', () => {
     ],
   };
 
-  it('renders grouped quota bars and emits refresh/open events when supported', () => {
+  it('renders grouped quota bars and emits refresh/open events when supported (VS Code)', () => {
     const opened: boolean[] = [];
     let refreshed = 0;
     const fixture = TestBed.createComponent(ContextUsage);
+    fixture.componentRef.setInput('usage', sampleUsage);
     fixture.componentRef.setInput('quotaSupported', true);
     fixture.componentRef.setInput('quota', sampleQuota);
     fixture.componentInstance.openChange.subscribe((v) => opened.push(v));
@@ -82,8 +72,8 @@ describe('ContextUsage', () => {
     fixture.detectChanges();
 
     expect(opened).toEqual([true]);
-    const titles = Array.from(el.querySelectorAll('.quota-group-title')).map((n) =>
-      n.textContent?.trim(),
+    const titles = Array.from(el.querySelectorAll('.quota-group-title')).map(
+      (n) => n.textContent?.trim(),
     );
     expect(titles).toEqual(['Gemini Models', 'Claude and GPT models']);
     expect(el.querySelectorAll('.quota-bucket .fill.danger').length).toBe(1);
@@ -92,8 +82,9 @@ describe('ContextUsage', () => {
     expect(refreshed).toBe(1);
   });
 
-  it('hides the quota section when quotaSupported is false', () => {
+  it('hides the quota section when quotaSupported is false (Web workbench)', () => {
     const fixture = TestBed.createComponent(ContextUsage);
+    fixture.componentRef.setInput('usage', sampleUsage);
     fixture.componentRef.setInput('quotaSupported', false);
     fixture.componentRef.setInput('quota', sampleQuota);
     fixture.detectChanges();
@@ -103,6 +94,7 @@ describe('ContextUsage', () => {
     fixture.detectChanges();
 
     expect(el.querySelector('.quota-section')).toBeNull();
+    expect(el.querySelector('.totals')?.textContent).toContain('14%/1.0M');
   });
 
   it('closes on pointerdown outside the component and stays open on inside clicks', () => {

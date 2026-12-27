@@ -48,6 +48,8 @@ export interface BuildPaletteItemsInput {
   toggleSidebar: () => void;
   showWebChrome: boolean;
   hasWorkspaceContext: boolean;
+  usagePanelOpen: boolean;
+  toggleUsagePanel: () => void;
   filesPanelOpen: boolean;
   toggleFilesPanel: () => void;
   gitPanelOpen: boolean;
@@ -136,6 +138,18 @@ export function buildPaletteItems(input: BuildPaletteItemsInput): PaletteItem[] 
       run: input.toggleSidebar,
     });
   }
+  items.push({
+    id: 'command:usage.toggle',
+    kind: 'command',
+    label: input.usagePanelOpen ? 'Hide Usage sidebar' : 'Show Usage sidebar',
+    description:
+      'View remaining quota across installed engines and switch engines',
+    badge: 'usage',
+    icon: '›',
+    keywords:
+      'usage quota limits credits engines rate limit right sidebar panel',
+    run: input.toggleUsagePanel,
+  });
   if (input.showWebChrome && input.hasWorkspaceContext) {
     items.push({
       id: 'command:explorer.toggle',

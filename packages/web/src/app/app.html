@@ -60,6 +60,31 @@
       </button>
 
       <div class="topbar-right">
+        <button
+          type="button"
+          class="chrome-btn"
+          [class.active]="usagePanelOpen()"
+          [attr.aria-pressed]="usagePanelOpen()"
+          title="Toggle Usage sidebar"
+          aria-label="Toggle Usage sidebar"
+          (click)="toggleUsagePanel()"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.35"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M2.5 11a5.75 5.75 0 1 1 11 0" />
+            <path d="M8 10.5 10.75 7" />
+            <circle cx="8" cy="11" r="1" fill="currentColor" stroke="none" />
+          </svg>
+        </button>
         @if (hasWorkspaceContext()) {
           <button
             type="button"
@@ -143,6 +168,31 @@
         {{ activeSession()?.title || 'New chat' }}
       </span>
       <div class="vscode-bar-actions">
+        <button
+          type="button"
+          class="vscode-bar-btn"
+          [class.active]="usagePanelOpen()"
+          [attr.aria-pressed]="usagePanelOpen()"
+          title="Engine usage & quota"
+          aria-label="Toggle Usage sidebar"
+          (click)="toggleUsagePanel()"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M2.5 11a5.75 5.75 0 1 1 11 0" />
+            <path d="M8 10.5 10.75 7" />
+            <circle cx="8" cy="11" r="1" fill="currentColor" stroke="none" />
+          </svg>
+        </button>
         @if (activeDisplaySessionId()) {
           <button
             type="button"
@@ -413,9 +463,10 @@
               [sessionId]="activeDisplaySessionId()"
               [sessionTitle]="activeSession()?.title"
               [usage]="activeSession()?.usage"
+              [showQuota]="isVsCode"
               [quota]="activeEngineQuota()"
-              [quotaLoading]="quotaLoading()"
-              [quotaError]="quotaError()"
+              [quotaLoading]="activeEngineQuotaLoading()"
+              [quotaError]="activeEngineQuotaError()"
               [workingStartedAt]="activeWorkingStartedAt()"
               [outputChars]="activeOutputChars()"
               [baselineChars]="activeBaselineChars()"
@@ -456,13 +507,19 @@
       </div>
     </main>
 
-    @if (showWebChrome() && hasWorkspaceContext() && rightPanel(); as panel) {
+    @if (showRightPanel() && rightPanel(); as panel) {
       @if (useRightPanelDrawer()) {
         <button
           type="button"
           class="sidebar-scrim"
           [class.dragging-out]="rightPanelDrawerDragging()"
-          [attr.aria-label]="panel === 'git' ? 'Close Git drawer' : 'Close Files drawer'"
+          [attr.aria-label]="
+            panel === 'git'
+              ? 'Close Git drawer'
+              : panel === 'usage'
+                ? 'Close Usage drawer'
+                : 'Close Files drawer'
+          "
           (click)="closeRightPanel()"
         ></button>
       }
@@ -481,7 +538,9 @@
             [title]="
               panel === 'git'
                 ? 'Drag to resize Git sidebar · Double-click to reset'
-                : 'Drag to resize Files sidebar · Double-click to reset'
+                : panel === 'usage'
+                  ? 'Drag to resize Usage sidebar · Double-click to reset'
+                  : 'Drag to resize Files sidebar · Double-click to reset'
             "
             appPaneResize
             (resizeStart)="onRightPanelResizeStart($event)"
@@ -490,7 +549,24 @@
             (resizeReset)="resetRightPanelWidth()"
           ></div>
         }
-        @if (panel === 'files') {
+        @if (panel === 'usage') {
+          <app-usage-panel
+            [engines]="engines()"
+            [loadingEngines]="loadingEngines()"
+            [activeEngineId]="activeEngineId()"
+            [hasActiveSession]="hasRealActiveSession()"
+            [switchDisabled]="usageSwitchDisabled()"
+            [switchDisabledReason]="usageSwitchDisabledReason()"
+            [quotas]="engineQuotaById()"
+            [loadingById]="quotaLoadingById()"
+            [errorById]="quotaErrorById()"
+            [checkedById]="quotaCheckedById()"
+            (refreshAll)="onRefreshAllQuotas()"
+            (refreshEngine)="onRefreshEngineQuota($event)"
+            (selectEngine)="onUsageSelectEngine($event)"
+            (closePanel)="closeRightPanel()"
+          />
+        } @else if (panel === 'files') {
           <app-file-explorer
             [cwd]="activeWorkspaceCwd()"
             [activeFilePath]="activeFileTab()?.path"

@@ -1,0 +1,257 @@
+<aside class="up-root" aria-label="Usage sidebar">
+  <header class="up-header morse-header-bar">
+    <div class="up-title-wrap">
+      <span class="up-title">Usage</span>
+      @if (quotaEngines().length > 0) {
+        <span
+          class="up-count"
+          [title]="loadedCount() + ' of ' + quotaEngines().length + ' engines reporting quota'"
+        >
+          {{ loadedCount() }}/{{ quotaEngines().length }}
+        </span>
+      }
+    </div>
+    <div class="up-header-actions">
+      <button
+        type="button"
+        class="up-icon-btn"
+        [class.spinning]="anyLoading()"
+        [disabled]="anyLoading() || quotaEngines().length === 0"
+        title="Refresh all engine usage"
+        aria-label="Refresh all engine usage"
+        (click)="onRefreshAll()"
+      >
+        ↻
+      </button>
+      <button
+        type="button"
+        class="up-icon-btn"
+        title="Close Usage sidebar"
+        aria-label="Close Usage sidebar"
+        (click)="closePanel.emit()"
+      >
+        ×
+      </button>
+    </div>
+  </header>
+
+  <div class="up-body">
+    @if (loadingEngines()) {
+      <div class="up-state">Discovering installed engines…</div>
+    } @else if (availableEngines().length === 0) {
+      <div class="up-state">No available engines detected.</div>
+    } @else {
+      @for (engine of quotaEngines(); track engine.id) {
+        @let quota = quotaFor(engine.id);
+        @let loading = isLoading(engine.id);
+        @let error = errorFor(engine.id);
+        @let checked = isChecked(engine.id);
+        @let isActive = engine.id === activeEngineId();
+        @let collapsed = isCollapsed(engine.id);
+        @let status = engineStatusLevel(engine.id);
+
+        <section
+          class="up-card"
+          [class.active]="isActive"
+          [attr.aria-label]="engine.name + ' usage'"
+        >
+          <div class="up-card-head">
+            <button
+              type="button"
+              class="up-engine-toggle"
+              [attr.aria-expanded]="!collapsed"
+              (click)="toggleCollapsed(engine.id)"
+            >
+              <svg
+                class="up-chevron"
+                [class.open]="!collapsed"
+                viewBox="0 0 16 16"
+                width="14"
+                height="14"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M6 4l4 4-4 4" />
+              </svg>
+              <span
+                class="up-status-dot"
+                [class.ok]="status === 'ok'"
+                [class.warn]="status === 'warn'"
+                [class.danger]="status === 'danger'"
+                [class.error]="status === 'error'"
+                aria-hidden="true"
+              ></span>
+              <span class="up-engine-name" [title]="engine.name">{{ engine.name }}</span>
+              @if (collapsed && engineSummaryLabel(engine.id); as summary) {
+                <span
+                  class="up-collapsed-pct mono"
+                  [class.warn]="status === 'warn'"
+                  [class.danger]="status === 'danger'"
+                >
+                  {{ summary }}
+                </span>
+              }
+            </button>
+
+            <div class="up-card-actions">
+              @if (isActive) {
+                <span class="up-active-badge">Active</span>
+              } @else {
+                <button
+                  type="button"
+                  class="up-switch-btn"
+                  [disabled]="switchDisabled()"
+                  [title]="switchTooltip(engine)"
+                  (click)="onSelectEngine(engine.id, $event)"
+                >
+                  {{ switchActionLabel() }}
+                </button>
+              }
+              <button
+                type="button"
+                class="up-icon-btn up-card-refresh"
+                [class.spinning]="loading"
+                [disabled]="loading"
+                [title]="'Refresh ' + engine.name + ' usage'"
+                [attr.aria-label]="'Refresh ' + engine.name + ' usage'"
+                (click)="onRefreshEngine(engine.id, $event)"
+              >
+                ↻
+              </button>
+            </div>
+          </div>
+
+          @if (!collapsed) {
+            <div class="up-card-body">
+              @if (quota) {
+                @if (quota.description) {
+                  <div class="up-engine-desc">{{ quota.description }}</div>
+                }
+
+                @for (group of quota.groups; track group.name) {
+                  <div class="up-group">
+                    <div
+                      class="up-group-title"
+                      [title]="group.description || group.name"
+                    >
+                      {{ group.name }}
+                    </div>
+                    @for (bucket of group.buckets; track bucket.id) {
+                      @let level = quotaBarLevel(bucket.remainingFraction);
+                      <div class="up-bucket">
+                        <div class="up-bucket-top">
+                          <span
+                            class="up-bucket-name"
+                            [title]="bucket.description || bucket.name"
+                          >
+                            {{ bucket.name }}
+                          </span>
+                          <span
+                            class="up-bucket-pct mono"
+                            [class.warn]="level === 'warn'"
+                            [class.danger]="level === 'danger'"
+                          >
+                            {{ quotaPercentLabel(bucket.remainingFraction) }}
+                          </span>
+                        </div>
+                        @if (bucket.description) {
+                          <div class="up-bucket-desc">{{ bucket.description }}</div>
+                        }
+                        <div class="up-bar">
+                          <span
+                            class="up-bar-fill"
+                            [class.warn]="level === 'warn'"
+                            [class.danger]="level === 'danger'"
+                            [style.width.%]="quotaPercent(bucket.remainingFraction)"
+                          ></span>
+                        </div>
+                        @let countdown = resetCountdownLabel(bucket.resetTime, bucket.remainingFraction);
+                        @let clock = resetClockLabel(bucket.resetTime);
+                        @if (countdown || clock) {
+                          <div class="up-bucket-meta">
+                            <span
+                              class="up-reset-countdown"
+                              [class.warn]="level === 'warn'"
+                              [class.danger]="level === 'danger'"
+                            >
+                              {{ countdown }}
+                            </span>
+                            @if (clock) {
+                              <span
+                                class="up-reset-clock mono"
+                                [title]="bucket.resetTime || ''"
+                              >
+                                {{ clock }}
+                              </span>
+                            }
+                          </div>
+                        }
+                      </div>
+                    }
+                  </div>
+                }
+
+                @if (error) {
+                  <div class="up-inline-error">{{ error }}</div>
+                }
+
+                @if (updatedAgoLabel(quota.fetchedAt); as updated) {
+                  <div class="up-updated" [title]="quota.fetchedAt">
+                    {{ updated }}
+                  </div>
+                }
+              } @else if (loading) {
+                <div class="up-card-state">Checking quota…</div>
+              } @else if (error) {
+                <div class="up-error-row">
+                  <span class="up-error-text">{{ error }}</span>
+                  <button
+                    type="button"
+                    class="up-retry-btn"
+                    (click)="onRefreshEngine(engine.id, $event)"
+                  >
+                    Retry
+                  </button>
+                </div>
+              } @else if (checked) {
+                <div class="up-card-state">No quota data available.</div>
+              } @else {
+                <div class="up-card-state">Waiting to check quota…</div>
+              }
+            </div>
+          }
+        </section>
+      }
+
+      @if (otherEngines().length > 0) {
+        <div class="up-section-label">Other engines</div>
+        @for (engine of otherEngines(); track engine.id) {
+          @let isActive = engine.id === activeEngineId();
+          <div class="up-other-row" [class.active]="isActive">
+            <div class="up-other-info">
+              <span class="up-engine-name" [title]="engine.name">{{ engine.name }}</span>
+              <span class="up-other-sub">No quota tracking</span>
+            </div>
+            @if (isActive) {
+              <span class="up-active-badge">Active</span>
+            } @else {
+              <button
+                type="button"
+                class="up-switch-btn"
+                [disabled]="switchDisabled()"
+                [title]="switchTooltip(engine)"
+                (click)="onSelectEngine(engine.id, $event)"
+              >
+                {{ switchActionLabel() }}
+              </button>
+            }
+          </div>
+        }
+      }
+    }
+  </div>
+</aside>

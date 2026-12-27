@@ -74,8 +74,9 @@ describe('EngineCatalogService', () => {
 
   it('caches quota for 60s unless refresh is requested', async () => {
     apiMock.getEngineQuota.mockResolvedValue({
+      engineId: 'claude',
       fetchedAt: new Date().toISOString(),
-      windows: [],
+      groups: [],
     });
 
     const catalog = TestBed.inject(EngineCatalogService);
@@ -85,6 +86,78 @@ describe('EngineCatalogService', () => {
 
     await catalog.loadEngineQuota('claude', true);
     expect(apiMock.getEngineQuota).toHaveBeenCalledTimes(2);
+  });
+
+  it('loads all quota-capable available engines concurrently with isolated errors', async () => {
+    apiMock.listEngines.mockResolvedValue([
+      {
+        id: 'agy',
+        name: 'Antigravity',
+        transport: 'acp',
+        available: true,
+        capabilities: {
+          streaming: true,
+          modes: true,
+          models: true,
+          resume: true,
+          messageEdit: false,
+          messageFork: true,
+          quota: true,
+        },
+      },
+      {
+        id: 'claude',
+        name: 'Claude Code',
+        transport: 'acp',
+        available: true,
+        capabilities: {
+          streaming: true,
+          modes: true,
+          models: true,
+          resume: true,
+          messageEdit: false,
+          messageFork: true,
+          quota: true,
+        },
+      },
+      {
+        id: 'pi',
+        name: 'Pi',
+        transport: 'acp',
+        available: true,
+        capabilities: {
+          streaming: true,
+          modes: false,
+          models: true,
+          resume: true,
+          messageEdit: false,
+          messageFork: true,
+        },
+      },
+    ]);
+    apiMock.getEngineQuota.mockImplementation(async (id: string) => {
+      if (id === 'claude') {
+        throw { error: { message: 'Claude Code is not authenticated' } };
+      }
+      return {
+        engineId: id,
+        fetchedAt: new Date().toISOString(),
+        groups: [],
+      };
+    });
+
+    const catalog = TestBed.inject(EngineCatalogService);
+    await catalog.loadEngines();
+    await catalog.loadAllEngineQuotas(false);
+
+    expect(apiMock.getEngineQuota).toHaveBeenCalledTimes(2);
+    expect(catalog.engineQuotaById().get('agy')?.engineId).toBe('agy');
+    expect(catalog.quotaErrorById().get('agy')).toBeUndefined();
+    expect(catalog.quotaErrorById().get('claude')).toBe(
+      'Claude Code is not authenticated',
+    );
+    expect(catalog.quotaCheckedById().has('agy')).toBe(true);
+    expect(catalog.quotaLoading()).toBe(false);
   });
 
   it('clears catalog and calls onError when getEngineModels fails', async () => {
