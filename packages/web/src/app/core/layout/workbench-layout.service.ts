@@ -229,7 +229,10 @@ export class WorkbenchLayoutService {
   startRightPanelResize(clientX: number): void {
     this.resizingRightPanel.set(true);
     this.rightPanelResizeStartX = clientX;
-    this.rightPanelResizeStartWidth = this.rightPanelWidth();
+    this.rightPanelResizeStartWidth = Math.min(
+      this.rightPanelWidth(),
+      this.maxRightPanelWidth(),
+    );
   }
 
   resetRightPanelWidth(): void {
@@ -263,7 +266,7 @@ export class WorkbenchLayoutService {
     }
     if (this.resizingRightPanel()) {
       const next = Math.min(
-        MAX_RIGHT_PANEL_WIDTH,
+        this.maxRightPanelWidth(),
         Math.max(
           MIN_RIGHT_PANEL_WIDTH,
           Math.round(
@@ -302,6 +305,20 @@ export class WorkbenchLayoutService {
   private setSidebarWidth(width: number): void {
     this.sidebarWidth.set(width);
     writeStorage(STORAGE_SIDEBAR_WIDTH_KEY, String(width));
+  }
+
+  private maxRightPanelWidth(): number {
+    if (
+      this.useRightPanelDrawer() &&
+      typeof window !== 'undefined' &&
+      window.innerWidth > 0
+    ) {
+      return Math.min(
+        MAX_RIGHT_PANEL_WIDTH,
+        Math.max(MIN_RIGHT_PANEL_WIDTH, Math.floor(window.innerWidth * 0.92)),
+      );
+    }
+    return MAX_RIGHT_PANEL_WIDTH;
   }
 
   private setRightPanelWidth(width: number): void {

@@ -680,7 +680,7 @@ app-root .workbench .right-sidebar-pane.drawer {
   width: min(88%, 320px);
   height: 100dvh;
   min-width: 0;
-  max-width: 340px;
+  max-width: min(92vw, 520px);
   box-shadow: -8px 0 28px rgb(0 0 0 / 45%);
   transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 160ms ease;
 }

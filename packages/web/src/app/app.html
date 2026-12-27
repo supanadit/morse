@@ -528,27 +528,25 @@
         [class.drawer]="useRightPanelDrawer()"
         [class.dragging-out]="rightPanelDrawerDragging()"
         [class.resizing]="resizingRightPanel()"
-        [style.width.px]="useRightPanelDrawer() ? null : rightPanelWidth()"
+        [style.width.px]="rightPanelWidth()"
         (dragstart)="onRightPanelDragStart($event)"
         (dragend)="onRightPanelDragEnd()"
       >
-        @if (!useRightPanelDrawer()) {
-          <div
-            class="right-resize-handle"
-            [title]="
-              panel === 'git'
-                ? 'Drag to resize Git sidebar · Double-click to reset'
-                : panel === 'usage'
-                  ? 'Drag to resize Usage sidebar · Double-click to reset'
-                  : 'Drag to resize Files sidebar · Double-click to reset'
-            "
-            appPaneResize
-            (resizeStart)="onRightPanelResizeStart($event)"
-            (resizeDelta)="onSidebarResizeMove($event)"
-            (resizeEnd)="onSidebarResizeEnd()"
-            (resizeReset)="resetRightPanelWidth()"
-          ></div>
-        }
+        <div
+          class="right-resize-handle"
+          [title]="
+            panel === 'git'
+              ? 'Drag to resize Git sidebar · Double-click to reset'
+              : panel === 'usage'
+                ? 'Drag to resize Usage sidebar · Double-click to reset'
+                : 'Drag to resize Files sidebar · Double-click to reset'
+          "
+          appPaneResize
+          (resizeStart)="onRightPanelResizeStart($event)"
+          (resizeDelta)="onSidebarResizeMove($event)"
+          (resizeEnd)="onSidebarResizeEnd()"
+          (resizeReset)="resetRightPanelWidth()"
+        ></div>
         @if (panel === 'usage') {
           <app-usage-panel
             [engines]="engines()"
