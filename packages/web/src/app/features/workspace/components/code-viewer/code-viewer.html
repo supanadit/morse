@@ -5,6 +5,140 @@
   (pointermove)="trackPointer($event)"
   (pointerleave)="clearPointer()"
 >
+  @if (findOpen()) {
+    <div
+      class="cv-find"
+      role="search"
+      aria-label="Find in file"
+      (keydown)="onFindKeydown($event)"
+    >
+      <div class="cv-find-input-wrap" [class.error]="findError() !== null">
+        <input
+          #findInput
+          type="text"
+          class="cv-find-input"
+          placeholder="Find"
+          aria-label="Find"
+          autocomplete="off"
+          spellcheck="false"
+          [value]="findQuery()"
+          (input)="onFindInput($event)"
+        />
+        <div class="cv-find-toggles">
+          <button
+            type="button"
+            class="cv-find-opt"
+            [class.on]="findCaseSensitive()"
+            [attr.aria-pressed]="findCaseSensitive()"
+            title="Match Case (Alt+C)"
+            aria-label="Match Case"
+            (click)="toggleFindCaseSensitive()"
+          >
+            Aa
+          </button>
+          <button
+            type="button"
+            class="cv-find-opt cv-find-opt-word"
+            [class.on]="findWholeWord()"
+            [attr.aria-pressed]="findWholeWord()"
+            title="Match Whole Word (Alt+W)"
+            aria-label="Match Whole Word"
+            (click)="toggleFindWholeWord()"
+          >
+            ab
+          </button>
+          <button
+            type="button"
+            class="cv-find-opt"
+            [class.on]="findRegex()"
+            [attr.aria-pressed]="findRegex()"
+            title="Use Regular Expression (Alt+R)"
+            aria-label="Use Regular Expression"
+            (click)="toggleFindRegex()"
+          >
+            .*
+          </button>
+        </div>
+      </div>
+
+      <span
+        class="cv-find-count"
+        [class.empty]="findNoResults()"
+        [title]="findError() || findCountLabel()"
+        aria-live="polite"
+      >
+        {{ findCountLabel() }}
+      </span>
+
+      <div class="cv-find-nav">
+        <button
+          type="button"
+          class="cv-find-btn"
+          [disabled]="findMatches().length === 0"
+          title="Previous Match (Shift+Enter)"
+          aria-label="Previous Match"
+          (click)="findPrevious()"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M8 12.5V3.5M4.5 7 8 3.5 11.5 7" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="cv-find-btn"
+          [disabled]="findMatches().length === 0"
+          title="Next Match (Enter)"
+          aria-label="Next Match"
+          (click)="findNext()"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M8 3.5v9M4.5 9 8 12.5 11.5 9" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="cv-find-btn"
+          title="Close (Escape)"
+          aria-label="Close Find"
+          (click)="closeFind(true)"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <path d="M4.25 4.25 11.75 11.75M11.75 4.25 4.25 11.75" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  }
+
   <div class="cv-panes" [class.split]="mode() === 'split'">
     <div class="cv-host" #host></div>
     @if (mode() === 'split') {
@@ -40,6 +174,8 @@
           [class.kind-deleted]="seg.kind === 'deleted'"
           [class.kind-pin]="seg.kind === 'pin'"
           [class.kind-jump]="seg.kind === 'jump'"
+          [class.kind-search]="seg.kind === 'search'"
+          [class.kind-search-current]="seg.kind === 'search-current'"
           [style.top.%]="seg.topPct"
           [style.height.%]="seg.heightPct"
           [title]="seg.label"

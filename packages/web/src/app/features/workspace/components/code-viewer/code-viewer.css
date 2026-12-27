@@ -142,6 +142,19 @@ app-code-viewer .cv-overview-mark.kind-jump {
   background: var(--warning);
 }
 
+app-code-viewer .cv-overview-mark.kind-search {
+  background: color-mix(in srgb, var(--warning) 78%, transparent);
+}
+
+app-code-viewer .cv-overview-mark.kind-search-current {
+  left: 1px;
+  right: 1px;
+  width: auto;
+  min-height: 3px;
+  background: var(--warning);
+  z-index: 2;
+}
+
 app-code-viewer .cv-overview-caret {
   position: absolute;
   left: 1px;
@@ -293,24 +306,163 @@ app-code-viewer .cv-host .cm-selectionBackground {
   background: var(--accent-soft) !important;
 }
 
-app-code-viewer .cv-host .cm-panels {
-  background: var(--surface-chrome);
-  color: var(--text-primary);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-app-code-viewer .cv-host .cm-search {
-  font-family: var(--morse-font);
-  font-size: 11.5px;
-  padding: 6px 10px;
-}
-
-app-code-viewer .cv-host .cm-textfield,
-app-code-viewer .cv-host .cm-button {
+/* VS Code-style floating Find bar (read-only: search only, no replace) */
+app-code-viewer .cv-find {
+  position: absolute;
+  top: 6px;
+  right: 12px;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+  padding: 4px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
   background: var(--surface-elevated);
-  color: var(--text-primary);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 42%);
+  font-family: var(--morse-font);
+  font-size: 12px;
+}
+
+app-code-viewer .cv-area.has-overview .cv-find {
+  right: 22px;
+  max-width: calc(100% - 34px);
+}
+
+app-code-viewer .cv-find-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  width: 220px;
+  min-width: 120px;
+  padding: 0 4px 0 8px;
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
+  background: var(--surface-main);
+}
+
+app-code-viewer .cv-find-input-wrap:focus-within {
+  border-color: var(--accent);
+}
+
+app-code-viewer .cv-find-input-wrap.error {
+  border-color: var(--danger);
+}
+
+app-code-viewer .cv-find-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--morse-font-mono);
+  font-size: 12px;
+  outline: none;
+}
+
+app-code-viewer .cv-find-input::placeholder {
+  color: var(--text-muted);
+  font-family: var(--morse-font);
+}
+
+app-code-viewer .cv-find-toggles {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+app-code-viewer .cv-find-opt {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--morse-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+
+app-code-viewer .cv-find-opt:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+app-code-viewer .cv-find-opt.on {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+app-code-viewer .cv-find-opt-word {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+app-code-viewer .cv-find-count {
+  min-width: 64px;
+  font-family: var(--morse-font);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+app-code-viewer .cv-find-count.empty {
+  color: var(--danger);
+}
+
+app-code-viewer .cv-find-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+app-code-viewer .cv-find-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+app-code-viewer .cv-find-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+app-code-viewer .cv-find-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Search match highlights in CodeMirror */
+app-code-viewer .cv-host .cv-find-match {
+  background: color-mix(in srgb, var(--warning) 24%, transparent);
+  border-radius: 2px;
+}
+
+app-code-viewer .cv-host .cv-find-match-current {
+  background: color-mix(in srgb, var(--warning) 46%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 85%, transparent);
 }
 
 /* Indent guides */
@@ -529,15 +681,22 @@ app-code-viewer .cv-band-actions.pane-left {
     --cv-line-pad: 8px;
   }
 
-  app-code-viewer .cv-host .cm-search {
-    display: flex;
+  app-code-viewer .cv-find {
     flex-wrap: wrap;
-    gap: 4px;
-    padding: 6px 8px;
+    row-gap: 4px;
+  }
+
+  app-code-viewer .cv-find-input-wrap {
+    width: min(200px, 100%);
+    flex: 1 1 150px;
   }
 }
 
 @container codeviewer (max-width: 520px) {
+  app-code-viewer .cv-area.has-overview .cv-find {
+    right: 12px;
+    max-width: calc(100% - 24px);
+  }
   app-code-viewer .cv-overview {
     display: none;
   }

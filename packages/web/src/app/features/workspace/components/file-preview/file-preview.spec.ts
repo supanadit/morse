@@ -40,10 +40,21 @@ class FakeCodeViewer {
   readonly unpinned = output<{ id: string }>();
   readonly selectionChanged = output<PinRangeRequest | null>();
   readonly scrollTopChanged = output<number>();
+  readonly findOpenChange = output<boolean>();
 
   cleared = false;
+  findOpenCalls = 0;
+  findToggleCalls = 0;
   clearSelection(): void {
     this.cleared = true;
+  }
+  openFind(): void {
+    this.findOpenCalls += 1;
+    this.findOpenChange.emit(true);
+  }
+  toggleFind(): void {
+    this.findToggleCalls += 1;
+    this.findOpenChange.emit(this.findToggleCalls % 2 === 1);
   }
 }
 
@@ -418,5 +429,62 @@ describe('FilePreview', () => {
     fixture.detectChanges();
 
     expect(ensureSpy).toHaveBeenCalledWith('file:/repo::src/index.ts');
+  });
+
+  it('opens in-file search from header button and Ctrl+F without intercepting Ctrl+Shift+F', async () => {
+    await TestBed.configureTestingModule({
+      imports: [FilePreview],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: CODE_VIEWER_LOADER,
+          useValue: () => Promise.resolve(FakeCodeViewer),
+        },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(FilePreview);
+    fixture.componentRef.setInput('tab', makeTab());
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const findBtn = fixture.nativeElement.querySelector(
+      '.fp-find-btn',
+    ) as HTMLButtonElement;
+    expect(findBtn).not.toBeNull();
+    expect(findBtn.disabled).toBe(false);
+    expect(findBtn.getAttribute('aria-pressed')).toBe('false');
+
+    // Ctrl+Shift+F must NOT trigger in-file Find
+    const globalFindEvt = new KeyboardEvent('keydown', {
+      key: 'f',
+      ctrlKey: true,
+      shiftKey: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(globalFindEvt);
+    fixture.detectChanges();
+    expect(globalFindEvt.defaultPrevented).toBe(false);
+    expect(findBtn.getAttribute('aria-pressed')).toBe('false');
+
+    // Ctrl+F opens in-file Find and prevents default browser Find
+    const inFileEvt = new KeyboardEvent('keydown', {
+      key: 'f',
+      ctrlKey: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(inFileEvt);
+    fixture.detectChanges();
+    expect(inFileEvt.defaultPrevented).toBe(true);
+    expect(findBtn.getAttribute('aria-pressed')).toBe('true');
+
+    // Clicking the header Find button toggles Find
+    findBtn.click();
+    fixture.detectChanges();
+    expect(findBtn.getAttribute('aria-pressed')).toBe('true');
+    findBtn.click();
+    fixture.detectChanges();
+    expect(findBtn.getAttribute('aria-pressed')).toBe('false');
   });
 });

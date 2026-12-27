@@ -22,6 +22,7 @@ import {
 } from '@features/workspace/services/workspace-tabs.service';
 import { addedFileDiff, parseUnifiedDiff } from '@features/workspace/utils/diff-parser';
 import { formatBytes } from '@shared/utils/file-tree';
+import { isApple } from '@core/shortcuts/shortcuts.catalog';
 import {
   noteFirstLineLabel,
   pinRangeLabel,
@@ -40,7 +41,13 @@ interface ViewerOutputs {
   readonly unpinned: OutputEmitterRef<{ id: string }>;
   readonly selectionChanged: OutputEmitterRef<PinRangeRequest | null>;
   readonly scrollTopChanged?: OutputEmitterRef<number>;
+  readonly findOpenChange?: OutputEmitterRef<boolean>;
   clearSelection(): void;
+  openFind?(seed?: string): void;
+  closeFind?(focusEditor?: boolean): void;
+  toggleFind?(): void;
+  findNext?(): void;
+  findPrevious?(): void;
 }
 
 interface ViewerInputs {
@@ -74,6 +81,7 @@ type MountedViewer = ComponentRef<unknown> & {
   host: {
     '(document:pointerdown)': 'onDocumentPointerDown($event)',
     '(document:keydown.escape)': 'onEscape()',
+    '(window:keydown)': 'onWindowKeydown($event)',
   },
 })
 export class FilePreview {
@@ -92,7 +100,9 @@ export class FilePreview {
   protected readonly viewerFailed = signal(false);
   protected readonly pendingPin = signal<PinRangeRequest | null>(null);
   protected readonly pinsMenuOpen = signal(false);
+  protected readonly findOpen = signal(false);
   protected readonly pinRangeLabel = pinRangeLabel;
+  protected readonly findShortcutLabel = isApple() ? '⌘F' : 'Ctrl+F';
   protected readonly wordWrap = this.workspaceTabs.wordWrap;
 
   private viewerRef?: MountedViewer;
@@ -163,6 +173,19 @@ export class FilePreview {
       this.pendingPin() !== null ||
       this.pins().length > 0,
   );
+  protected readonly canSearch = computed(() => {
+    if (!this.viewerClass()) return false;
+    const tab = this.tab();
+    if (this.mode() === 'file') {
+      return !tab.loading && !tab.error && !tab.binary;
+    }
+    return (
+      !(tab.diffLoading && this.diffText().length === 0) &&
+      !tab.diffError &&
+      !this.parsedDiff().binary &&
+      this.parsedDiff().hunks.length > 0
+    );
+  });
 
   constructor() {
     void this.loadViewer();
@@ -175,6 +198,7 @@ export class FilePreview {
           this.viewerRef.destroy();
           this.viewerRef = undefined;
         }
+        this.findOpen.set(false);
         return;
       }
       if (!this.viewerRef) {
@@ -201,6 +225,9 @@ export class FilePreview {
         });
         ref.instance.scrollTopChanged?.subscribe((top) => {
           this.workspaceTabs.setScrollTop(this.tab().id, top);
+        });
+        ref.instance.findOpenChange?.subscribe((open) => {
+          this.findOpen.set(open);
         });
         this.viewerRef = ref;
       }
@@ -245,6 +272,16 @@ export class FilePreview {
   protected setMode(mode: DiffViewMode): void {
     this.pendingPin.set(null);
     this.workspaceTabs.setMode(this.tab().id, mode);
+  }
+
+  protected toggleFind(): void {
+    if (!this.canSearch()) return;
+    this.viewerRef?.instance.toggleFind?.();
+  }
+
+  protected openFind(): void {
+    if (!this.canSearch()) return;
+    this.viewerRef?.instance.openFind?.();
   }
 
   protected toggleWordWrap(): void {
@@ -324,6 +361,32 @@ export class FilePreview {
   protected onEscape(): void {
     if (this.pinsMenuOpen()) {
       this.pinsMenuOpen.set(false);
+    }
+  }
+
+  protected onWindowKeydown(event: KeyboardEvent): void {
+    if (event.defaultPrevented || !this.canSearch()) return;
+    if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+      return;
+    }
+    const mod = isApple() ? event.metaKey : event.ctrlKey;
+    if (
+      mod &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === 'f'
+    ) {
+      event.preventDefault();
+      this.openFind();
+      return;
+    }
+    if (this.findOpen() && event.key === 'F3') {
+      event.preventDefault();
+      if (event.shiftKey) {
+        this.viewerRef?.instance.findPrevious?.();
+      } else {
+        this.viewerRef?.instance.findNext?.();
+      }
     }
   }
 

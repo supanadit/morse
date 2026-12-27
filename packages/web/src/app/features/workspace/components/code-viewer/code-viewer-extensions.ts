@@ -634,6 +634,27 @@ export const gitDiffGutterExtension: Extension = [
   }),
 ];
 
+// --- In-file search highlights ----------------------------------------------
+
+export const searchMatchDeco = Decoration.mark({ class: 'cv-find-match' });
+export const searchCurrentMatchDeco = Decoration.mark({
+  class: 'cv-find-match cv-find-match-current',
+});
+export const setSearchMatchesEffect = StateEffect.define<DecorationSet>();
+
+export const searchMatchField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setSearchMatchesEffect)) {
+        return effect.value;
+      }
+    }
+    return value.map(tr.changes);
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
 // --- Pin line tints ---------------------------------------------------------
 
 export const pinLineDeco = Decoration.line({ class: 'cv-pin-line' });
@@ -670,8 +691,8 @@ export function buildViewerExtensions(
     options.gutters === false ? [] : lineNumbers(),
     options.gutters === false ? [] : gitDiffGutterExtension,
     options.gutters === false ? [] : foldGutter(),
-    keymap.of([...defaultKeymap, ...searchKeymap, ...foldKeymap]),
-    search({ top: true }),
+    keymap.of([...defaultKeymap, ...foldKeymap]),
+    searchMatchField,
     scrollPastEnd(),
     options.sticky === false ? [] : stickyScrollExtension,
     indentGuidesExtension,

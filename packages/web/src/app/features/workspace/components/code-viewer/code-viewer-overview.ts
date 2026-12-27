@@ -7,7 +7,9 @@ export type OverviewMarkerKind =
   | 'modified'
   | 'deleted'
   | 'pin'
-  | 'jump';
+  | 'jump'
+  | 'search'
+  | 'search-current';
 
 export interface OverviewSegment {
   readonly key: string;
@@ -102,9 +104,37 @@ function mergeContiguousLines(
   return out;
 }
 
+function buildSearchOverviewSegments(
+  searchLines: readonly number[] | undefined,
+  currentSearchLine: number | null | undefined,
+  totalLines: number,
+  docRatio: number,
+): OverviewSegment[] {
+  if (!searchLines || searchLines.length === 0 || totalLines <= 0) {
+    return [];
+  }
+  const unique = [...new Set(searchLines)].sort((a, b) => a - b);
+  const out: OverviewSegment[] = [];
+  for (const line of unique) {
+    const isCurrent = currentSearchLine === line;
+    const { topPct } = lineSpanMetrics(line, line, totalLines, docRatio);
+    out.push({
+      key: `search:${isCurrent ? 'cur:' : ''}${line}`,
+      kind: isCurrent ? 'search-current' : 'search',
+      lane: 'meta',
+      startLine: line,
+      endLine: line,
+      topPct,
+      heightPct: 0,
+      label: isCurrent ? `Current match L${line}` : `Match L${line}`,
+    });
+  }
+  return out;
+}
+
 /**
  * Build merged overview-ruler segments for File preview mode from git gutter
- * markers, pinned ranges, and the active jump-to-line range.
+ * markers, pinned ranges, active jump-to-line range, and search matches.
  */
 export function buildFileOverviewSegments(
   gutterMap: ReadonlyMap<number, FileDiffGutterEntry>,
@@ -112,6 +142,8 @@ export function buildFileOverviewSegments(
   jumpRange: LineRange | null,
   totalLines: number,
   docRatio = 1,
+  searchLines?: readonly number[],
+  currentSearchLine?: number | null,
 ): OverviewSegment[] {
   if (totalLines <= 0) return [];
 
@@ -204,6 +236,15 @@ export function buildFileOverviewSegments(
     });
   }
 
+  out.push(
+    ...buildSearchOverviewSegments(
+      searchLines,
+      currentSearchLine,
+      totalLines,
+      docRatio,
+    ),
+  );
+
   return out;
 }
 
@@ -216,6 +257,8 @@ export function buildDiffOverviewSegments(
   pins: readonly CodeRangePin[],
   jumpRange: LineRange | null,
   docRatio = 1,
+  searchLines?: readonly number[],
+  currentSearchLine?: number | null,
 ): OverviewSegment[] {
   const totalLines = mainDoc.lines.length;
   if (totalLines <= 0) return [];
@@ -290,6 +333,15 @@ export function buildDiffOverviewSegments(
       label: `Highlighted ${rangeSuffix(jumpRange.startLine, jumpRange.endLine)}`,
     });
   }
+
+  out.push(
+    ...buildSearchOverviewSegments(
+      searchLines,
+      currentSearchLine,
+      totalLines,
+      docRatio,
+    ),
+  );
 
   return out;
 }

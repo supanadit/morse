@@ -280,6 +280,7 @@
   color: var(--danger);
 }
 
+.fp-find-btn.on,
 .fp-wrap-btn.on {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
@@ -314,9 +315,14 @@
   cursor: pointer;
 }
 
-.fp-icon-btn:hover {
+.fp-icon-btn:hover:not(:disabled) {
   background: var(--surface-hover);
   color: var(--text-primary);
+}
+
+.fp-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .fp-body {

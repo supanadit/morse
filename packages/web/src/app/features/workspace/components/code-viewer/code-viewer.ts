@@ -58,9 +58,12 @@ import {
   pinMarkDeco,
   pinTintField,
   revealAndHighlightRange,
+  searchCurrentMatchDeco,
+  searchMatchDeco,
   setGitGutterEffect,
   setJumpHighlightEffect,
   setPinTintsEffect,
+  setSearchMatchesEffect,
 } from './code-viewer-extensions';
 import { loadLanguage } from './code-viewer-languages';
 import {
@@ -69,6 +72,12 @@ import {
   computeOverviewViewport,
   type OverviewSegment,
 } from './code-viewer-overview';
+import {
+  findDocumentMatches,
+  mergeSplitMatches,
+  pickNearestMatchIndex,
+  type ViewerSearchMatch,
+} from './code-viewer-search';
 import {
   computeStickyBandPosition,
   pinAtLine,
@@ -133,6 +142,7 @@ export class CodeViewer {
   readonly unpinned = output<{ id: string }>();
   readonly selectionChanged = output<PinRangeRequest | null>();
   readonly scrollTopChanged = output<number>();
+  readonly findOpenChange = output<boolean>();
 
   private readonly areaRef = viewChild<ElementRef<HTMLElement>>('area');
   private readonly hostRef = viewChild<ElementRef<HTMLElement>>('host');
@@ -141,6 +151,8 @@ export class CodeViewer {
   private readonly overviewRef = viewChild<ElementRef<HTMLElement>>('overview');
   private readonly overviewThumbRef =
     viewChild<ElementRef<HTMLElement>>('overviewThumb');
+  private readonly findInputRef =
+    viewChild<ElementRef<HTMLInputElement>>('findInput');
 
   private readonly languageCompartment = new Compartment();
   private readonly wrapCompartment = new Compartment();
@@ -174,6 +186,28 @@ export class CodeViewer {
   protected readonly overviewCaretPct = signal<number | null>(null);
   protected readonly overviewScrollPercent = signal(0);
   protected readonly draggingOverview = signal(false);
+  protected readonly findOpen = signal(false);
+  protected readonly findQuery = signal('');
+  protected readonly findCaseSensitive = signal(false);
+  protected readonly findWholeWord = signal(false);
+  protected readonly findRegex = signal(false);
+  protected readonly findMatches = signal<readonly ViewerSearchMatch[]>([]);
+  protected readonly findCapped = signal(false);
+  protected readonly findError = signal<string | null>(null);
+  protected readonly findActiveIndex = signal(-1);
+  protected readonly findCountLabel = computed(() => {
+    if (this.findError()) return 'Invalid regex';
+    if (!this.findQuery()) return '';
+    const count = this.findMatches().length;
+    if (count === 0) return 'No results';
+    const total = this.findCapped() ? `${count}+` : String(count);
+    return `${Math.max(1, this.findActiveIndex() + 1)} of ${total}`;
+  });
+  protected readonly findNoResults = computed(
+    () =>
+      this.findError() !== null ||
+      (this.findQuery().length > 0 && this.findMatches().length === 0),
+  );
   protected readonly showOverview = computed(
     () =>
       this.overviewScrollable() || this.overviewSegments().length > 0,
@@ -286,6 +320,280 @@ export class CodeViewer {
     view.dispatch({ selection: EditorSelection.cursor(head) });
     this.reportedSelectionKey = null;
     this.selectionChanged.emit(null);
+  }
+
+  /** Open (or focus) the in-file Find bar, seeding from any single-line selection. */
+  openFind(seed?: string): void {
+    if (seed !== undefined) {
+      this.findQuery.set(seed);
+    } else {
+      const selected = this.selectedSingleLineText();
+      if (selected) {
+        this.findQuery.set(selected);
+      }
+    }
+    const wasOpen = this.findOpen();
+    if (!wasOpen) {
+      this.findOpen.set(true);
+      this.findOpenChange.emit(true);
+    }
+    this.runSearch(true);
+    this.focusFindInput();
+  }
+
+  /** Close the in-file Find bar and clear search highlights. */
+  closeFind(focusEditor = true): void {
+    if (!this.findOpen()) return;
+    this.findOpen.set(false);
+    this.findOpenChange.emit(false);
+    this.findMatches.set([]);
+    this.findCapped.set(false);
+    this.findError.set(null);
+    this.findActiveIndex.set(-1);
+    this.applySearchDecorations();
+    this.refreshOverview();
+    if (focusEditor) {
+      this.mainView?.focus();
+    }
+  }
+
+  /** Toggle the in-file Find bar. */
+  toggleFind(): void {
+    if (this.findOpen()) {
+      this.closeFind(true);
+    } else {
+      this.openFind();
+    }
+  }
+
+  /** Jump to the next search match (wraps around). */
+  findNext(): void {
+    const matches = this.findMatches();
+    if (matches.length === 0) return;
+    const next = (this.findActiveIndex() + 1) % matches.length;
+    this.setActiveSearchMatch(next, true);
+  }
+
+  /** Jump to the previous search match (wraps around). */
+  findPrevious(): void {
+    const matches = this.findMatches();
+    if (matches.length === 0) return;
+    const current = this.findActiveIndex();
+    const prev =
+      current <= 0 ? matches.length - 1 : (current - 1) % matches.length;
+    this.setActiveSearchMatch(prev, true);
+  }
+
+  protected onFindInput(event: Event): void {
+    const value = (event.target as HTMLInputElement).value;
+    this.findQuery.set(value);
+    this.runSearch(true);
+  }
+
+  protected toggleFindCaseSensitive(): void {
+    this.findCaseSensitive.update((v) => !v);
+    this.runSearch(true);
+    this.focusFindInput(false);
+  }
+
+  protected toggleFindWholeWord(): void {
+    this.findWholeWord.update((v) => !v);
+    this.runSearch(true);
+    this.focusFindInput(false);
+  }
+
+  protected toggleFindRegex(): void {
+    this.findRegex.update((v) => !v);
+    this.runSearch(true);
+    this.focusFindInput(false);
+  }
+
+  protected onFindKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.closeFind(true);
+      return;
+    }
+    if (event.key === 'Enter' || event.key === 'F3') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.shiftKey) {
+        this.findPrevious();
+      } else {
+        this.findNext();
+      }
+      return;
+    }
+    if (event.altKey && !event.ctrlKey && !event.metaKey) {
+      const lower = event.key.toLowerCase();
+      if (lower === 'c') {
+        event.preventDefault();
+        this.toggleFindCaseSensitive();
+      } else if (lower === 'w') {
+        event.preventDefault();
+        this.toggleFindWholeWord();
+      } else if (lower === 'r') {
+        event.preventDefault();
+        this.toggleFindRegex();
+      }
+    }
+  }
+
+  private selectedSingleLineText(): string | null {
+    for (const view of [this.mainView, this.leftView]) {
+      if (!view) continue;
+      const sel = view.state.selection.main;
+      if (sel.empty || sel.to - sel.from > 200) continue;
+      const text = view.state.sliceDoc(sel.from, sel.to);
+      if (text && !text.includes('\n') && !text.includes('\r')) {
+        return text;
+      }
+    }
+    return null;
+  }
+
+  private focusFindInput(select = true): void {
+    queueMicrotask(() => {
+      const input = this.findInputRef()?.nativeElement;
+      if (!input) return;
+      input.focus();
+      if (select) {
+        input.select();
+      }
+    });
+  }
+
+  private runSearch(scrollToMatch: boolean): void {
+    if (!this.findOpen()) return;
+    const options = {
+      query: this.findQuery(),
+      caseSensitive: this.findCaseSensitive(),
+      wholeWord: this.findWholeWord(),
+      regex: this.findRegex(),
+    };
+    if (!options.query) {
+      this.findMatches.set([]);
+      this.findCapped.set(false);
+      this.findError.set(null);
+      this.findActiveIndex.set(-1);
+      this.applySearchDecorations();
+      this.refreshOverview();
+      return;
+    }
+
+    const mainRes = this.mainView
+      ? findDocumentMatches(this.mainView.state.doc, 'main', options)
+      : { matches: [], capped: false, error: null };
+    if (mainRes.error) {
+      this.findMatches.set([]);
+      this.findCapped.set(false);
+      this.findError.set(mainRes.error);
+      this.findActiveIndex.set(-1);
+      this.applySearchDecorations();
+      this.refreshOverview();
+      return;
+    }
+
+    const leftRes = this.leftView
+      ? findDocumentMatches(this.leftView.state.doc, 'left', options)
+      : { matches: [], capped: false, error: null };
+
+    const merged = this.leftView
+      ? mergeSplitMatches(leftRes.matches, mainRes.matches)
+      : mainRes.matches;
+
+    this.findError.set(null);
+    this.findMatches.set(merged);
+    this.findCapped.set(mainRes.capped || leftRes.capped);
+
+    if (merged.length === 0) {
+      this.findActiveIndex.set(-1);
+      this.applySearchDecorations();
+      this.refreshOverview();
+      return;
+    }
+
+    const anchor = this.resolveSearchAnchor();
+    const index = pickNearestMatchIndex(
+      merged,
+      anchor.pane,
+      anchor.pos,
+      anchor.line,
+    );
+    this.setActiveSearchMatch(index, scrollToMatch);
+  }
+
+  private resolveSearchAnchor(): {
+    pane: 'main' | 'left';
+    pos: number;
+    line?: number;
+  } {
+    const view = this.mainView;
+    if (!view) return { pane: 'main', pos: 0 };
+    const sel = view.state.selection.main;
+    if (!sel.empty || sel.head > 0) {
+      const line = view.state.doc.lineAt(sel.from).number;
+      return { pane: 'main', pos: sel.from, line };
+    }
+    const scrollTop = view.scrollDOM.scrollTop;
+    if (scrollTop > 0) {
+      const block = view.lineBlockAtHeight(scrollTop);
+      const line = view.state.doc.lineAt(block.from).number;
+      return { pane: 'main', pos: block.from, line };
+    }
+    return { pane: 'main', pos: 0, line: 1 };
+  }
+
+  private setActiveSearchMatch(index: number, scroll: boolean): void {
+    const matches = this.findMatches();
+    if (index < 0 || index >= matches.length) {
+      this.findActiveIndex.set(-1);
+      this.applySearchDecorations();
+      this.refreshOverview();
+      return;
+    }
+    this.findActiveIndex.set(index);
+    this.applySearchDecorations();
+    this.refreshOverview();
+    if (scroll) {
+      const active = matches[index]!;
+      const view =
+        active.pane === 'left' && this.leftView ? this.leftView : this.mainView;
+      if (view) {
+        view.dispatch({
+          effects: EditorView.scrollIntoView(active.from, { y: 'center' }),
+        });
+      }
+    }
+  }
+
+  private applySearchDecorations(): void {
+    const matches = this.findOpen() ? this.findMatches() : [];
+    const activeIndex = this.findActiveIndex();
+    const mainRanges: Range<Decoration>[] = [];
+    const leftRanges: Range<Decoration>[] = [];
+
+    for (let i = 0; i < matches.length; i += 1) {
+      const match = matches[i]!;
+      const deco = i === activeIndex ? searchCurrentMatchDeco : searchMatchDeco;
+      if (match.pane === 'left') {
+        leftRanges.push(deco.range(match.from, match.to));
+      } else {
+        mainRanges.push(deco.range(match.from, match.to));
+      }
+    }
+
+    if (this.mainView) {
+      this.mainView.dispatch({
+        effects: setSearchMatchesEffect.of(Decoration.set(mainRanges, true)),
+      });
+    }
+    if (this.leftView) {
+      this.leftView.dispatch({
+        effects: setSearchMatchesEffect.of(Decoration.set(leftRanges, true)),
+      });
+    }
   }
 
   protected trackPointer(event: PointerEvent): void {
@@ -500,6 +808,9 @@ export class CodeViewer {
     this.applyGrammar();
     this.applyGitGutter();
     this.applyPins();
+    if (this.findOpen()) {
+      this.runSearch(false);
+    }
     this.refreshOverview();
     const restoredScroll = this.initialScrollTop();
     const targetLine = this.line();
@@ -830,6 +1141,15 @@ export class CodeViewer {
     const docRatio = Math.max(0.05, Math.min(1, docBottom / scrollHeight));
     this.overviewDocRatio = docRatio;
 
+    const searchMatches = this.findOpen() ? this.findMatches() : [];
+    const searchLines =
+      searchMatches.length > 0 ? searchMatches.map((m) => m.line) : undefined;
+    const activeSearch =
+      this.findActiveIndex() >= 0
+        ? searchMatches[this.findActiveIndex()]
+        : undefined;
+    const currentSearchLine = activeSearch?.line ?? null;
+
     const segments =
       this.mode() === 'file'
         ? buildFileOverviewSegments(
@@ -838,6 +1158,8 @@ export class CodeViewer {
             this.activeJumpRange,
             view.state.doc.lines,
             docRatio,
+            searchLines,
+            currentSearchLine,
           )
         : this.mainDiffDoc
           ? buildDiffOverviewSegments(
@@ -846,6 +1168,8 @@ export class CodeViewer {
               this.pins(),
               this.activeJumpRange,
               docRatio,
+              searchLines,
+              currentSearchLine,
             )
           : [];
 
@@ -965,6 +1289,9 @@ export class CodeViewer {
       changes: { from: 0, to: view.state.doc.length, insert: text },
     });
     this.applyGitGutter();
+    if (this.findOpen()) {
+      this.runSearch(false);
+    }
     const restoredScroll = this.initialScrollTop();
     const targetLine = this.line();
     if (restoredScroll !== undefined) {
