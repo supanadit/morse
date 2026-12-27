@@ -1,6 +1,6 @@
 import type { GitCommit, GitFileStatus } from '@morse/protocol';
 import { fileIconKind, type FileIconKind } from '@shared/utils/file-tree';
-import { changeKind, type ChangeKind } from './git-status';
+import { changeKind, type ChangeKind } from '@shared/domain/git-status';
 
 export type GraphY = 0 | 0.5 | 1;
 

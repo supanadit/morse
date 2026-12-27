@@ -44,13 +44,7 @@ import {
   PaneResizeDirective,
   type PaneResizeDelta,
 } from '@shared/directives/pane-resize.directive';
-
-export interface OpenSearchMatchEvent {
-  readonly path: string;
-  readonly line: number;
-  readonly column: number;
-  readonly keepOpen: boolean;
-}
+import type { OpenSearchMatchEvent } from '../../models/search.models';
 
 interface StoredFindState {
   query?: string;

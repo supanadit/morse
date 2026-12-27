@@ -6,7 +6,7 @@ import {
   dirStatusByPath,
   formatDirChangeSummary,
   type ChangeKind,
-} from '@features/git/utils/git-status';
+} from '@shared/domain/git-status';
 import { WorkspaceTabsService } from '@features/workspace/services/workspace-tabs.service';
 import { FileExplorer } from './file-explorer';
 

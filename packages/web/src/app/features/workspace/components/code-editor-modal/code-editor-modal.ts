@@ -21,8 +21,8 @@ import {
   normalizeFenceLanguage,
   virtualPathForFence,
   type CodeBlockLanguageOption,
-} from '@features/workspace/utils/code-block-languages';
-import type { ComposerCodeBlock } from '@features/composer/utils/composer-code-blocks';
+} from '@features/editor/utils/code-block-languages';
+import type { ComposerCodeBlock } from '@features/editor/utils/composer-code-blocks';
 import { fileIconKind, type FileIconKind } from '@shared/utils/file-tree';
 import { FileIcon } from '@shared/ui/file-icon/file-icon';
 import {
@@ -30,12 +30,7 @@ import {
   type CodeEditorLoader,
 } from './code-editor-loader';
 import type { CodeEditorCursor } from './code-editor-surface';
-
-export interface CodeEditorApplyEvent {
-  readonly code: string;
-  /** Defined only when the user changed the language selector. */
-  readonly language?: string;
-}
+import type { CodeEditorApplyEvent } from '@features/editor/models/editor.models';
 
 interface EditorSurfaceOutputs {
   readonly codeChange: OutputEmitterRef<string>;

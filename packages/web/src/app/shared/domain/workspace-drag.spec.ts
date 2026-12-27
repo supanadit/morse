@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { CodePinsService } from '@features/workspace/services/code-pins.service';
 import {
   formatPinBlock,
   isCodeRangePin,
@@ -126,29 +125,4 @@ describe('file and directory pins', () => {
     );
   });
 
-  it('deduplicates path pins and isolates them from line-range pinsForFile', () => {
-    const svc = new CodePinsService();
-    const first = svc.addPathPin('s1', '/repo', 'src/a.ts', 'file');
-    const dup = svc.addPathPin('s1', '/repo', 'src/a.ts', 'file');
-    const dir = svc.addPathPin('s1', '/repo', 'src', 'dir');
-    const range = svc.addPin('s1', '/repo', 'src/a.ts', {
-      startLine: 10,
-      endLine: 15,
-      text: 'const x = 1;',
-    });
-
-    expect(dup.id).toBe(first.id);
-    expect(svc.pinsForSession('s1').map((p) => p.id)).toEqual([
-      first.id,
-      dir.id,
-      range.id,
-    ]);
-    // CodeViewer's pinsForFile must only return line-range pins.
-    expect(svc.pinsForFile('s1', '/repo', 'src/a.ts')).toEqual([range]);
-
-    svc.updateNote(dir.id, 'Focus on this folder');
-    expect(svc.formatForPrompt('s1')).toContain(
-      '<attached_pin path="src" kind="dir">\nNote: Focus on this folder\n</attached_pin>',
-    );
-  });
 });

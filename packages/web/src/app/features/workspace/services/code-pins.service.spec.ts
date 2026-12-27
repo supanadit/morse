@@ -29,6 +29,31 @@ describe('CodePinsService', () => {
     expect(service.pinsForSession('s1')[0]?.note).toBeUndefined();
   });
 
+  it('deduplicates path pins and isolates them from line-range pinsForFile', () => {
+    const first = service.addPathPin('s1', '/repo', 'src/a.ts', 'file');
+    const dup = service.addPathPin('s1', '/repo', 'src/a.ts', 'file');
+    const dir = service.addPathPin('s1', '/repo', 'src', 'dir');
+    const range = service.addPin('s1', '/repo', 'src/a.ts', {
+      startLine: 10,
+      endLine: 15,
+      text: 'const x = 1;',
+    });
+
+    expect(dup.id).toBe(first.id);
+    expect(service.pinsForSession('s1').map((p) => p.id)).toEqual([
+      first.id,
+      dir.id,
+      range.id,
+    ]);
+    // CodeViewer's pinsForFile must only return line-range pins.
+    expect(service.pinsForFile('s1', '/repo', 'src/a.ts')).toEqual([range]);
+
+    service.updateNote(dir.id, 'Focus on this folder');
+    expect(service.formatForPrompt('s1')).toContain(
+      '<attached_pin path="src" kind="dir">\nNote: Focus on this folder\n</attached_pin>',
+    );
+  });
+
   it('rekeys draft session pins, formats prompt blocks, and clears a session', () => {
     service.addPin('draft-1', '/repo', 'src/app.ts', {
       startLine: 1,

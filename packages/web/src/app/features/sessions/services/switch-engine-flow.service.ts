@@ -4,7 +4,7 @@ import type {
   SessionHandoffTier,
   SwitchEngineContextMode,
 } from '@morse/protocol';
-import type { SwitchEngineModalState } from '@features/sessions/components/switch-engine-modal/switch-engine-modal';
+import type { SwitchEngineModalState } from '@features/sessions/models/session.models';
 import { extractApiErrorMessage } from '@core/utils/api-error';
 import { SessionApiService } from '@core/api/session-api.service';
 

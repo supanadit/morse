@@ -1,11 +1,5 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
-
-export interface CompactConfirmRequest {
-  readonly instructions?: string;
-  readonly engineName: string;
-  readonly method: 'acp' | 'native' | 'relay';
-  readonly methodLabel: string;
-}
+import type { CompactConfirmRequest } from './compact-confirm-modal.models';
 
 @Component({
   selector: 'app-compact-confirm-modal',

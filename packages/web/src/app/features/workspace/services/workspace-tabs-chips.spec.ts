@@ -4,10 +4,8 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { WorkspaceApiService } from '@core/api/workspace-api.service';
 import { CodePinsService } from './code-pins.service';
-import {
-  WorkspaceTabsService,
-  duplicateBasenames,
-} from './workspace-tabs.service';
+import { WorkspaceTabsService } from './workspace-tabs.service';
+import { duplicateBasenames } from '@shared/domain/workspace-paths';
 
 describe('per-session file chips and pins', () => {
   it('scopes file chips to their owning session and disambiguates duplicate basenames', () => {

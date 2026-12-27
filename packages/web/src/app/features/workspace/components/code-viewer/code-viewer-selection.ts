@@ -1,5 +1,5 @@
 import { Text } from '@codemirror/state';
-import type { CodeRangePin, PinRangeRequest } from '@features/workspace/utils/pin';
+import type { CodeRangePin, PinRangeRequest } from '@shared/domain/pin';
 
 /** Clamp a 1-based line number into `[1, max(1, totalLines)]`. */
 export function clampLine(line: number, totalLines: number): number {

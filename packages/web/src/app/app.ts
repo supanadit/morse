@@ -19,22 +19,16 @@ import type {
   EngineTuiAction,
   HostSurface,
   SessionMessage,
-  SlashCommandOption,
-  SwitchEngineContextMode,
 } from '@morse/protocol';
-import {
-  ChatComposer,
-  type ComposerSubmitEvent,
-  type ModelOption,
-  type PinNoteEditRequest,
-  type PromptTemplateInvokeEvent,
-} from '@features/composer/components/chat-composer/chat-composer';
+import { ChatComposer } from '@features/composer/components/chat-composer/chat-composer';
+import type {
+  ComposerSubmitEvent,
+  PromptTemplateInvokeEvent,
+} from '@features/composer/models/composer.models';
 import { CodeEditorModal } from '@features/workspace/components/code-editor-modal/code-editor-modal';
 import { CommandPalette } from '@shared/ui/command-palette/command-palette';
-import {
-  FindInFilesModal,
-  type OpenSearchMatchEvent,
-} from '@features/search/components/find-in-files-modal/find-in-files-modal';
+import { FindInFilesModal } from '@features/search/components/find-in-files-modal/find-in-files-modal';
+import type { OpenSearchMatchEvent } from '@features/search/models/search.models';
 import { FileExplorer } from '@features/workspace/components/file-explorer/file-explorer';
 import { FilePreview } from '@features/workspace/components/file-preview/file-preview';
 import {
@@ -50,27 +44,21 @@ import {
 import { TuiModal } from '@features/terminal/components/tui-modal/tui-modal';
 import { TerminalDrawer } from '@features/terminal/components/terminal-drawer/terminal-drawer';
 import { TerminalWorkbenchService } from '@features/terminal/services/terminal-workbench.service';
-import {
-  InteractionCard,
-  type InteractionSubmitEvent,
-} from '@features/transcript/components/interaction-card/interaction-card';
-import {
-  ProjectPicker,
-} from '@features/sessions/components/project-picker/project-picker';
+import { InteractionCard } from '@features/transcript/components/interaction-card/interaction-card';
+import type { InteractionSubmitEvent } from '@shared/domain/session-ui-events';
+import { ProjectPicker } from '@features/sessions/components/project-picker/project-picker';
 import { SessionSidebar } from '@features/sessions/components/session-sidebar/session-sidebar';
-import {
-  SessionTabs,
-  type SessionFileChipItem,
-  type SessionTabItem,
-  type TabReorderEvent,
-} from '@features/sessions/components/session-tabs/session-tabs';
-import {
-  TranscriptView,
-  type TranscriptFileOpenEvent,
-} from '@features/transcript/components/transcript-view/transcript-view';
+import { SessionTabs } from '@features/sessions/components/session-tabs/session-tabs';
+import type {
+  SessionFileChipItem,
+  SessionTabItem,
+  TabReorderEvent,
+} from '@features/sessions/models/session.models';
+import { TranscriptView } from '@features/transcript/components/transcript-view/transcript-view';
+import type { TranscriptFileOpenEvent } from '@features/transcript/models/transcript.models';
 import { NotificationToast } from '@shared/ui/notification-toast/notification-toast';
 import { NotificationService } from '@core/notifications/notification.service';
-import { CodeBlockModalService } from '@features/workspace/services/code-block-modal.service';
+import { CodeBlockModalService } from '@features/editor/services/code-block-modal.service';
 import { CodePinsService } from '@features/workspace/services/code-pins.service';
 import { ComposerStateService } from '@features/composer/services/composer-state.service';
 import { EngineCatalogService } from '@features/sessions/services/engine-catalog.service';
@@ -83,13 +71,13 @@ import {
   SessionTabsService,
   type DraftTabMeta,
 } from '@features/sessions/services/session-tabs.service';
+import { WorkspaceTabsService } from '@features/workspace/services/workspace-tabs.service';
 import {
-  WorkspaceTabsService,
   duplicateBasenames,
   isFileTabId,
   isMentionTabId,
   relativePathWithinWorkspace,
-} from '@features/workspace/services/workspace-tabs.service';
+} from '@shared/domain/workspace-paths';
 import { ShortcutService } from '@core/shortcuts/shortcut.service';
 import { ShortcutKeys } from '@core/shortcuts/shortcut-keys';
 import {
@@ -99,13 +87,10 @@ import {
   type ShortcutGroup,
 } from '@core/shortcuts/shortcuts.catalog';
 import { VsCodeBridgeService } from '@core/host/vscode-bridge.service';
-import {
-  ActivityRail,
-  type ActivityRailItem,
-} from '@shared/ui/activity-rail/activity-rail';
+import { ActivityRail } from '@shared/ui/activity-rail/activity-rail';
+import type { ActivityRailItem } from '@shared/ui/activity-rail/activity-rail.models';
 import {
   WorkbenchLayoutService,
-  type GitDrawerTab,
   type LeftRailView,
 } from '@core/layout/workbench-layout.service';
 import { WorkbenchUiStateService } from '@core/state/workbench-ui-state.service';
@@ -113,9 +98,10 @@ import {
   MESSAGE_PAGE_SIZE,
   PENDING_SESSION_PREFIX,
   SessionStore,
+  type SessionUiIntent,
 } from '@features/sessions/services/session.store';
-import { extractApiErrorMessage } from '@core/utils/api-error';
-import { type ParsedPinChip } from '@features/transcript/utils/attached-files';
+import { SessionMessageActionsService } from '@features/sessions/services/session-message-actions.service';
+import { type ParsedPinChip } from '@shared/domain/attached-files';
 import {
   formatCompactTokenCount,
   type PaletteItem,
@@ -126,25 +112,21 @@ import {
   pinRangeLabel,
   selectionToPinRequest,
   type CodePin,
-} from '@features/workspace/utils/pin';
+} from '@shared/domain/pin';
 import {
-  hasWorkspaceDragItem,
   resolveWorkspaceRelativePath,
   type WorkspaceDragItem,
-} from '@features/workspace/utils/workspace-drag';
+} from '@shared/domain/workspace-drag';
 import { PinDetailModal } from '@features/transcript/components/pin-detail-modal/pin-detail-modal';
 import { CompactConfirmModal } from '@shared/ui/compact-confirm-modal/compact-confirm-modal';
 import { ImageLightboxModal } from '@shared/ui/image-lightbox-modal/image-lightbox-modal';
-import {
-  ShortcutsHelpModal,
-  type ShortcutHelpGroup,
-  type ShortcutHelpRow,
-} from '@shared/ui/shortcuts-help-modal/shortcuts-help-modal';
+import { ShortcutsHelpModal } from '@shared/ui/shortcuts-help-modal/shortcuts-help-modal';
+import type {
+  ShortcutHelpGroup,
+  ShortcutHelpRow,
+} from '@shared/ui/shortcuts-help-modal/shortcuts-help-modal.models';
 import { SwitchEngineModal } from '@features/sessions/components/switch-engine-modal/switch-engine-modal';
-import {
-  PromptArgsModal,
-  type PendingPromptTemplateRequest,
-} from '@features/prompts/components/prompt-args-modal/prompt-args-modal';
+import { PromptArgsModal } from '@features/prompts/components/prompt-args-modal/prompt-args-modal';
 import { PromptEditor } from '@features/prompts/components/prompt-editor/prompt-editor';
 import { PromptInspector } from '@features/prompts/components/prompt-inspector/prompt-inspector';
 import { PromptSidebar } from '@features/prompts/components/prompt-sidebar/prompt-sidebar';
@@ -156,13 +138,14 @@ import { PromptTemplatesService } from '@features/prompts/services/prompt-templa
 import type { PromptTemplate, WorkbenchUiState } from '@morse/protocol';
 import { UsagePanel } from '@features/sessions/components/usage-panel/usage-panel';
 import { SwitchEngineFlowService } from '@features/sessions/services/switch-engine-flow.service';
-import { TranscriptScrollService } from '@features/transcript/services/transcript-scroll.service';
+import { TranscriptScrollService } from '@shared/services/transcript-scroll/transcript-scroll.service';
+import { WorkbenchPersistenceService } from './workbench-persistence.service';
+import { WorkbenchViewModelService } from './workbench-view-model.service';
+import { WorkbenchEngineController } from './workbench-engine.controller';
+import { WorkbenchLayoutController } from './workbench-layout.controller';
 import { WorkbenchOverlayService } from './workbench-overlay.service';
 import { buildPaletteItems } from '@shared/utils/command-palette-items';
-import {
-  PaneResizeDirective,
-  type PaneResizeDelta,
-} from '@shared/directives/pane-resize.directive';
+import { PaneResizeDirective } from '@shared/directives/pane-resize.directive';
 
 export type OpenTab = SessionTabItem;
 
@@ -209,6 +192,7 @@ export type OpenTab = SessionTabItem;
 })
 export class App implements OnInit, OnDestroy {
   private readonly sessionStore = inject(SessionStore);
+  private readonly sessionMessageActions = inject(SessionMessageActionsService);
   private readonly engineCatalog = inject(EngineCatalogService);
   private readonly terminalApi = inject(TerminalApiService);
   protected readonly terminalWorkbench = inject(TerminalWorkbenchService);
@@ -226,7 +210,11 @@ export class App implements OnInit, OnDestroy {
   protected readonly gitRepos = inject(GitReposService);
   private readonly composerState = inject(ComposerStateService);
   private readonly transcriptScroll = inject(TranscriptScrollService);
-  private readonly overlays = inject(WorkbenchOverlayService);
+  protected readonly overlays = inject(WorkbenchOverlayService);
+  private readonly viewModel = inject(WorkbenchViewModelService);
+  private readonly persistence = inject(WorkbenchPersistenceService);
+  protected readonly layoutController = inject(WorkbenchLayoutController);
+  protected readonly engineController = inject(WorkbenchEngineController);
   private readonly promptTemplatesStore = inject(PromptTemplatesService);
   private readonly promptTabs = inject(PromptTabsService);
   private readonly uiState = inject(WorkbenchUiStateService);
@@ -246,32 +234,6 @@ export class App implements OnInit, OnDestroy {
   protected readonly transcriptBottomPad = signal(216);
 
   constructor() {
-    this.sessionStore.configure({
-      saveScroll: (sessionId) => this.saveTranscriptScroll(sessionId),
-      restoreScroll: (sessionId) => this.restoreTranscriptScroll(sessionId),
-      scrollToBottom: (force) => this.scrollTranscriptToBottom(force),
-      isUserScrolledAway: () => this.transcriptScroll.isUserScrolledAway,
-      cancelEdit: () => this.cancelEditUserMessage(),
-      onDeleteScrollPosition: (sessionId) =>
-        this.transcriptScroll.deletePosition(sessionId),
-      onCloseSidebarDrawer: () => {
-        if (this.useSidebarDrawer()) {
-          this.sidebarOpen.set(false);
-        }
-      },
-      onCloseTab: (id) => this.onCloseTab(id),
-      onSelectTabFallback: (id) => this.onSelectTab(id),
-      onClearActiveView: () => this.clearActiveView(),
-      onNewSessionFallback: () => this.onNewSession(),
-      onSeedDraft: (text, attachments, sessionId) =>
-        this.composerRef()?.seedDraft(text, attachments, sessionId),
-      getContextSessionId: () => this.contextSessionId(),
-      getActiveEngineCapabilities: () => this.activeEngineCapabilities(),
-      getModes: () => this.modes(),
-      getThinkingLevels: () => this.thinkingLevels(),
-      getComposerCommands: () => this.composerCommands(),
-    });
-
     inject(ShortcutKeys).setModalState({
       modalOpen: () => this.anyModalOpen(),
       shortcutsOpen: () => this.keysModalOpen(),
@@ -281,20 +243,20 @@ export class App implements OnInit, OnDestroy {
     const unbind = [
       this.shortcuts.bind('command.palette', () =>
         this.paletteOpen()
-          ? this.closeCommandPalette()
-          : this.openCommandPalette(),
+          ? this.overlays.closeCommandPalette()
+          : this.overlays.openCommandPalette(),
       ),
       this.shortcuts.bind(
         'find.inFiles',
         () =>
           this.findInFilesOpen()
-            ? this.closeFindInFiles()
+            ? this.overlays.closeFindInFiles()
             : this.openFindInFiles(),
         () => this.showWebChrome() && Boolean(this.activeWorkspaceCwd()),
       ),
       this.shortcuts.bind(
         'terminal.toggle',
-        () => this.toggleTerminal(),
+        () => this.layoutController.toggleTerminal(),
         () => this.showWebChrome() && this.terminalAvailable(),
       ),
       this.shortcuts.bind('session.new', () => this.openProjectPicker()),
@@ -321,7 +283,9 @@ export class App implements OnInit, OnDestroy {
         () => this.activeSession() !== null,
       ),
       this.shortcuts.bind('help.shortcuts', () =>
-        this.keysModalOpen() ? this.closeKeysModal() : this.openKeysModal(),
+        this.keysModalOpen()
+          ? this.overlays.closeKeysModal()
+          : this.overlays.openKeysModal(),
       ),
     ];
     inject(DestroyRef).onDestroy(() => {
@@ -373,7 +337,7 @@ export class App implements OnInit, OnDestroy {
       if (this.tuiActionsByEngine().has(engineId)) {
         return;
       }
-      void this.loadEngineTuiActions(engineId);
+      void this.engineController.loadEngineTuiActions(engineId);
     });
 
     effect(() => {
@@ -448,31 +412,7 @@ export class App implements OnInit, OnDestroy {
     // per-tab state to the server (`~/.morse/ui-state.json`).
     effect(() => {
       if (!this.uiState.ready() || this.isEmbeddedTab()) return;
-      const openTabIds = this.openTabIds().filter(
-        (id) => !isMentionTabId(id),
-      );
-      const rawActive = this.activeTabId();
-      const snapshot: WorkbenchUiState = {
-        version: 1,
-        openTabIds,
-        activeTabId: rawActive,
-        draftTabs: this.draftTabs(),
-        promptTabs: this.promptTabs.tabs(),
-        fileTabs: this.workspaceTabs.serializeTabs(),
-        activeRailView: this.layout.activeRailView(),
-        sidebarOpen: this.layout.sidebarOpen(),
-        sidebarWidth: this.layout.sidebarWidth(),
-        rightPanel: this.layout.rightPanel(),
-        rightPanelWidth: this.layout.rightPanelWidth(),
-        gitLogOpen: this.layout.gitLogOpen(),
-        gitDrawerTab: this.layout.gitDrawerTab(),
-        gitLogHeight: this.layout.gitLogHeight(),
-        terminalOpen: this.layout.terminalOpen(),
-        terminalHeight: this.layout.terminalHeight(),
-        activeTerminalId: this.terminalWorkbench.activeTerminalId(),
-        tabStates: this.uiState.tabStates(),
-      };
-      untracked(() => this.uiState.scheduleSave(snapshot));
+      this.persistence.scheduleUiStateSave();
     });
 
     effect(() => {
@@ -495,6 +435,17 @@ export class App implements OnInit, OnDestroy {
         return;
       }
       this.vscode.notifyActiveSession(active.id, active.title);
+    });
+
+    effect(() => {
+      const intents = this.sessionStore.uiIntents();
+      if (intents.length === 0) return;
+      untracked(() => {
+        this.sessionStore.consumeUiIntents();
+        for (const intent of intents) {
+          this.handleSessionUiIntent(intent);
+        }
+      });
     });
   }
 
@@ -535,45 +486,8 @@ export class App implements OnInit, OnDestroy {
   private readonly activeSessionEngineId = computed(
     () => this.activeSession()?.engineId,
   );
-  private readonly activeSessionModels = computed(
-    () => this.activeSession()?.models,
-  );
-  private readonly activeSessionModes = computed(
-    () => this.activeSession()?.modes,
-  );
-  private readonly activeSessionThinkingLevels = computed(
-    () => this.activeSession()?.thinkingLevels,
-  );
-  private readonly activeSessionCommands = computed(
-    () => this.activeSession()?.commands,
-  );
-  private readonly activeSessionTabMeta = computed(
-    () => {
-      const active = this.activeSession();
-      return active
-        ? { id: active.id, title: active.title, engineId: active.engineId }
-        : null;
-    },
-    {
-      equal: (a, b) =>
-        a === b ||
-        (a !== null &&
-          b !== null &&
-          a.id === b.id &&
-          a.title === b.title &&
-          a.engineId === b.engineId),
-    },
-  );
-
-  protected readonly activeWorkspaceCwd = computed(
-    () => this.activeSessionCwd() || this.selectedCwd() || undefined,
-  );
-  protected readonly hasWorkspaceContext = computed(
-    () =>
-      this.openTabs().length > 0 ||
-      this.activeFileTab() !== undefined ||
-      this.activeSessionId() !== null,
-  );
+  protected readonly activeWorkspaceCwd = this.viewModel.activeWorkspaceCwd;
+  protected readonly hasWorkspaceContext = this.viewModel.hasWorkspaceContext;
   protected readonly showRightPanel = computed(() => {
     const panel = this.rightPanel();
     if (!panel) return false;
@@ -594,21 +508,8 @@ export class App implements OnInit, OnDestroy {
     if (fromStatus !== undefined) return fromStatus;
     return this.gitRepos.totalChangedCount();
   });
-  protected readonly activeFileTab = computed(() => {
-    const id = this.activeTabId();
-    return isFileTabId(id) ? this.workspaceTabs.getTab(id) : undefined;
-  });
-  protected readonly contextSessionId = computed<string | undefined>(() => {
-    const fileTab = this.activeFileTab();
-    if (fileTab?.mention && fileTab.sessionId) {
-      return fileTab.sessionId;
-    }
-    const tabId = this.activeTabId();
-    if (tabId && !isFileTabId(tabId)) {
-      return tabId;
-    }
-    return this.activeSession()?.id;
-  });
+  protected readonly activeFileTab = this.viewModel.activeFileTab;
+  protected readonly contextSessionId = this.sessionStore.contextSessionId;
   protected readonly activeParentTabId = computed<string | null>(() => {
     const fileTab = this.activeFileTab();
     return fileTab?.mention && fileTab.sessionId ? fileTab.sessionId : null;
@@ -719,119 +620,10 @@ export class App implements OnInit, OnDestroy {
     () => this.engines().filter((e) => e.available).length,
   );
 
-  protected readonly openTabs = computed<OpenTab[]>(() => {
-    const byId = new Map(this.sessions().map((s) => [s.id, s]));
-    const active = this.activeSessionTabMeta();
-    const drafts = this.draftTabs();
-    return this.openTabIds()
-      .map((id): OpenTab | null => {
-        if (isPromptTabId(id)) {
-          const promptTab = this.promptTabs.getTab(id);
-          if (!promptTab) {
-            return null;
-          }
-          return {
-            id,
-            title: promptTab.title,
-            engineId: 'prompt',
-            streaming: false,
-            isPrompt: true,
-            dirty: promptTab.draft.dirty,
-            tooltip: promptTab.draft.dirty
-              ? `${promptTab.tooltip} (unsaved)`
-              : promptTab.tooltip,
-          };
-        }
-        if (isFileTabId(id)) {
-          const fileTab = this.workspaceTabs.getTab(id);
-          if (!fileTab) {
-            return null;
-          }
-          return {
-            id,
-            title: fileTab.title,
-            engineId: fileTab.language,
-            streaming: false,
-            isFile: true,
-            tooltip: fileTab.path,
-          };
-        }
-        if (id.startsWith(DRAFT_TAB_PREFIX)) {
-          if (active && active.id === id) {
-            return {
-              id,
-              title: active.title,
-              engineId: active.engineId,
-              streaming: this.streaming(),
-            };
-          }
-          const meta = drafts[id];
-          return {
-            id,
-            title: 'New session',
-            engineId: meta?.engineId ?? '',
-            streaming: false,
-            isDraft: true,
-          };
-        }
-        if (active && active.id === id) {
-          return {
-            id,
-            title: active.title,
-            engineId: active.engineId,
-            streaming: this.streaming(),
-          };
-        }
-        const summary = byId.get(id);
-        if (!summary) {
-          return null;
-        }
-        return {
-          id,
-          title: summary.title,
-          engineId: summary.engineId,
-          streaming: Boolean(summary.streaming),
-        };
-      })
-      .filter((tab): tab is OpenTab => tab !== null);
-  });
+  protected readonly openTabs = this.viewModel.openTabs;
 
-  protected readonly models = computed<ModelOption[]>(() => {
-    const activeModels = this.activeSessionModels();
-    if (activeModels?.length) {
-      return activeModels.map((m) => ({
-        id: m.id,
-        label: m.name,
-        provider: m.provider,
-        description: m.description,
-        contextWindow: m.contextWindow,
-        outputLimit: m.outputLimit,
-        capabilities: m.capabilities,
-      }));
-    }
-    const targetEngine = this.activeSessionEngineId() ?? this.selectedEngineId();
-    if (
-      this.engineCatalog.engineCatalogForId() === targetEngine &&
-      this.engineModels().length
-    ) {
-      return this.engineModels();
-    }
-    if (this.loadingModels() || this.loadingEngines()) {
-      return [];
-    }
-    return [{ id: 'default', label: 'Default model' }];
-  });
-  protected readonly composerCommands = computed<SlashCommandOption[]>(() => {
-    const activeCommands = this.activeSessionCommands();
-    if (activeCommands?.length) {
-      return activeCommands;
-    }
-    const targetEngine = this.activeSessionEngineId() ?? this.selectedEngineId();
-    if (this.engineCatalog.engineCatalogForId() === targetEngine) {
-      return this.engineCommands();
-    }
-    return [];
-  });
+  protected readonly models = this.viewModel.models;
+  protected readonly composerCommands = this.sessionStore.composerCommands;
   protected readonly initializing = signal(true);
   protected readonly initStatus = signal('Starting Morse...');
   protected readonly previewingImage = this.overlays.previewingImage;
@@ -871,9 +663,6 @@ export class App implements OnInit, OnDestroy {
   protected readonly pendingPromptTemplate = this.overlays.pendingPromptTemplate;
   protected readonly promptTemplates = this.promptTemplatesStore.effectiveTemplates;
   protected readonly switchEngineModal = this.switchEngineFlow.modal;
-  protected readonly availableSwitchEngines = computed(() =>
-    this.engines().filter((e) => e.available),
-  );
   protected readonly paletteOpen = this.overlays.paletteOpen;
   protected readonly paletteInitialQuery = this.overlays.paletteInitialQuery;
   protected readonly findInFilesOpen = this.overlays.findInFilesOpen;
@@ -897,31 +686,9 @@ export class App implements OnInit, OnDestroy {
   protected readonly keysModalOpen = this.overlays.keysModalOpen;
   protected readonly projectPickerOpen = this.overlays.projectPickerOpen;
 
-  protected readonly modes = computed<ModelOption[]>(() => {
-    const activeModes = this.activeSessionModes();
-    if (activeModes?.length) {
-      return activeModes.map((m) => ({
-        id: m.id,
-        label: m.name,
-        description: m.description,
-      }));
-    }
-    const targetEngine = this.activeSessionEngineId() ?? this.selectedEngineId();
-    return this.engineCatalog.engineCatalogForId() === targetEngine
-      ? this.engineModes()
-      : [];
-  });
+  protected readonly modes = this.sessionStore.composerModes;
 
-  protected readonly thinkingLevels = computed<ModelOption[]>(() => {
-    const activeThinking = this.activeSessionThinkingLevels();
-    if (activeThinking?.length) {
-      return activeThinking.map((t) => ({ id: t.id, label: t.name }));
-    }
-    const targetEngine = this.activeSessionEngineId() ?? this.selectedEngineId();
-    return this.engineCatalog.engineCatalogForId() === targetEngine
-      ? this.engineThinkingLevels()
-      : [];
-  });
+  protected readonly thinkingLevels = this.sessionStore.composerThinkingLevels;
 
   protected readonly activeEngineId = computed<string | null>(
     () => this.activeSessionEngineId() ?? this.selectedEngineId(),
@@ -956,11 +723,8 @@ export class App implements OnInit, OnDestroy {
     return this.engines().find((e) => e.id === id)?.name ?? id;
   });
 
-  protected readonly activeEngineCapabilities = computed(() => {
-    const id = this.activeEngineId();
-    if (!id) return undefined;
-    return this.engines().find((e) => e.id === id)?.capabilities;
-  });
+  protected readonly activeEngineCapabilities =
+    this.sessionStore.activeEngineCapabilities;
 
   protected readonly activeEngineQuota = computed<EngineQuota | null>(() => {
     const id = this.activeEngineId();
@@ -1018,7 +782,7 @@ export class App implements OnInit, OnDestroy {
     }
     if (this.useSidebarDrawer() && this.sidebarOpen()) {
       event.preventDefault();
-      this.closeSidebarDrawer();
+      this.layoutController.closeSidebarDrawer();
     }
   }
 
@@ -1051,25 +815,25 @@ export class App implements OnInit, OnDestroy {
       shortcutAvailability: this.shortcuts.available(),
       runShortcut: (id) => this.shortcuts.run(id),
       tuiActions: this.activeTuiActions(),
-      openTuiAction: (action) => this.openTuiAction(action),
+      openTuiAction: (action) => this.engineController.openTuiAction(action),
       isEmbeddedTab: this.isEmbeddedTab(),
       sidebarOpen: this.sidebarOpen(),
       toggleSidebar: () => this.toggleSidebar(),
       showWebChrome: this.showWebChrome(),
       hasWorkspaceContext: this.hasWorkspaceContext(),
       usagePanelOpen: this.usagePanelOpen(),
-      toggleUsagePanel: () => this.toggleUsagePanel(),
+      toggleUsagePanel: () => this.layoutController.toggleUsagePanel(),
       filesPanelOpen: this.filesPanelOpen(),
-      toggleFilesPanel: () => this.toggleFilesPanel(),
+      toggleFilesPanel: () => this.layoutController.toggleFilesPanel(),
       gitPanelOpen: this.gitPanelOpen(),
-      toggleGitPanel: () => this.toggleGitPanel(),
+      toggleGitPanel: () => this.layoutController.toggleGitPanel(),
       gitLogOpen: this.gitLogOpen(),
-      toggleGitLog: () => this.toggleGitLog(),
-      openGitWorktrees: () => this.openGitDrawerTab('worktrees'),
+      toggleGitLog: () => this.layoutController.toggleGitLog(),
+      openGitWorktrees: () => this.layoutController.openGitDrawerTab('worktrees'),
       terminalAvailable: this.terminalAvailable(),
       terminalOpen: this.terminalOpen(),
-      toggleTerminal: () => this.toggleTerminal(),
-      newTerminal: () => this.openNewTerminal(),
+      toggleTerminal: () => this.layoutController.toggleTerminal(),
+      newTerminal: () => this.layoutController.openNewTerminal(),
       openPromptManager: () => this.openPromptManager(),
       reconciling: this.reconciling(),
       reconcileSessions: () => void this.onReconcileSessions(),
@@ -1100,13 +864,13 @@ export class App implements OnInit, OnDestroy {
       controlsReady: !this.composerDisabled() && !this.loadingModels(),
       models: this.models(),
       selectedModel: this.selectedModel(),
-      selectModel: (id) => void this.onModelChange(id),
+      selectModel: (id) => void this.engineController.onModelChange(id),
       modes: this.modes(),
       selectedMode: this.selectedMode(),
-      selectMode: (id) => void this.onModeChange(id),
+      selectMode: (id) => void this.engineController.onModeChange(id),
       thinkingLevels: this.thinkingLevels(),
       selectedThinking: this.selectedThinking(),
-      selectThinking: (id) => void this.onThinkingChange(id),
+      selectThinking: (id) => void this.engineController.onThinkingChange(id),
     });
   });
 
@@ -1228,7 +992,7 @@ export class App implements OnInit, OnDestroy {
       if (pinnedSessionId) {
         await this.onSelectSession(pinnedSessionId, true);
       } else {
-        const persisted = await this.uiState.load();
+        const persisted = await this.persistence.load();
         await this.restorePersistedTabs(persisted);
         if (this.showWebChrome()) {
           await this.terminalWorkbench.load(persisted?.activeTerminalId);
@@ -1262,49 +1026,11 @@ export class App implements OnInit, OnDestroy {
     this.layout.toggleSidebar();
   }
 
-  protected toggleUsagePanel(): void {
-    this.layout.toggleRightPanel('usage');
-  }
-
   protected onUsageSelectEngine(engineId: string): void {
     if (this.useRightPanelDrawer()) {
-      this.closeRightPanel();
+      this.layoutController.closeRightPanel();
     }
-    this.onSelectEngine(engineId);
-  }
-
-  protected toggleFilesPanel(): void {
-    if (!this.showWebChrome() || !this.hasWorkspaceContext()) return;
-    const next = this.layout.toggleRightPanel('files');
-    const cwd = this.activeWorkspaceCwd();
-    if (next === 'files' && cwd) {
-      void this.workspaceTabs.refreshFilesIndex(cwd);
-    }
-  }
-
-  protected toggleGitPanel(): void {
-    if (!this.showWebChrome() || !this.hasWorkspaceContext()) return;
-    this.layout.toggleRightPanel('git');
-  }
-
-  protected closeRightPanel(): void {
-    this.layout.closeRightPanel();
-  }
-
-  protected onRightPanelDragStart(event: DragEvent): void {
-    if (!this.useRightPanelDrawer()) return;
-    if (!hasWorkspaceDragItem(event.dataTransfer)) return;
-    this.rightPanelDrawerDragging.set(true);
-  }
-
-  protected onRightPanelDragEnd(): void {
-    if (!this.rightPanelDrawerDragging()) return;
-    this.rightPanelDrawerDragging.set(false);
-    this.closeRightPanel();
-  }
-
-  protected closeSidebarDrawer(): void {
-    this.layout.closeSidebarDrawer();
+    this.engineController.onSelectEngine(engineId);
   }
 
   protected openActiveSessionInTab(): void {
@@ -1317,98 +1043,6 @@ export class App implements OnInit, OnDestroy {
       return;
     }
     this.vscode.requestOpenSessionInTab(active.id, active.title);
-  }
-
-  protected onSidebarResizeStart(event: PointerEvent): void {
-    event.preventDefault();
-    this.layout.startSidebarResize(event.clientX);
-  }
-
-  protected resetSidebarWidth(): void {
-    this.layout.resetSidebarWidth();
-  }
-
-  protected onRightPanelResizeStart(event: PointerEvent): void {
-    event.preventDefault();
-    this.layout.startRightPanelResize(event.clientX);
-  }
-
-  protected resetRightPanelWidth(): void {
-    this.layout.resetRightPanelWidth();
-  }
-
-  protected toggleGitLog(): void {
-    if (!this.showWebChrome() || !this.hasWorkspaceContext()) return;
-    this.layout.toggleGitLog();
-  }
-
-  protected setGitDrawerTab(tab: GitDrawerTab): void {
-    this.layout.setGitDrawerTab(tab);
-  }
-
-  protected openGitDrawerTab(tab: GitDrawerTab): void {
-    if (!this.showWebChrome() || !this.hasWorkspaceContext()) return;
-    this.layout.openGitDrawerTab(tab);
-  }
-
-  protected closeGitLog(): void {
-    this.layout.closeGitLog();
-  }
-
-  protected toggleGitLogMaximized(): void {
-    this.layout.toggleGitLogMaximized();
-  }
-
-  protected onGitLogResizeStart(event: PointerEvent): void {
-    if (this.gitLogMaximized()) return;
-    event.preventDefault();
-    this.layout.startGitLogResize(event.clientY);
-  }
-
-  protected resetGitLogHeight(): void {
-    this.layout.resetGitLogHeight();
-  }
-
-  protected toggleTerminal(): void {
-    if (!this.showWebChrome() || !this.terminalAvailable()) return;
-    const opened = this.layout.toggleTerminal();
-    if (opened) {
-      void this.terminalWorkbench.ensureAtLeastOne(this.activeWorkspaceCwd());
-    }
-  }
-
-  protected openNewTerminal(): void {
-    if (!this.showWebChrome() || !this.terminalAvailable()) return;
-    this.layout.openTerminal();
-    void this.terminalWorkbench.createTerminal({
-      cwd: this.activeWorkspaceCwd(),
-    });
-  }
-
-  protected closeTerminalDrawer(): void {
-    this.layout.closeTerminal();
-  }
-
-  protected toggleTerminalMaximized(): void {
-    this.layout.toggleTerminalMaximized();
-  }
-
-  protected onTerminalResizeStart(event: PointerEvent): void {
-    if (this.terminalMaximized()) return;
-    event.preventDefault();
-    this.layout.startTerminalResize(event.clientY);
-  }
-
-  protected resetTerminalHeight(): void {
-    this.layout.resetTerminalHeight();
-  }
-
-  protected onSidebarResizeMove(delta: PaneResizeDelta): void {
-    this.layout.handlePointerMove(delta.clientX, delta.clientY);
-  }
-
-  protected onSidebarResizeEnd(): void {
-    this.layout.handlePointerUp();
   }
 
   protected focusSearch(): void {
@@ -1631,116 +1265,6 @@ export class App implements OnInit, OnDestroy {
     this.onNewSession(path);
   }
 
-  protected onSelectEngine(engineId: string): void {
-    const active = this.activeSession();
-    if (
-      active &&
-      !active.id.startsWith(DRAFT_TAB_PREFIX) &&
-      !active.id.startsWith(PENDING_SESSION_PREFIX)
-    ) {
-      if (engineId === active.engineId) {
-        return;
-      }
-      this.openSwitchEngineModal(engineId);
-      return;
-    }
-
-    this.selectedEngineId.set(engineId);
-    this.selectedMode.set(undefined);
-    this.selectedThinking.set(undefined);
-    this.errorMessage.set(null);
-    const activeTab = this.activeTabId();
-    if (activeTab?.startsWith(DRAFT_TAB_PREFIX)) {
-      const current = this.draftTabs();
-      this.setDraftTabs({
-        ...current,
-        [activeTab]: { ...current[activeTab], engineId },
-      });
-      this.composerState.replaceControls(activeTab, { engineId });
-    } else if (!this.activeSession()) {
-      this.composerState.replaceControls(undefined, { engineId });
-    }
-    void this.sessionStore.loadEngineModels(engineId);
-  }
-
-  protected onSwitchEngineRequest(targetEngineId?: string): void {
-    const active = this.activeSession();
-    if (
-      !active ||
-      active.id.startsWith(DRAFT_TAB_PREFIX) ||
-      active.id.startsWith(PENDING_SESSION_PREFIX)
-    ) {
-      if (targetEngineId) {
-        this.onSelectEngine(targetEngineId);
-        return;
-      }
-      this.errorMessage.set(
-        'Start a conversation first, or use the engine dropdown in the composer.',
-      );
-      return;
-    }
-
-    const available = this.availableSwitchEngines();
-    const fallbackTarget =
-      available.find((e) => e.id !== active.engineId)?.id ?? available[0]?.id;
-    const resolvedTarget = targetEngineId || fallbackTarget;
-    if (!resolvedTarget) {
-      this.errorMessage.set('No available target engine found.');
-      return;
-    }
-    this.openSwitchEngineModal(resolvedTarget);
-  }
-
-  protected openSwitchEngineModal(targetEngineId: string): void {
-    const active = this.activeSession();
-    if (!active) return;
-    if (active.subagent) {
-      this.errorMessage.set('Subagent sessions are read-only.');
-      return;
-    }
-    if (this.streaming()) {
-      this.errorMessage.set(
-        'Wait for the current response to finish before switching engines.',
-      );
-      return;
-    }
-    this.errorMessage.set(null);
-    this.switchEngineFlow.open(active.id, active.engineId, targetEngineId);
-  }
-
-  protected closeSwitchEngineModal(): void {
-    this.switchEngineFlow.close();
-  }
-
-  protected onSwitchContextModeSelect(mode: SwitchEngineContextMode): void {
-    this.switchEngineFlow.setContextMode(mode);
-  }
-
-  protected onSwitchInstructionsChange(value: string): void {
-    this.switchEngineFlow.setInstructions(value);
-  }
-
-  protected onSwitchSummaryDraftChange(value: string): void {
-    this.switchEngineFlow.setSummaryDraft(value);
-  }
-
-  protected runPrepareSwitchEngine(): Promise<void> {
-    return this.switchEngineFlow.prepare();
-  }
-
-  protected confirmSwitchEngine(): Promise<void> {
-    return this.switchEngineFlow.confirm((session) => {
-      this.activeSession.set(session);
-      this.selectedEngineId.set(session.engineId);
-      this.selectedModel.set(session.currentModelId ?? 'default');
-      this.selectedMode.set(session.currentModeId);
-      this.selectedThinking.set(session.currentThinkingLevel);
-      this.sessionStore.upsertSessionSummary(session);
-      void this.sessionStore.loadEngineModels(session.engineId);
-      this.scrollTranscriptToBottom();
-    });
-  }
-
   protected onReconcileSessions(): Promise<void> {
     return this.sessionStore.reconcileSessions();
   }
@@ -1753,6 +1277,10 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected onSelectSession(id: string, force = false): Promise<void> {
+    const prevSessionId = this.activeSession()?.id;
+    if (prevSessionId && prevSessionId !== id) {
+      this.saveTranscriptScroll(prevSessionId);
+    }
     return this.sessionStore.selectSession(id, force);
   }
 
@@ -1820,34 +1348,6 @@ export class App implements OnInit, OnDestroy {
     return this.sessionStore.abortTurn();
   }
 
-  protected onModelChange(modelId: string): Promise<void> {
-    return this.sessionStore.setModel(modelId);
-  }
-
-  protected onModeChange(modeId: string): Promise<void> {
-    return this.sessionStore.setMode(modeId);
-  }
-
-  protected onThinkingChange(level: string): Promise<void> {
-    return this.sessionStore.setThinking(level);
-  }
-
-  protected openImagePreview(image: { src: string; name: string }): void {
-    this.overlays.openImagePreview(image);
-  }
-
-  protected closeImagePreview(): void {
-    this.overlays.closeImagePreview();
-  }
-
-  protected openPinPreview(pin: ParsedPinChip): void {
-    this.overlays.openPinPreview(pin);
-  }
-
-  protected closePinPreview(): void {
-    this.overlays.closePinPreview();
-  }
-
   protected openPreviewedPinFile(pin: ParsedPinChip): void {
     const cwd = this.activeWorkspaceCwd();
     if (!cwd) return;
@@ -1858,7 +1358,7 @@ export class App implements OnInit, OnDestroy {
         : undefined);
     if (!rel) return;
     const range = parseLineRangeFragment(pin.range);
-    this.closePinPreview();
+    this.overlays.closePinPreview();
     this.openWorkspaceFile(
       cwd,
       rel,
@@ -1901,15 +1401,11 @@ export class App implements OnInit, OnDestroy {
     });
   }
 
-  protected cancelCompactConfirm(): void {
-    this.compactConfirm.set(null);
-  }
-
   protected async confirmCompact(): Promise<void> {
     const pending = this.compactConfirm();
     this.compactConfirm.set(null);
     if (!pending) return;
-    await this.sessionStore.compactSession(pending.instructions);
+    await this.sessionMessageActions.compactSession(pending.instructions);
   }
 
   protected onQueuePrompt(rawPayload: ComposerSubmitEvent): Promise<void> {
@@ -1940,67 +1436,11 @@ export class App implements OnInit, OnDestroy {
     return this.sessionStore.continueInterruptedAnswer();
   }
 
-  protected onRequestQuota(refresh: boolean): void {
-    void this.loadEngineQuota(refresh);
-  }
-
-  protected onRefreshAllQuotas(): void {
-    void this.engineCatalog.loadAllEngineQuotas(true);
-  }
-
-  protected onRefreshEngineQuota(engineId: string): void {
-    void this.engineCatalog.loadEngineQuota(engineId, true);
-  }
-
-  private async loadEngineQuota(refresh: boolean): Promise<void> {
-    const engineId = this.activeEngineId();
-    if (!engineId || this.activeEngineCapabilities()?.quota !== true) {
-      return;
-    }
-    await this.engineCatalog.loadEngineQuota(engineId, refresh);
-  }
-
-  protected openTuiAction(action: EngineTuiAction): void {
-    const engineId = this.activeSession()?.engineId ?? this.selectedEngineId();
-    if (!engineId) {
-      return;
-    }
-    const cwd = this.activeSession()?.cwd ?? this.selectedCwd();
-    if (this.vscode.isVsCode) {
-      void this.terminalApi
-        .openVsCodeTerminal(engineId, action.id, cwd)
-        .catch((err) => {
-          this.errorMessage.set(
-            extractApiErrorMessage(err, 'Failed to open terminal'),
-          );
-        });
-      return;
-    }
-    this.activeTuiModal.set({
-      engineId,
-      actionId: action.id,
-      title: action.label,
-      cwd,
-    });
-  }
-
-  protected closeTuiModal(): void {
-    this.activeTuiModal.set(null);
-  }
-
-  protected openComposerPinNote(req: PinNoteEditRequest): void {
-    this.editingComposerPin.set(req);
-  }
-
   protected saveComposerPinNote(note: string): void {
     const req = this.editingComposerPin();
     this.editingComposerPin.set(null);
     if (!req) return;
     this.codePins.updateNote(req.pin.id, note);
-  }
-
-  protected closeComposerPinNote(): void {
-    this.editingComposerPin.set(null);
   }
 
   protected removeComposerPin(pinId: string): void {
@@ -2010,20 +1450,8 @@ export class App implements OnInit, OnDestroy {
     this.codePins.removePin(pinId);
   }
 
-  private loadEngineTuiActions(engineId: string): Promise<void> {
-    return this.engineCatalog.loadEngineTuiActions(engineId);
-  }
-
-  protected openCommandPalette(initialQuery = ''): void {
-    this.overlays.openCommandPalette(initialQuery);
-  }
-
-  protected closeCommandPalette(): void {
-    this.overlays.closeCommandPalette();
-  }
-
   protected onSelectPaletteItem(item: PaletteItem): void {
-    this.closeCommandPalette();
+    this.overlays.closeCommandPalette();
     item.run();
   }
 
@@ -2041,25 +1469,13 @@ export class App implements OnInit, OnDestroy {
     );
   }
 
-  protected closeFindInFiles(): void {
-    this.overlays.closeFindInFiles();
-  }
-
   protected onOpenSearchMatch(event: OpenSearchMatchEvent): void {
     const cwd = this.activeWorkspaceCwd();
     if (!cwd) return;
     this.openWorkspaceFile(cwd, event.path, event.line);
     if (!event.keepOpen) {
-      this.closeFindInFiles();
+      this.overlays.closeFindInFiles();
     }
-  }
-
-  protected openKeysModal(): void {
-    this.overlays.openKeysModal();
-  }
-
-  protected closeKeysModal(): void {
-    this.overlays.closeKeysModal();
   }
 
   protected onSelectRailView(viewId: string): void {
@@ -2187,10 +1603,6 @@ export class App implements OnInit, OnDestroy {
     });
   }
 
-  protected closePromptTemplateArgs(): void {
-    this.overlays.closePromptTemplateArgs();
-  }
-
   protected async confirmPromptTemplateArgs(renderedText: string): Promise<void> {
     const req = this.overlays.pendingPromptTemplate();
     this.overlays.closePromptTemplateArgs();
@@ -2258,10 +1670,6 @@ export class App implements OnInit, OnDestroy {
     this.overlays.openProjectPicker();
   }
 
-  protected closeProjectPicker(): void {
-    this.overlays.closeProjectPicker();
-  }
-
   protected onChooseProjectDirectory(cwd: string): void {
     this.overlays.closeProjectPicker();
     this.onNewSession(cwd);
@@ -2306,7 +1714,7 @@ export class App implements OnInit, OnDestroy {
     const container = this.transcriptRef()?.nativeElement;
     const prevScrollHeight = container?.scrollHeight ?? 0;
     const prevScrollTop = container?.scrollTop ?? 0;
-    const loaded = await this.sessionStore.loadOlderMessages(limit);
+    const loaded = await this.sessionMessageActions.loadOlderMessages(limit);
     if (!loaded) return;
     this.transcriptScroll.preserveScrollAfterPrepend(
       () => this.transcriptRef()?.nativeElement,
@@ -2368,11 +1776,12 @@ export class App implements OnInit, OnDestroy {
     message: SessionMessage,
     rawText: string,
   ): Promise<void> {
-    return this.sessionStore.editUserMessage(message, rawText);
+    return this.sessionMessageActions.editUserMessage(message, rawText);
   }
 
   protected forkUserMessage(message: SessionMessage): Promise<void> {
-    return this.sessionStore.forkUserMessage(message);
+    this.saveTranscriptScroll();
+    return this.sessionMessageActions.forkUserMessage(message);
   }
 
   protected openNotificationSession(sessionId: string): void {
@@ -2382,6 +1791,44 @@ export class App implements OnInit, OnDestroy {
       return;
     }
     void this.onSelectSession(sessionId);
+  }
+
+  private handleSessionUiIntent(intent: SessionUiIntent): void {
+    switch (intent.kind) {
+      case 'close-sidebar-drawer':
+        if (this.useSidebarDrawer()) {
+          this.sidebarOpen.set(false);
+        }
+        break;
+      case 'restore-scroll':
+        this.restoreTranscriptScroll(intent.sessionId);
+        break;
+      case 'cancel-edit':
+        this.cancelEditUserMessage();
+        break;
+      case 'scroll-to-bottom':
+        this.scrollTranscriptToBottom(intent.force);
+        break;
+      case 'close-tab':
+        this.onCloseTab(intent.id);
+        break;
+      case 'select-tab':
+        this.onSelectTab(intent.id);
+        break;
+      case 'clear-active-view':
+        this.clearActiveView();
+        break;
+      case 'new-session':
+        this.onNewSession();
+        break;
+      case 'seed-draft':
+        this.composerRef()?.seedDraft(
+          intent.text,
+          intent.attachments,
+          intent.sessionId,
+        );
+        break;
+    }
   }
 
   private applyPinsToPayload(

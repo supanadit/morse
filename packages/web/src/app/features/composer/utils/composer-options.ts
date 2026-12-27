@@ -6,21 +6,12 @@ import type {
   PromptTemplate,
   SlashCommandOption,
 } from '@morse/protocol';
-import type { DropdownOption } from '@shared/ui/ui-dropdown/ui-dropdown';
+import type { DropdownOption } from '@shared/ui/ui-dropdown/ui-dropdown.models';
+import type { ModelOption } from '@shared/domain/model-option';
 import {
   BUILTIN_SLASH_COMMANDS,
   type PaletteCommand,
 } from './composer-slash';
-
-export interface ComposerModelOption {
-  id: string;
-  label: string;
-  provider?: string;
-  description?: string;
-  contextWindow?: number;
-  outputLimit?: number;
-  capabilities?: string[];
-}
 
 export function mediaKindOf(
   att: PromptAttachment,
@@ -46,7 +37,7 @@ export function formatContextLimit(
 
 export function computeAttachmentWarnings(
   attachments: readonly PromptAttachment[],
-  model: ComposerModelOption | undefined,
+  model: ModelOption | undefined,
   engineCapabilities: EngineCapabilitiesDto | undefined,
   engineLabel: string | undefined,
 ): string[] {
@@ -89,7 +80,7 @@ export function buildEngineDropdownOptions(
 }
 
 export function buildModelDropdownOptions(
-  models: readonly ComposerModelOption[],
+  models: readonly ModelOption[],
 ): DropdownOption[] {
   return models.map((m) => {
     const slash = !m.provider && m.id.includes('/') ? m.id.indexOf('/') : -1;

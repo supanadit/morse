@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
-import { UiDropdown, type DropdownOption } from './ui-dropdown';
+import { UiDropdown } from './ui-dropdown';
+import type { DropdownOption } from './ui-dropdown.models';
 
 describe('UiDropdown', () => {
   const options: DropdownOption[] = [

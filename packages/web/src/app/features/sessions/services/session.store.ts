@@ -1,6 +1,5 @@
 import { Injectable, computed, inject, signal, untracked } from '@angular/core';
 import type {
-  EngineInfo,
   PromptAttachment,
   QueuePauseReason,
   QueuedPromptItem,
@@ -11,15 +10,15 @@ import type {
   SessionSummary,
   SlashCommandOption,
 } from '@morse/protocol';
+import type { ComposerSubmitEvent } from '@features/composer/models/composer.models';
+import type { ModelOption } from '@shared/domain/model-option';
 import type {
-  ComposerSubmitEvent,
-  ModelOption,
-} from '@features/composer/components/chat-composer/chat-composer';
-import type { InteractionSubmitEvent } from '@features/transcript/components/interaction-card/interaction-card';
-import type { ProjectPickerOption } from '@features/sessions/components/project-picker/project-picker';
-import type { TurnMinimapItem } from '@features/transcript/components/turn-minimap/turn-minimap';
+  InteractionSubmitEvent,
+  TurnMinimapItem,
+} from '@shared/domain/session-ui-events';
+import type { ProjectPickerOption } from '@features/sessions/models/session.models';
 import { extractApiErrorMessage } from '@core/utils/api-error';
-import { formatTurnPreview } from '@features/transcript/utils/attached-files';
+import { formatTurnPreview } from '@shared/domain/attached-files';
 import { canonicalCwdKey, normalizeDisplayCwd, projectBaseName } from '@core/utils/cwd';
 import { ComposerStateService } from '@features/composer/services/composer-state.service';
 import { EngineCatalogService } from './engine-catalog.service';
@@ -30,8 +29,12 @@ import {
   type SessionStreamEvent,
 } from '@core/api/session-api.service';
 import { SessionStreamService } from './session-stream.service';
+import { SessionRunClockService } from './session-run-clock.service';
 import { DRAFT_TAB_PREFIX, SessionTabsService } from './session-tabs.service';
 import { VsCodeBridgeService } from '@core/host/vscode-bridge.service';
+import { isFileTabId } from '@shared/domain/workspace-paths';
+import { TranscriptScrollService } from '@shared/services/transcript-scroll/transcript-scroll.service';
+import { WorkspaceTabsService } from '@features/workspace/services/workspace-tabs.service';
 import {
   applySessionInteractionRequested,
   applySessionInteractionResolved,
@@ -51,29 +54,23 @@ export const MESSAGE_PAGE_SIZE = 30;
 export const PENDING_SESSION_PREFIX = 'pending:';
 export const OPTIMISTIC_USER_PREFIX = 'optimistic-user-';
 
-export interface SessionStoreHooks {
-  saveScroll(sessionId?: string): void;
-  restoreScroll(sessionId: string): void;
-  scrollToBottom(force?: boolean): void;
-  isUserScrolledAway(): boolean;
-  cancelEdit(): void;
-  onDeleteScrollPosition(sessionId: string): void;
-  onCloseSidebarDrawer(): void;
-  onCloseTab(id: string): void;
-  onSelectTabFallback(fallbackId: string): void;
-  onClearActiveView(): void;
-  onNewSessionFallback(): void;
-  onSeedDraft(
-    text: string,
-    attachments: PromptAttachment[] | undefined,
-    sessionId: string,
-  ): void;
-  getContextSessionId(): string | undefined;
-  getActiveEngineCapabilities(): EngineInfo['capabilities'] | undefined;
-  getModes(): readonly ModelOption[];
-  getThinkingLevels(): readonly ModelOption[];
-  getComposerCommands(): readonly SlashCommandOption[];
-}
+export type SessionUiIntentPayload =
+  | { kind: 'close-sidebar-drawer' }
+  | { kind: 'restore-scroll'; sessionId: string }
+  | { kind: 'cancel-edit' }
+  | { kind: 'scroll-to-bottom'; force: boolean }
+  | { kind: 'close-tab'; id: string }
+  | { kind: 'select-tab'; id: string }
+  | { kind: 'clear-active-view' }
+  | { kind: 'new-session' }
+  | {
+      kind: 'seed-draft';
+      text: string;
+      attachments?: PromptAttachment[];
+      sessionId: string;
+    };
+
+export type SessionUiIntent = SessionUiIntentPayload & { seq: number };
 
 export interface CompactSessionRequest {
   instructions?: string;
@@ -88,29 +85,16 @@ export class SessionStore {
   private readonly sessionTabs = inject(SessionTabsService);
   private readonly notifications = inject(NotificationService);
   private readonly vscode = inject(VsCodeBridgeService);
-
-  private hooks: SessionStoreHooks = {
-    saveScroll: () => {},
-    restoreScroll: () => {},
-    scrollToBottom: () => {},
-    isUserScrolledAway: () => false,
-    cancelEdit: () => {},
-    onDeleteScrollPosition: () => {},
-    onCloseSidebarDrawer: () => {},
-    onCloseTab: () => {},
-    onSelectTabFallback: () => {},
-    onClearActiveView: () => {},
-    onNewSessionFallback: () => {},
-    onSeedDraft: () => {},
-    getContextSessionId: () => undefined,
-    getActiveEngineCapabilities: () => undefined,
-    getModes: () => [],
-    getThinkingLevels: () => [],
-    getComposerCommands: () => [],
-  };
+  private readonly transcriptScroll = inject(TranscriptScrollService);
+  private readonly workspaceTabs = inject(WorkspaceTabsService);
+  private readonly runClock = inject(SessionRunClockService);
 
   private selectSessionSeq = 0;
+  private intentSeq = 0;
   private readonly pendingPromptStarts = new Set<string>();
+  private readonly uiIntentsState = signal<readonly SessionUiIntent[]>([]);
+
+  readonly uiIntents = this.uiIntentsState.asReadonly();
 
   readonly sessions = signal<SessionSummary[]>([]);
   readonly activeSession = signal<SessionDetail | null>(null);
@@ -154,10 +138,6 @@ export class SessionStore {
   readonly resolvingInteractionId = signal<string | null>(null);
   readonly activePendingInteractions = computed(
     () => this.activeSession()?.pendingInteractions ?? [],
-  );
-  private readonly runStartedAtBySession = signal<Record<string, number>>({});
-  private readonly runBaselineCharsBySession = signal<Record<string, number>>(
-    {},
   );
 
   private readonly activeSessionId = computed(
@@ -248,24 +228,117 @@ export class SessionStore {
     return active.engineSessionId || active.id;
   });
 
-  readonly activeWorkingStartedAt = computed<number | undefined>(() => {
-    const id = this.activeSession()?.id;
-    return id ? this.runStartedAtBySession()[id] : undefined;
-  });
+  readonly activeWorkingStartedAt = computed<number | undefined>(() =>
+    this.runClock.startedAtFor(this.activeSession()?.id),
+  );
 
   readonly activeOutputChars = computed<number>(() =>
     countAssistantOutputChars(this.activeSession()?.messages ?? []),
   );
 
-  readonly activeBaselineChars = computed<number>(() => {
-    const id = this.activeSession()?.id;
-    return id ? (this.runBaselineCharsBySession()[id] ?? 0) : 0;
-  });
+  readonly activeBaselineChars = computed<number>(() =>
+    this.runClock.baselineCharsFor(this.activeSession()?.id),
+  );
 
   readonly isFreshSession = computed(() => this.activeSession() === null);
 
-  configure(hooks: SessionStoreHooks): void {
-    this.hooks = hooks;
+  readonly contextSessionId = computed<string | undefined>(() => {
+    const tabId = this.sessionTabs.activeTabId();
+    if (tabId && isFileTabId(tabId)) {
+      const tab = this.workspaceTabs.getTab(tabId);
+      if (tab?.mention && tab.sessionId) {
+        return tab.sessionId;
+      }
+      return this.activeSession()?.id;
+    }
+    if (tabId) {
+      return tabId;
+    }
+    return this.activeSession()?.id;
+  });
+
+  private readonly activeEngineId = computed<string | null>(
+    () =>
+      this.activeSession()?.engineId ?? this.engineCatalog.selectedEngineId(),
+  );
+
+  readonly activeEngineCapabilities = computed(
+    () => {
+      const id = this.activeEngineId();
+      if (!id) return undefined;
+      return this.engineCatalog.engines().find((e) => e.id === id)?.capabilities;
+    },
+  );
+
+  readonly composerModes = computed<ModelOption[]>(() => {
+    const activeModes = this.activeSession()?.modes;
+    if (activeModes?.length) {
+      return activeModes.map((m) => ({
+        id: m.id,
+        label: m.name,
+        description: m.description,
+      }));
+    }
+    const targetEngine = this.activeEngineId();
+    return this.engineCatalog.engineCatalogForId() === targetEngine
+      ? this.engineCatalog.engineModes()
+      : [];
+  });
+
+  readonly composerThinkingLevels = computed<ModelOption[]>(() => {
+    const activeThinking = this.activeSession()?.thinkingLevels;
+    if (activeThinking?.length) {
+      return activeThinking.map((t) => ({ id: t.id, label: t.name }));
+    }
+    const targetEngine = this.activeEngineId();
+    return this.engineCatalog.engineCatalogForId() === targetEngine
+      ? this.engineCatalog.engineThinkingLevels()
+      : [];
+  });
+
+  readonly composerCommands = computed<SlashCommandOption[]>(() => {
+    const activeCommands = this.activeSession()?.commands;
+    if (activeCommands?.length) {
+      return activeCommands;
+    }
+    const targetEngine = this.activeEngineId();
+    if (this.engineCatalog.engineCatalogForId() === targetEngine) {
+      return this.engineCatalog.engineCommands();
+    }
+    return [];
+  });
+
+  consumeUiIntents(): readonly SessionUiIntent[] {
+    const intents = this.uiIntentsState();
+    if (intents.length > 0) {
+      this.uiIntentsState.set([]);
+    }
+    return intents;
+  }
+
+  emitUiIntent(intent: SessionUiIntentPayload): void {
+    this.intentSeq += 1;
+    const seq = this.intentSeq;
+    this.uiIntentsState.update((list) => [...list, { ...intent, seq }]);
+  }
+
+  markPromptStartPending(id: string): void {
+    this.pendingPromptStarts.add(id);
+  }
+
+  unmarkPromptStartPending(id: string): void {
+    this.pendingPromptStarts.delete(id);
+  }
+
+  private requestAutoScroll(): void {
+    if (this.transcriptScroll.isUserScrolledAway) {
+      return;
+    }
+    this.emitUiIntent({ kind: 'scroll-to-bottom', force: false });
+  }
+
+  private requestScrollToBottom(force = true): void {
+    this.emitUiIntent({ kind: 'scroll-to-bottom', force });
   }
 
   async loadSessions(): Promise<void> {
@@ -336,18 +409,15 @@ export class SessionStore {
   }
 
   async selectSession(id: string, force = false): Promise<void> {
-    this.hooks.onCloseSidebarDrawer();
+    this.emitUiIntent({ kind: 'close-sidebar-drawer' });
     const prevSessionId = this.activeSession()?.id;
-    if (prevSessionId && prevSessionId !== id) {
-      this.hooks.saveScroll(prevSessionId);
-    }
     if (!force && prevSessionId === id && !this.loadingSession()) {
       const returningFromOtherTab = this.sessionTabs.activeTabId() !== id;
       if (returningFromOtherTab) {
         this.sessionTabs.ensureTabOpen(id);
         this.sessionTabs.activeTabId.set(id);
         this.sessionTabs.persistActiveTab(id);
-        this.hooks.restoreScroll(id);
+        this.emitUiIntent({ kind: 'restore-scroll', sessionId: id });
         if (
           !this.vscode.isVsCode &&
           (this.sessionStream.isSessionStreamDisconnected ||
@@ -360,7 +430,7 @@ export class SessionStore {
       return;
     }
     const seq = ++this.selectSessionSeq;
-    this.hooks.cancelEdit();
+    this.emitUiIntent({ kind: 'cancel-edit' });
     this.errorMessage.set(null);
     this.sessionStream.disconnectSession();
     this.streaming.set(false);
@@ -391,9 +461,9 @@ export class SessionStore {
       this.setSessionStreaming(id, isStreaming);
       this.activity.set(isStreaming ? (detail.activity ?? null) : null);
       if (isStreaming) {
-        this.startSessionRunClock(id, detail.messages);
+        this.runClock.start(id, detail.messages);
       } else {
-        this.stopSessionRunClock(id);
+        this.runClock.stop(id);
       }
       this.selectedCwd.set(detail.cwd);
       this.syncControlsForScope(detail.id, detail.engineId, detail);
@@ -407,7 +477,7 @@ export class SessionStore {
       }
       void this.sessionStream.connectSession(id);
       this.loadingSession.set(false);
-      this.hooks.restoreScroll(id);
+      this.emitUiIntent({ kind: 'restore-scroll', sessionId: id });
     } catch (error) {
       if (
         seq !== this.selectSessionSeq ||
@@ -441,7 +511,7 @@ export class SessionStore {
       );
       for (const removedId of removedIds) {
         this.composerState.deleteSession(removedId);
-        this.hooks.onDeleteScrollPosition(removedId);
+        this.transcriptScroll.deletePosition(removedId);
       }
       const nextTabs = this.sessionTabs
         .openTabIds()
@@ -453,7 +523,7 @@ export class SessionStore {
         if (fallbackId) {
           void this.selectSession(fallbackId);
         } else {
-          this.hooks.onNewSessionFallback();
+          this.emitUiIntent({ kind: 'new-session' });
         }
       }
     } catch (error) {
@@ -488,7 +558,7 @@ export class SessionStore {
       );
       for (const removedId of removed) {
         this.composerState.deleteSession(removedId);
-        this.hooks.onDeleteScrollPosition(removedId);
+        this.transcriptScroll.deletePosition(removedId);
       }
       const nextTabs = this.sessionTabs
         .openTabIds()
@@ -498,9 +568,9 @@ export class SessionStore {
       if (activeId && removed.has(activeId)) {
         const fallbackId = nextTabs[0];
         if (fallbackId) {
-          this.hooks.onSelectTabFallback(fallbackId);
+          this.emitUiIntent({ kind: 'select-tab', id: fallbackId });
         } else {
-          this.hooks.onClearActiveView();
+          this.emitUiIntent({ kind: 'clear-active-view' });
         }
       }
     } catch (error) {
@@ -580,7 +650,7 @@ export class SessionStore {
           status: 'thinking',
           detail: 'Starting session...',
         });
-        this.hooks.scrollToBottom(true);
+        this.requestScrollToBottom(true);
 
         current = await this.api.createSession({
           engineId,
@@ -637,7 +707,7 @@ export class SessionStore {
           this.activeSession.set(hydratedSession);
           this.sessionTabs.activeTabId.set(current.id);
           this.sessionTabs.persistActiveTab(current.id);
-          this.startSessionRunClock(current.id, hydratedSession.messages);
+          this.runClock.start(current.id, hydratedSession.messages);
           this.syncControlsForScope(current.id, current.engineId, current);
           this.activity.set({
             sessionId: current.id,
@@ -650,7 +720,7 @@ export class SessionStore {
         this.upsertMessage(optimisticUserMessage);
         this.streaming.set(true);
         this.setSessionStreaming(current.id, true);
-        this.startSessionRunClock(
+        this.runClock.start(
           current.id,
           this.activeSession()?.messages ?? [],
         );
@@ -659,7 +729,7 @@ export class SessionStore {
           status: 'thinking',
           detail: 'Sending prompt...',
         });
-        this.hooks.scrollToBottom(true);
+        this.requestScrollToBottom(true);
       }
 
       this.pendingPromptStarts.add(current.id);
@@ -670,10 +740,10 @@ export class SessionStore {
             ? { attachments: payload.attachments }
             : {}),
           model: this.selectedModel(),
-          ...(this.hooks.getModes().length > 0 && this.selectedMode()
+          ...(this.composerModes().length > 0 && this.selectedMode()
             ? { mode: this.selectedMode() }
             : {}),
-          ...(this.hooks.getThinkingLevels().length > 0 &&
+          ...(this.composerThinkingLevels().length > 0 &&
           this.selectedThinking()
             ? { thinkingLevel: this.selectedThinking() }
             : {}),
@@ -763,13 +833,13 @@ export class SessionStore {
       this.streaming.set(false);
       this.activity.set(null);
       this.setSessionStreaming(current.id, false);
-      this.stopSessionRunClock(current.id);
+      this.runClock.stop(current.id);
     }
   }
 
   async setModel(modelId: string): Promise<void> {
     const current = this.activeSession();
-    const targetScopeId = current?.id ?? this.hooks.getContextSessionId();
+    const targetScopeId = current?.id ?? this.contextSessionId();
     this.selectedModel.set(modelId);
     if (modelId !== 'default') {
       this.composerState.patchControls(targetScopeId, { modelId });
@@ -790,7 +860,7 @@ export class SessionStore {
 
   async setMode(modeId: string): Promise<void> {
     const current = this.activeSession();
-    const targetScopeId = current?.id ?? this.hooks.getContextSessionId();
+    const targetScopeId = current?.id ?? this.contextSessionId();
     this.selectedMode.set(modeId);
     this.composerState.patchControls(targetScopeId, { modeId });
     if (!current) {
@@ -809,7 +879,7 @@ export class SessionStore {
 
   async setThinking(level: string): Promise<void> {
     const current = this.activeSession();
-    const targetScopeId = current?.id ?? this.hooks.getContextSessionId();
+    const targetScopeId = current?.id ?? this.contextSessionId();
     this.selectedThinking.set(level);
     this.composerState.patchControls(targetScopeId, { thinkingLevel: level });
     if (!current) {
@@ -825,48 +895,6 @@ export class SessionStore {
           ? error.message
           : 'Failed to change thinking level',
       );
-    }
-  }
-
-  async compactSession(instructions?: string): Promise<void> {
-    const active = this.activeSession();
-    if (!active) return;
-    if (this.streaming()) {
-      try {
-        const state = await this.api.enqueuePrompt(active.id, {
-          text: 'Compact context',
-          compaction: instructions ? { instructions } : {},
-        });
-        this.applyQueueState(state);
-      } catch (error) {
-        this.errorMessage.set(
-          extractApiErrorMessage(error, 'Failed to queue compaction'),
-        );
-      }
-      return;
-    }
-    this.errorMessage.set(null);
-    this.streaming.set(true);
-    this.setSessionStreaming(active.id, true);
-    this.startSessionRunClock(active.id, active.messages);
-    this.activity.set({
-      sessionId: active.id,
-      status: 'thinking',
-      detail: 'Compacting context',
-    });
-    this.pendingPromptStarts.add(active.id);
-    try {
-      await this.api.compactSession(active.id, instructions);
-    } catch (error) {
-      this.streaming.set(false);
-      this.activity.set(null);
-      this.setSessionStreaming(active.id, false);
-      this.stopSessionRunClock(active.id);
-      this.errorMessage.set(
-        extractApiErrorMessage(error, 'Failed to compact session'),
-      );
-    } finally {
-      this.pendingPromptStarts.delete(active.id);
     }
   }
 
@@ -892,10 +920,10 @@ export class SessionStore {
         ...(chosenModel && chosenModel !== 'default'
           ? { model: chosenModel }
           : {}),
-        ...(this.hooks.getModes().length > 0 && chosenMode
+        ...(this.composerModes().length > 0 && chosenMode
           ? { mode: chosenMode }
           : {}),
-        ...(this.hooks.getThinkingLevels().length > 0 && chosenThinking
+        ...(this.composerThinkingLevels().length > 0 && chosenThinking
           ? { thinkingLevel: chosenThinking }
           : {}),
       });
@@ -992,152 +1020,6 @@ export class SessionStore {
     }
   }
 
-  async loadOlderMessages(limit = MESSAGE_PAGE_SIZE): Promise<boolean> {
-    const session = this.activeSession();
-    if (
-      !session ||
-      !session.hasMoreMessages ||
-      this.loadingOlderMessages()
-    ) {
-      return false;
-    }
-    const before = session.firstMessageIndex ?? 0;
-    if (before <= 0) {
-      return false;
-    }
-
-    this.loadingOlderMessages.set(true);
-    try {
-      const page = await this.api.getSessionMessages(session.id, {
-        limit,
-        before,
-        ...(session.messages[0]?.id
-          ? { beforeId: session.messages[0].id }
-          : {}),
-      });
-      if (this.activeSession()?.id !== session.id) {
-        return false;
-      }
-      this.activeSession.update((current) => {
-        if (!current || current.id !== session.id) {
-          return current;
-        }
-        return {
-          ...current,
-          messages: [...page.messages, ...current.messages],
-          totalMessages: page.totalMessages,
-          hasMoreMessages: page.hasMoreMessages,
-          firstMessageIndex: page.firstMessageIndex,
-        };
-      });
-      return true;
-    } catch {
-      return false;
-    } finally {
-      this.loadingOlderMessages.set(false);
-    }
-  }
-
-  async editUserMessage(
-    message: SessionMessage,
-    rawText: string,
-  ): Promise<void> {
-    const session = this.activeSession();
-    if (!session || this.messageActionBusyId() !== null) return;
-    const text = rawText.trim();
-    if (!text && !message.attachments?.length) {
-      return;
-    }
-
-    const editIndex = session.messages.findIndex((m) => m.id === message.id);
-    const previousSession = session;
-    const optimisticUserMessage: SessionMessage = {
-      id: `${OPTIMISTIC_USER_PREFIX}${Date.now()}`,
-      role: 'user',
-      text,
-      createdAt: new Date().toISOString(),
-      ...(message.attachments?.length
-        ? { attachments: structuredClone(message.attachments) }
-        : {}),
-    };
-    const nextMessages =
-      editIndex >= 0
-        ? [...session.messages.slice(0, editIndex), optimisticUserMessage]
-        : [...session.messages, optimisticUserMessage];
-
-    this.errorMessage.set(null);
-    this.messageActionBusyId.set(message.id);
-    this.hooks.cancelEdit();
-    this.activeSession.set({
-      ...session,
-      messages: nextMessages,
-      streaming: true,
-    });
-    this.streaming.set(true);
-    this.setSessionStreaming(session.id, true);
-    this.startSessionRunClock(session.id, nextMessages);
-    this.activity.set({
-      sessionId: session.id,
-      status: 'thinking',
-      detail: 'Sending prompt...',
-    });
-    this.hooks.scrollToBottom(true);
-
-    this.pendingPromptStarts.add(session.id);
-    try {
-      const result = await this.api.editSessionMessage(session.id, {
-        messageId: message.id,
-        text,
-      });
-      this.upsertSessionSummary(result.session);
-    } catch (error) {
-      this.activeSession.set(previousSession);
-      this.setSessionStreaming(session.id, false);
-      this.streaming.set(false);
-      this.activity.set(null);
-      this.errorMessage.set(
-        extractApiErrorMessage(error, 'Failed to edit message'),
-      );
-    } finally {
-      this.pendingPromptStarts.delete(session.id);
-      this.messageActionBusyId.set(null);
-    }
-  }
-
-  async forkUserMessage(message: SessionMessage): Promise<void> {
-    const session = this.activeSession();
-    if (
-      !session ||
-      this.streaming() ||
-      this.messageActionBusyId() !== null ||
-      this.hooks.getActiveEngineCapabilities()?.messageFork !== true
-    ) {
-      return;
-    }
-
-    this.hooks.cancelEdit();
-    this.errorMessage.set(null);
-    this.messageActionBusyId.set(message.id);
-    try {
-      const result = await this.api.forkSessionMessage(session.id, {
-        messageId: message.id,
-      });
-      this.upsertSessionSummary(result.session);
-      await this.selectSession(result.session.id, true);
-      this.hooks.onSeedDraft(
-        result.seedText,
-        result.seedAttachments,
-        result.session.id,
-      );
-    } catch (error) {
-      this.errorMessage.set(
-        extractApiErrorMessage(error, 'Failed to fork from message'),
-      );
-    } finally {
-      this.messageActionBusyId.set(null);
-    }
-  }
-
   upsertSessionSummary(session: SessionSummary): void {
     this.sessions.update((list) => upsertSessionSummaryInList(list, session));
   }
@@ -1166,7 +1048,7 @@ export class SessionStore {
           active?.engineId ?? this.engineCatalog.selectedEngineId();
         if (targetEngine === engineId) {
           this.syncControlsForScope(
-            this.hooks.getContextSessionId(),
+            this.contextSessionId(),
             engineId,
             active,
           );
@@ -1198,9 +1080,9 @@ export class SessionStore {
           this.activeSession()?.id === incoming.id
             ? this.activeSession()!.messages
             : [];
-        this.startSessionRunClock(incoming.id, activeMessages);
+        this.runClock.start(incoming.id, activeMessages);
       } else {
-        this.stopSessionRunClock(incoming.id);
+        this.runClock.stop(incoming.id);
       }
       const active = this.activeSession();
       if (active && active.id === incoming.id) {
@@ -1234,7 +1116,7 @@ export class SessionStore {
     } else if (event.type === 'session/deleted') {
       this.sessions.update((list) => list.filter((s) => s.id !== event.id));
       if (this.sessionTabs.openTabIds().includes(event.id)) {
-        this.hooks.onCloseTab(event.id);
+        this.emitUiIntent({ kind: 'close-tab', id: event.id });
       }
     } else if (event.type === 'sessions/reconciled') {
       void this.loadSessions();
@@ -1256,9 +1138,9 @@ export class SessionStore {
               this.setSessionStreaming(detail.id, isStreaming);
               this.activity.set(isStreaming ? (detail.activity ?? null) : null);
               if (isStreaming) {
-                this.startSessionRunClock(detail.id, detail.messages);
+                this.runClock.start(detail.id, detail.messages);
               } else {
-                this.stopSessionRunClock(detail.id);
+                this.runClock.stop(detail.id);
               }
             }
           })
@@ -1279,11 +1161,9 @@ export class SessionStore {
       ) {
         this.streaming.set(true);
         this.setSessionStreaming(id, true);
-        this.startSessionRunClock(id, this.activeSession()?.messages ?? []);
+        this.runClock.start(id, this.activeSession()?.messages ?? []);
       }
-      if (!this.hooks.isUserScrolledAway()) {
-        this.hooks.scrollToBottom();
-      }
+      this.requestAutoScroll();
     } else if (event.type === 'session/message-delta') {
       const current = this.activeSession();
       if (!current || current.id !== id) {
@@ -1305,11 +1185,9 @@ export class SessionStore {
       ) {
         this.streaming.set(true);
         this.setSessionStreaming(id, true);
-        this.startSessionRunClock(id, next.messages);
+        this.runClock.start(id, next.messages);
       }
-      if (!this.hooks.isUserScrolledAway()) {
-        this.hooks.scrollToBottom();
-      }
+      this.requestAutoScroll();
     } else if (event.type === 'session/sync') {
       void this.refreshActiveSessionQuietly(id);
     } else if (event.type === 'session/activity') {
@@ -1320,12 +1198,10 @@ export class SessionStore {
         if (!this.streaming()) {
           this.streaming.set(true);
           this.setSessionStreaming(id, true);
-          this.startSessionRunClock(id, this.activeSession()?.messages ?? []);
+          this.runClock.start(id, this.activeSession()?.messages ?? []);
         }
       }
-      if (!this.hooks.isUserScrolledAway()) {
-        this.hooks.scrollToBottom();
-      }
+      this.requestAutoScroll();
     } else if (event.type === 'session/usage') {
       this.activeSession.update((current) =>
         current && current.id === id
@@ -1359,13 +1235,13 @@ export class SessionStore {
       this.streaming.set(false);
       this.activity.set(null);
       this.setSessionStreaming(id, false);
-      this.stopSessionRunClock(id);
+      this.runClock.stop(id);
       void this.loadSessions();
     } else if (event.type === 'turn/error') {
       this.streaming.set(false);
       this.activity.set(null);
       this.setSessionStreaming(id, false);
-      this.stopSessionRunClock(id);
+      this.runClock.stop(id);
       this.errorMessage.set(event.message);
     }
   }
@@ -1399,10 +1275,10 @@ export class SessionStore {
       this.setSessionStreaming(id, isStreaming);
       if (isStreaming) {
         this.activity.set(detail.activity ?? this.activity());
-        this.startSessionRunClock(id, detail.messages);
+        this.runClock.start(id, detail.messages);
       } else {
         this.activity.set(null);
-        this.stopSessionRunClock(id);
+        this.runClock.stop(id);
       }
       if (
         !this.vscode.isVsCode &&
@@ -1412,11 +1288,10 @@ export class SessionStore {
         void this.sessionStream.connectSession(id);
       }
       if (
-        !this.hooks.isUserScrolledAway() &&
-        (detail.messages.length !== prevCount ||
-          detail.messages.at(-1)?.text !== prevLastText)
+        detail.messages.length !== prevCount ||
+        detail.messages.at(-1)?.text !== prevLastText
       ) {
-        this.hooks.scrollToBottom();
+        this.requestAutoScroll();
       }
     } catch {
       // Best-effort quiet refresh
@@ -1475,39 +1350,6 @@ export class SessionStore {
     this.activeSession.update((session) =>
       session ? removeOptimisticUserMessage(session, optimisticId) : session,
     );
-  }
-
-  private startSessionRunClock(
-    id: string,
-    messages: readonly SessionMessage[],
-  ): void {
-    this.runStartedAtBySession.update((prev) =>
-      prev[id] !== undefined ? prev : { ...prev, [id]: Date.now() },
-    );
-    this.runBaselineCharsBySession.update((prev) =>
-      prev[id] !== undefined
-        ? prev
-        : { ...prev, [id]: countAssistantOutputChars(messages) },
-    );
-  }
-
-  private stopSessionRunClock(id: string): void {
-    if (
-      this.runStartedAtBySession()[id] === undefined &&
-      this.runBaselineCharsBySession()[id] === undefined
-    ) {
-      return;
-    }
-    this.runStartedAtBySession.update((prev) => {
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-    this.runBaselineCharsBySession.update((prev) => {
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
   }
 
   private upsertMessage(message: SessionMessage): void {

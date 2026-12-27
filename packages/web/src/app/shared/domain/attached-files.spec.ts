@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formatTurnPreview, parseUserMessage } from './attached-files';
-import { formatPinBlock } from '@features/workspace/utils/pin';
+import { formatPinBlock } from '@shared/domain/pin';
 
 describe('formatTurnPreview', () => {
   it('strips self-closing attached_file tags and returns clean prompt text', () => {

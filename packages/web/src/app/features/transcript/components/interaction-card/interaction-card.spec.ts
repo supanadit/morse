@@ -1,11 +1,8 @@
 import { TestBed } from '@angular/core/testing';
 import type { PendingInteraction } from '@morse/protocol';
 import { describe, expect, it } from 'vitest';
-import {
-  InteractionCard,
-  groupQuestionSteps,
-  type InteractionSubmitEvent,
-} from './interaction-card';
+import { InteractionCard, groupQuestionSteps } from './interaction-card';
+import type { InteractionSubmitEvent } from '@shared/domain/session-ui-events';
 
 const MULTI_QUESTION_WITH_OTHER: PendingInteraction = {
   id: 'int-1',

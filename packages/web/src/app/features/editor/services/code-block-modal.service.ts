@@ -1,6 +1,6 @@
 import { Injectable, computed, signal } from '@angular/core';
-import type { CodeEditorApplyEvent } from '@features/workspace/components/code-editor-modal/code-editor-modal';
-import type { ComposerCodeBlock } from '@features/composer/utils/composer-code-blocks';
+import type { CodeEditorApplyEvent } from '@features/editor/models/editor.models';
+import type { ComposerCodeBlock } from '@features/editor/utils/composer-code-blocks';
 
 export interface CodeBlockModalRequest {
   readonly block: ComposerCodeBlock;

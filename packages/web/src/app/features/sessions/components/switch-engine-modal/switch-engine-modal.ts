@@ -1,22 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
-import type {
-  PrepareSwitchEngineResponse,
-  SwitchEngineContextMode,
-} from '@morse/protocol';
+import type { SwitchEngineContextMode } from '@morse/protocol';
 import { formatCompactTokenCount } from '@shared/utils/command-palette';
-
-export interface SwitchEngineModalState {
-  readonly sessionId: string;
-  readonly fromEngineId: string;
-  readonly targetEngineId: string;
-  readonly contextMode: SwitchEngineContextMode;
-  readonly instructions: string;
-  readonly preparing: boolean;
-  readonly switching: boolean;
-  readonly prepared: PrepareSwitchEngineResponse | null;
-  readonly summaryDraft: string;
-  readonly error: string | null;
-}
+import type { SwitchEngineModalState } from '../../models/session.models';
 
 @Component({
   selector: 'app-switch-engine-modal',

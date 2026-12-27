@@ -4,7 +4,7 @@ import type {
   PromptTemplate,
   SlashCommandOption,
 } from '@morse/protocol';
-import type { ModelOption } from '@features/composer/components/chat-composer/chat-composer';
+import type { ModelOption } from '@shared/domain/model-option';
 
 export interface PaletteCommand extends SlashCommandOption {
   builtin?: boolean;

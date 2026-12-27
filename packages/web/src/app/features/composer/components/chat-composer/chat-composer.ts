@@ -39,7 +39,6 @@ import {
   computeAttachmentWarnings,
   filterPaletteCommands,
   mergePaletteCommands,
-  type ComposerModelOption,
 } from '@features/composer/utils/composer-options';
 import {
   highlightSlashMatch,
@@ -47,8 +46,9 @@ import {
   resolveBuiltinSlashCommand,
   type PaletteCommand,
 } from '@features/composer/utils/composer-slash';
+import { cycleIndex } from '@features/composer/utils/composer-keyboard';
 import { readPromptAttachments } from '@features/composer/utils/file-attachments';
-import { relativePathWithinWorkspace } from '@features/workspace/services/workspace-tabs.service';
+import { relativePathWithinWorkspace } from '@shared/domain/workspace-paths';
 import {
   applyMentionSelection,
   detectMentionTrigger,
@@ -62,48 +62,31 @@ import {
   selectionToPinRequest,
   type CodePin,
   type CodeRangePin,
-} from '@features/workspace/utils/pin';
-import type { PopoverAnchor } from '@shared/utils/popover-placement';
+} from '@shared/domain/pin';
 import {
   formatWorkspaceMention,
   hasWorkspaceDragItem,
   readWorkspaceDragData,
   type WorkspaceDragItem,
-} from '@features/workspace/utils/workspace-drag';
+} from '@shared/domain/workspace-drag';
 import { ContextUsage } from '@features/composer/components/context-usage/context-usage';
-import { MarkdownEditor } from '@features/composer/components/markdown-editor/markdown-editor';
+import { MarkdownEditor } from '@features/editor/components/markdown-editor/markdown-editor';
 import { MentionPicker } from '@features/composer/components/mention-picker/mention-picker';
 import { ComposerAttachmentsBar } from './composer-attachments-bar';
 import { ComposerControlsSheet } from './composer-controls-sheet';
 import { QueuedPromptsPanel } from './queued-prompts-panel';
-import {
-  UiDropdown,
-  type DropdownOption,
-} from '@shared/ui/ui-dropdown/ui-dropdown';
+import { UiDropdown } from '@shared/ui/ui-dropdown/ui-dropdown';
+import type { DropdownOption } from '@shared/ui/ui-dropdown/ui-dropdown.models';
 import {
   PaneResizeDirective,
   type PaneResizeDelta,
 } from '@shared/directives/pane-resize.directive';
-
-export type ModelOption = ComposerModelOption;
-
-export interface ComposerSubmitEvent {
-  text: string;
-  attachments: PromptAttachment[];
-}
-
-export interface PromptTemplateInvokeEvent {
-  template: PromptTemplate;
-  rawArgs?: string;
-  attachments: PromptAttachment[];
-  draftText: string;
-  isStreaming: boolean;
-}
-
-export interface PinNoteEditRequest {
-  readonly pin: CodePin;
-  readonly anchor: PopoverAnchor;
-}
+import type { ModelOption } from '@shared/domain/model-option';
+import type {
+  ComposerSubmitEvent,
+  PinNoteEditRequest,
+  PromptTemplateInvokeEvent,
+} from '../../models/composer.models';
 
 const MIN_EDITOR_HEIGHT = 48;
 const MAX_AUTO_HEIGHT = 220;
@@ -792,14 +775,12 @@ export class ChatComposer {
       const items = this.mentionCandidates();
       if (event.key === 'ArrowDown' && items.length > 0) {
         event.preventDefault();
-        this.mentionActiveIndex.update((i) => (i + 1) % items.length);
+        this.mentionActiveIndex.update((i) => cycleIndex(i, items.length, 1));
         return;
       }
       if (event.key === 'ArrowUp' && items.length > 0) {
         event.preventDefault();
-        this.mentionActiveIndex.update(
-          (i) => (i - 1 + items.length) % items.length,
-        );
+        this.mentionActiveIndex.update((i) => cycleIndex(i, items.length, -1));
         return;
       }
       if (event.key === 'Escape') {
@@ -830,14 +811,12 @@ export class ChatComposer {
       const items = this.filteredCommands();
       if (event.key === 'ArrowDown') {
         event.preventDefault();
-        this.slashActiveIndex.update((i) => (i + 1) % items.length);
+        this.slashActiveIndex.update((i) => cycleIndex(i, items.length, 1));
         return;
       }
       if (event.key === 'ArrowUp') {
         event.preventDefault();
-        this.slashActiveIndex.update(
-          (i) => (i - 1 + items.length) % items.length,
-        );
+        this.slashActiveIndex.update((i) => cycleIndex(i, items.length, -1));
         return;
       }
       if (event.key === 'Escape') {

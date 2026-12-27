@@ -7,10 +7,10 @@ import {
   output,
 } from '@angular/core';
 import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
-import type { ParsedPinChip } from '@features/transcript/utils/attached-files';
+import type { ParsedPinChip } from '@shared/domain/attached-files';
 import { fileExtension } from '@shared/utils/file-tree';
 import { renderMarkdown } from '@shared/utils/markdown';
-import { safeBacktickFence } from '@features/workspace/utils/pin';
+import { safeBacktickFence } from '@shared/domain/pin';
 
 /**
  * Modal displaying the full details of a pinned code chip (file path, range,

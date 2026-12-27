@@ -12,14 +12,14 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { CodeBlockModalService } from '@features/workspace/services/code-block-modal.service';
+import { CodeBlockModalService } from '@features/editor/services/code-block-modal.service';
 import { renderMarkdown } from '@shared/utils/markdown';
 import {
   placePopover,
   type PopoverAnchor,
   type PopoverSize,
 } from '@shared/utils/popover-placement';
-import { MarkdownEditor } from '@features/composer/components/markdown-editor/markdown-editor';
+import { MarkdownEditor } from '@features/editor/components/markdown-editor/markdown-editor';
 
 export interface AnnotationTarget {
   readonly path: string;

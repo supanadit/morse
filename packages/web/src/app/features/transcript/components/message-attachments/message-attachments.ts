@@ -8,11 +8,11 @@ import {
 } from '@angular/core';
 import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
 import type { PromptAttachment } from '@morse/protocol';
-import type { ParsedFileChip, ParsedPinChip } from '@features/transcript/utils/attached-files';
+import type { ParsedFileChip, ParsedPinChip } from '@shared/domain/attached-files';
 import { fileBaseName, fileIconKind, type FileIconKind } from '@shared/utils/file-tree';
 import { renderMarkdown } from '@shared/utils/markdown';
 import { FileIcon } from '@shared/ui/file-icon/file-icon';
-import { NoteHoverDirective } from '@features/workspace/components/pin-annotation/note-hover.directive';
+import { NoteHoverDirective } from '@shared/ui/note-hover/note-hover.directive';
 
 @Component({
   selector: 'app-message-attachments',

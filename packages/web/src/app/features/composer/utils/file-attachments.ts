@@ -1,5 +1,5 @@
 import type { EditorSelectionPayload, PromptAttachment } from '@morse/protocol';
-import { pinRangeLabel } from '@features/workspace/utils/pin';
+import { pinRangeLabel } from '@shared/domain/pin';
 
 export const MAX_TEXT_FILE_BYTES = 256 * 1024;
 export const MAX_IMAGE_FILE_BYTES = 10 * 1024 * 1024;

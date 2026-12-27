@@ -15,18 +15,18 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
-import { CodeBlockModalService } from '@features/workspace/services/code-block-modal.service';
+import { CodeBlockModalService } from '@features/editor/services/code-block-modal.service';
 import {
   fenceLanguageLabel,
   virtualPathForFence,
-} from '@features/workspace/utils/code-block-languages';
+} from '@features/editor/utils/code-block-languages';
 import {
   findCodeBlockAtOffset,
   parseComposerCodeBlocks,
   replaceComposerCodeBlock,
   type ComposerCodeBlock,
-} from '@features/composer/utils/composer-code-blocks';
-import { highlightComposerMarkdown } from '@features/composer/utils/composer-markdown';
+} from '@features/editor/utils/composer-code-blocks';
+import { highlightComposerMarkdown } from '@features/editor/utils/composer-markdown';
 import { fileIconKind, type FileIconKind } from '@shared/utils/file-tree';
 import { FileIcon } from '@shared/ui/file-icon/file-icon';
 

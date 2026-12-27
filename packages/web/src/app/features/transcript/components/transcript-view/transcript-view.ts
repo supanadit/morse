@@ -18,32 +18,25 @@ import type {
 } from '@morse/protocol';
 import { DiagramCanvasService } from '@features/transcript/services/diagram-canvas.service';
 import { EngineCatalogService } from '@features/sessions/services/engine-catalog.service';
-import { relativePathWithinWorkspace } from '@features/workspace/services/workspace-tabs.service';
+import { relativePathWithinWorkspace } from '@shared/domain/workspace-paths';
 import {
   parseUserMessage,
   type ParsedPinChip,
   type ParsedUserMessage,
-} from '@features/transcript/utils/attached-files';
-import { parseLineRangeFragment } from '@features/workspace/utils/pin';
+} from '@shared/domain/attached-files';
+import { parseLineRangeFragment } from '@shared/domain/pin';
 import { renderMarkdown } from '@shared/utils/markdown';
-import type { ModelOption } from '@features/composer/components/chat-composer/chat-composer';
-import type { ImagePreviewItem } from '@shared/ui/image-lightbox-modal/image-lightbox-modal';
+import type { ModelOption } from '@shared/domain/model-option';
+import type { ImagePreviewItem } from '@shared/ui/image-lightbox-modal/image-lightbox-modal.models';
 import { MessageAttachments } from '@features/transcript/components/message-attachments/message-attachments';
 import { TranscriptDivider } from '@features/transcript/components/transcript-divider/transcript-divider';
-import { TurnMinimap, type TurnMinimapItem } from '@features/transcript/components/turn-minimap/turn-minimap';
+import { TurnMinimap } from '@features/transcript/components/turn-minimap/turn-minimap';
 import { TurnTrace } from '@features/transcript/components/turn-trace/turn-trace';
-
-export interface TranscriptFileOpenEvent {
-  cwd: string;
-  path: string;
-  startLine?: number;
-  endLine?: number;
-}
-
-export interface TranscriptEditSubmitEvent {
-  message: SessionMessage;
-  text: string;
-}
+import type { TurnMinimapItem } from '@shared/domain/session-ui-events';
+import type {
+  TranscriptEditSubmitEvent,
+  TranscriptFileOpenEvent,
+} from '@features/transcript/models/transcript.models';
 
 /**
  * Renders the scrollable session transcript, message attachments/dividers,

@@ -14,7 +14,7 @@ import {
 } from '@core/api/session-api.service';
 import { WorkspaceApiService } from '@core/api/workspace-api.service';
 import { CODE_VIEWER_LOADER } from '@features/workspace/components/code-viewer/code-viewer-loader';
-import { WORKSPACE_ITEM_MIME } from '@features/workspace/utils/workspace-drag';
+import { WORKSPACE_ITEM_MIME } from '@shared/domain/workspace-drag';
 
 describe('App', () => {
   const mockEngines: EngineInfo[] = [
@@ -1302,9 +1302,11 @@ describe('App', () => {
       onNewSession(cwd?: string): void;
       onCloseTab(id: string): void;
       onSelectSession(id: string): Promise<void>;
-      onModelChange(modelId: string): Promise<void>;
-      onModeChange(modeId: string): Promise<void>;
-      onThinkingChange(level: string): Promise<void>;
+      engineController: {
+        onModelChange(modelId: string): Promise<void>;
+        onModeChange(modeId: string): Promise<void>;
+        onThinkingChange(level: string): Promise<void>;
+      };
       selectedModel(): string;
       selectedMode(): string | undefined;
       selectedThinking(): string | undefined;
@@ -1318,9 +1320,9 @@ describe('App', () => {
     ) as HTMLTextAreaElement;
     textarea.value = 'Unsent draft on sess-1';
     textarea.dispatchEvent(new Event('input'));
-    await app.onModelChange('claude-opus-5-5');
-    await app.onModeChange('plan');
-    await app.onThinkingChange('low');
+    await app.engineController.onModelChange('claude-opus-5-5');
+    await app.engineController.onModeChange('plan');
+    await app.engineController.onThinkingChange('low');
     fixture.detectChanges();
 
     // Open a brand new draft tab: neither draft text nor model/mode/thinking should leak
@@ -1563,10 +1565,12 @@ describe('App', () => {
 
     // Selecting a different engine on an active session opens the switch confirmation modal
     const appInstance = fixture.componentInstance as unknown as {
-      onSelectEngine(engineId: string): void;
-      confirmSwitchEngine(): Promise<void>;
+      engineController: {
+        onSelectEngine(engineId: string): void;
+        confirmSwitchEngine(): Promise<void>;
+      };
     };
-    appInstance.onSelectEngine('claude');
+    appInstance.engineController.onSelectEngine('claude');
     await new Promise((r) => setTimeout(r, 0));
     await fixture.whenStable();
     fixture.detectChanges();
@@ -1581,7 +1585,7 @@ describe('App', () => {
     ).toContain('Continue work on Claude');
 
     // Confirming switch updates active engine and renders the handoff divider in transcript
-    await appInstance.confirmSwitchEngine();
+    await appInstance.engineController.confirmSwitchEngine();
     await fixture.whenStable();
     fixture.detectChanges();
 

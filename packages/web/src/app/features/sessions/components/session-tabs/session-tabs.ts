@@ -8,32 +8,11 @@ import {
 } from '@angular/core';
 import { fileIconKind, type FileIconKind } from '@shared/utils/file-tree';
 import { FileIcon } from '@shared/ui/file-icon/file-icon';
-
-export interface SessionTabItem {
-  id: string;
-  title: string;
-  engineId: string;
-  streaming: boolean;
-  isDraft?: boolean;
-  isFile?: boolean;
-  isPrompt?: boolean;
-  dirty?: boolean;
-  tooltip?: string;
-}
-
-export interface SessionFileChipItem {
-  id: string;
-  title: string;
-  /** Shown on a second line only when another open chip shares `title`. */
-  dir?: string;
-  path: string;
-  badge?: string;
-}
-
-export interface TabReorderEvent {
-  fromIndex: number;
-  toIndex: number;
-}
+import type {
+  SessionFileChipItem,
+  SessionTabItem,
+  TabReorderEvent,
+} from '../../models/session.models';
 
 interface ContextMenuState {
   kind: 'tab' | 'chip';

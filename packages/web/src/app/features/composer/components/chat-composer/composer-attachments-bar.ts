@@ -19,10 +19,10 @@ import {
   pinRangeLabel,
   type CodePin,
   type PinMergePlan,
-} from '@features/workspace/utils/pin';
+} from '@shared/domain/pin';
 import { FileIcon } from '@shared/ui/file-icon/file-icon';
-import { NoteHoverDirective } from '@features/workspace/components/pin-annotation/note-hover.directive';
-import type { PinNoteEditRequest } from './chat-composer';
+import { NoteHoverDirective } from '@shared/ui/note-hover/note-hover.directive';
+import type { PinNoteEditRequest } from '../../models/composer.models';
 
 /**
  * Renders the composer attachment strip: pinned code/path chips,

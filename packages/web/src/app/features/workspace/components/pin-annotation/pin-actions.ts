@@ -5,8 +5,8 @@ import {
   input,
   output,
 } from '@angular/core';
-import { noteFirstLineLabel } from '@features/workspace/utils/pin';
-import { NoteHoverDirective } from './note-hover.directive';
+import { noteFirstLineLabel } from '@shared/domain/pin';
+import { NoteHoverDirective } from '@shared/ui/note-hover/note-hover.directive';
 
 /**
  * Floating `Notes` / `Cancel` action pair anchored to a pinned code range in

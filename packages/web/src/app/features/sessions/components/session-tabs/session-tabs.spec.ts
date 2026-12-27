@@ -1,10 +1,10 @@
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
-import {
-  SessionTabs,
-  type SessionFileChipItem,
-  type SessionTabItem,
-} from './session-tabs';
+import { SessionTabs } from './session-tabs';
+import type {
+  SessionFileChipItem,
+  SessionTabItem,
+} from '../../models/session.models';
 
 describe('SessionTabs context menu', () => {
   const sampleTabs: SessionTabItem[] = [

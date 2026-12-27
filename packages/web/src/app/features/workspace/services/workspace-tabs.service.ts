@@ -5,88 +5,22 @@ import type {
   PersistedFileTab,
 } from '@morse/protocol';
 import { fileBaseName, fileDirName, languageLabelForPath } from '@shared/utils/file-tree';
-import { statusByPath, type ChangeKind } from '@features/git/utils/git-status';
+import { statusByPath, type ChangeKind } from '@shared/domain/git-status';
 import { readStorage, writeStorageBool } from '@core/utils/storage';
-import { extractApiErrorMessage } from '@core/utils/api-error';
 import { WorkspaceApiService } from '@core/api/workspace-api.service';
+import {
+  makeFileTabId,
+  normalizeRelativePath,
+} from '@shared/domain/workspace-paths';
+import type { FileTabState } from '../models/workspace-tab.models';
+import { WorkspaceIndexService } from './workspace-index.service';
+import {
+  loadDiffTabPatch,
+  loadFileTabPatch,
+} from '../utils/workspace-file-loaders';
 
-export const FILE_TAB_PREFIX = 'file:';
-export const MENTION_TAB_PREFIX = 'mention:';
 export const STORAGE_WORD_WRAP_KEY = 'morse.v2.codeViewerWrap';
 const MOBILE_WRAP_MEDIA = '(max-width: 900px)';
-
-export interface FileTabState {
-  /**
-   * `mention:<sessionId>:<path>` when attached to a session (shown as a chip in
-   * the second row), or `file:<cwd>::<path>` when opened standalone with no session.
-   */
-  readonly id: string;
-  /** Owning session/draft id when this file is shown as a session chip. */
-  readonly sessionId?: string;
-  /** True when rendered in the second row of chips beneath the session tabs. */
-  readonly mention?: boolean;
-  readonly cwd: string;
-  readonly path: string;
-  readonly title: string;
-  readonly language: string;
-  readonly content: string;
-  readonly size: number;
-  readonly binary: boolean;
-  readonly mimeType?: string;
-  readonly truncated: boolean;
-  readonly loading: boolean;
-  readonly error?: string;
-  readonly diff?: string;
-  readonly diffLoading: boolean;
-  readonly diffError?: string;
-  readonly mode: DiffViewMode;
-  readonly commitHash?: string;
-  readonly focusLine?: number;
-  readonly focusEndLine?: number;
-  readonly focusNonce: number;
-  readonly reloadNonce?: number;
-}
-
-export function isFileTabId(id: string | null | undefined): boolean {
-  return (
-    typeof id === 'string' &&
-    (id.startsWith(FILE_TAB_PREFIX) || id.startsWith(MENTION_TAB_PREFIX))
-  );
-}
-
-export function isMentionTabId(id: string | null | undefined): boolean {
-  return typeof id === 'string' && id.startsWith(MENTION_TAB_PREFIX);
-}
-
-export function makeFileTabId(
-  cwd: string,
-  path: string,
-  sessionId?: string,
-): string {
-  if (sessionId) {
-    return `${MENTION_TAB_PREFIX}${sessionId}:${path}`;
-  }
-  return `${FILE_TAB_PREFIX}${cwd}::${path}`;
-}
-
-/**
- * Returns the set of basenames appearing more than once across `tabs` so chips
- * only spend a second line on the directory path when disambiguation helps.
- */
-export function duplicateBasenames(
-  tabs: readonly Pick<FileTabState, 'title'>[],
-): Set<string> {
-  const counts = new Map<string, number>();
-  for (const tab of tabs) {
-    const key = tab.title.toLowerCase();
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const dupes = new Set<string>();
-  for (const [key, count] of counts) {
-    if (count > 1) dupes.add(key);
-  }
-  return dupes;
-}
 
 /**
  * Signal-based store for open read-only code-viewer tabs, per-session file
@@ -95,12 +29,9 @@ export function duplicateBasenames(
 @Injectable({ providedIn: 'root' })
 export class WorkspaceTabsService {
   private readonly api = inject(WorkspaceApiService);
+  private readonly workspaceIndex = inject(WorkspaceIndexService);
 
   private readonly tabsMap = signal<ReadonlyMap<string, FileTabState>>(new Map());
-  private readonly gitStatusMap = signal<ReadonlyMap<string, GitStatus>>(new Map());
-  private readonly filesIndexMap = signal<ReadonlyMap<string, readonly string[]>>(
-    new Map(),
-  );
   private readonly preferredDiffMode = signal<DiffViewMode>('file');
   private readonly wordWrapState = signal<boolean>(readStoredWordWrap());
   private readonly scrollStates = new Map<
@@ -141,26 +72,20 @@ export class WorkspaceTabsService {
   }
 
   gitStatusFor(cwd: string | undefined): GitStatus | undefined {
-    if (!cwd) return undefined;
-    return this.gitStatusMap().get(cwd);
+    return this.workspaceIndex.gitStatusFor(cwd);
   }
 
   statusMapFor(cwd: string | undefined): Map<string, ChangeKind> {
-    return statusByPath(this.gitStatusFor(cwd));
+    return this.workspaceIndex.statusMapFor(cwd);
   }
 
   filesFor(cwd: string | undefined): readonly string[] {
-    if (!cwd) return [];
-    return this.filesIndexMap().get(cwd) ?? [];
+    return this.workspaceIndex.filesFor(cwd);
   }
 
   setGitStatus(cwd: string, status: GitStatus): void {
     if (!cwd) return;
-    this.gitStatusMap.update((prev) => {
-      const next = new Map(prev);
-      next.set(cwd, status);
-      return next;
-    });
+    this.workspaceIndex.setGitStatus(cwd, status);
     const dirty = statusByPath(status);
     this.tabsMap.update((prev) => {
       let changed = false;
@@ -182,13 +107,11 @@ export class WorkspaceTabsService {
 
   async refreshGitStatus(cwd: string): Promise<GitStatus | undefined> {
     if (!cwd) return undefined;
-    try {
-      const status = await this.api.gitStatus(cwd);
+    const status = await this.workspaceIndex.fetchGitStatus(cwd);
+    if (status) {
       this.setGitStatus(cwd, status);
-      return status;
-    } catch {
-      return undefined;
     }
+    return status;
   }
 
   async reloadTabsForCwd(cwd: string): Promise<void> {
@@ -198,18 +121,7 @@ export class WorkspaceTabsService {
   }
 
   async refreshFilesIndex(cwd: string): Promise<readonly string[]> {
-    if (!cwd) return [];
-    try {
-      const listing = await this.api.listFiles(cwd);
-      this.filesIndexMap.update((prev) => {
-        const next = new Map(prev);
-        next.set(cwd, listing.files);
-        return next;
-      });
-      return listing.files;
-    } catch {
-      return this.filesFor(cwd);
-    }
+    return this.workspaceIndex.refreshFilesIndex(cwd);
   }
 
   openFile(
@@ -522,42 +434,14 @@ export class WorkspaceTabsService {
     const tab = this.tabsMap().get(id);
     if (!tab) return;
     this.patchTab(id, { loading: true, error: undefined });
-    try {
-      const preview = await this.api.readFile(tab.cwd, tab.path);
-      this.patchTab(id, {
-        content: preview.content,
-        size: preview.size,
-        binary: preview.binary,
-        mimeType: preview.mimeType,
-        truncated: preview.truncated,
-        loading: false,
-        error: undefined,
-      });
-    } catch (error) {
-      this.patchTab(id, {
-        loading: false,
-        error: extractApiErrorMessage(error, 'Failed to read file'),
-      });
-    }
+    this.patchTab(id, await loadFileTabPatch(this.api, tab));
   }
 
   private async loadDiff(id: string): Promise<void> {
     const tab = this.tabsMap().get(id);
     if (!tab) return;
     this.patchTab(id, { diffLoading: true, diffError: undefined });
-    try {
-      const result = await this.api.gitDiff(tab.cwd, tab.path, tab.commitHash);
-      this.patchTab(id, {
-        diff: result.diff,
-        diffLoading: false,
-        diffError: undefined,
-      });
-    } catch (error) {
-      this.patchTab(id, {
-        diffLoading: false,
-        diffError: extractApiErrorMessage(error, 'Failed to load diff'),
-      });
-    }
+    this.patchTab(id, await loadDiffTabPatch(this.api, tab));
   }
 
   private patchTab(id: string, patch: Partial<FileTabState>): void {
@@ -582,38 +466,3 @@ function readStoredWordWrap(): boolean {
   return !isCompact;
 }
 
-export function normalizeRelativePath(raw: string): string {
-  return raw
-    .trim()
-    .split('\\')
-    .join('/')
-    .replace(/^\.\//, '')
-    .replace(/^\/+/, '');
-}
-
-/**
- * Resolve a `file://` URI path against the active workspace root, returning
- * the project-relative path when it lives inside `cwd`, or `undefined`.
- */
-export function relativePathWithinWorkspace(
-  absoluteFilePath: string,
-  workspaceCwd: string | undefined,
-): string | undefined {
-  if (!workspaceCwd) return undefined;
-  const normFile = absoluteFilePath
-    .split('\\')
-    .join('/')
-    .replace(/^\/+([a-zA-Z]:\/)/, '$1');
-  const normRoot = workspaceCwd
-    .split('\\')
-    .join('/')
-    .replace(/^\/+([a-zA-Z]:\/)/, '$1')
-    .replace(/\/+$/, '');
-  const isWindows = /^[a-zA-Z]:\//.test(normRoot);
-  const cmpFile = isWindows ? normFile.toLowerCase() : normFile;
-  const cmpRoot = isWindows ? normRoot.toLowerCase() : normRoot;
-  if (!cmpFile.startsWith(`${cmpRoot}/`)) {
-    return undefined;
-  }
-  return normFile.slice(normRoot.length + 1);
-}

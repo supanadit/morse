@@ -25,12 +25,7 @@ import {
   switchMap,
 } from 'rxjs';
 import { EngineApiService } from '@core/api/engine-api.service';
-
-export interface ProjectPickerOption {
-  name: string;
-  path: string;
-  sessionCount: number;
-}
+import type { ProjectPickerOption } from '../../models/session.models';
 
 @Component({
   selector: 'app-project-picker',

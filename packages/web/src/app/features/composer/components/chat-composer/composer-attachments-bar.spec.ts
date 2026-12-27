@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
 import type { EditorSelectionPayload } from '@morse/protocol';
-import { planPinMerge, type CodeRangePin } from '@features/workspace/utils/pin';
+import { planPinMerge, type CodeRangePin } from '@shared/domain/pin';
 import { ComposerAttachmentsBar } from './composer-attachments-bar';
 
 describe('ComposerAttachmentsBar live selection merge states', () => {

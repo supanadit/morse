@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { GitPanelService } from '@features/git/services/git-panel.service';
 import { GitReposService } from '@features/git/services/git-repos.service';
-import type { GitChangeGroup, GitChangeItem } from '@features/git/utils/git-status';
+import type { GitChangeGroup, GitChangeItem } from '@shared/domain/git-status';
 import { GitRepoPicker } from '@features/git/components/git-repo-picker/git-repo-picker';
 import { GitBranchPicker } from './git-branch-picker';
 import { GitChangeList } from './git-change-list';

@@ -7,7 +7,7 @@ import {
   type CodePin,
   type CodeRangePin,
   type PinRangeRequest,
-} from '@features/workspace/utils/pin';
+} from '@shared/domain/pin';
 
 export interface AddPinOptions {
   /** Full file text used to re-slice exact, deduplicated content when merging. */

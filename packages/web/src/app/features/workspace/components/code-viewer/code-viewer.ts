@@ -33,7 +33,7 @@ import {
   pinRangeLabel,
   type CodeRangePin,
   type PinRangeRequest,
-} from '@features/workspace/utils/pin';
+} from '@shared/domain/pin';
 import type { PopoverAnchor } from '@shared/utils/popover-placement';
 import { PinActions } from '@features/workspace/components/pin-annotation/pin-actions';
 import {
@@ -41,7 +41,6 @@ import {
   type AnnotationTarget,
 } from '@features/workspace/components/pin-annotation/pin-annotation';
 import {
-  bandCandidates,
   buildDiffExtensions,
   buildSplitDocuments,
   buildUnifiedDocument,
@@ -54,8 +53,6 @@ import {
 import {
   buildViewerExtensions,
   flashExtension,
-  pinLineDeco,
-  pinMarkDeco,
   pinTintField,
   revealAndHighlightRange,
   searchCurrentMatchDeco,
@@ -66,6 +63,10 @@ import {
   setSearchMatchesEffect,
 } from './code-viewer-extensions';
 import { loadLanguage } from './code-viewer-languages';
+import {
+  buildFilePinDecorationRanges,
+  resolvePinBandTarget,
+} from './code-viewer-pins';
 import {
   buildDiffOverviewSegments,
   buildFileOverviewSegments,
@@ -1087,29 +1088,7 @@ export class CodeViewer {
     if (this.mode() === 'file') {
       const view = this.mainView;
       if (view) {
-        const doc = view.state.doc;
-        const ranges: Range<Decoration>[] = [];
-        for (const pin of pins) {
-          const first = Math.min(Math.max(1, pin.startLine), doc.lines);
-          const last = Math.min(Math.max(first, pin.endLine ?? first), doc.lines);
-          if (pin.startColumn !== undefined && pin.endColumn !== undefined) {
-            const firstLine = doc.line(first);
-            const lastLine = doc.line(last);
-            const fromOffset =
-              firstLine.from +
-              Math.max(0, Math.min(pin.startColumn - 1, firstLine.length));
-            const toOffset =
-              lastLine.from +
-              Math.max(0, Math.min(pin.endColumn, lastLine.length));
-            if (fromOffset < toOffset) {
-              ranges.push(pinMarkDeco.range(fromOffset, toOffset));
-              continue;
-            }
-          }
-          for (let lineNum = first; lineNum <= last; lineNum += 1) {
-            ranges.push(pinLineDeco.range(doc.line(lineNum).from));
-          }
-        }
+        const ranges = buildFilePinDecorationRanges(pins, view.state.doc);
         view.dispatch({
           effects: setPinTintsEffect.of(Decoration.set(ranges, true)),
         });
@@ -1230,32 +1209,11 @@ export class CodeViewer {
     }
     const actions: BandAction[] = [];
     for (const pin of this.pins()) {
-      let best:
-        | {
-            surface: MountedSurface;
-            startLine: number;
-            endLine: number;
-            rank: number;
-          }
-        | undefined;
-      for (const surface of surfaces) {
-        const candidates = surface.diffDoc
-          ? bandCandidates(surface.diffDoc, pin)
-          : [
-              {
-                startLine: pin.startLine,
-                endLine: pin.endLine ?? pin.startLine,
-                rank: 0,
-              },
-            ];
-        for (const candidate of candidates) {
-          if (!best || candidate.rank < best.rank) {
-            best = { surface, ...candidate };
-          }
-        }
-      }
+      const best = resolvePinBandTarget(pin, surfaces);
       if (!best) continue;
-      const view = best.surface.view;
+      const surface = surfaces[best.surfaceIndex];
+      if (!surface) continue;
+      const view = surface.view;
       const doc = view.state.doc;
       const startNum = Math.min(Math.max(1, best.startLine), doc.lines);
       const endNum = Math.min(Math.max(startNum, best.endLine), doc.lines);

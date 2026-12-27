@@ -11,8 +11,8 @@ import {
   fileIconKind,
   type FileIconKind,
 } from '@shared/utils/file-tree';
-import type { GitChangeGroup, GitChangeItem } from '@features/git/utils/git-status';
-import { setWorkspaceDragData } from '@features/workspace/utils/workspace-drag';
+import type { GitChangeGroup, GitChangeItem } from '@shared/domain/git-status';
+import { setWorkspaceDragData } from '@shared/domain/workspace-drag';
 import { FileIcon } from '@shared/ui/file-icon/file-icon';
 
 /**

@@ -25,10 +25,10 @@ import {
   formatDirChangeSummary,
   type ChangeKind,
   type DirChangeSummary,
-} from '@features/git/utils/git-status';
+} from '@shared/domain/git-status';
 import { readStorageJson, writeStorageJson } from '@core/utils/storage';
 import { extractApiErrorMessage } from '@core/utils/api-error';
-import { setWorkspaceDragData } from '@features/workspace/utils/workspace-drag';
+import { setWorkspaceDragData } from '@shared/domain/workspace-drag';
 import { FileIcon } from '@shared/ui/file-icon/file-icon';
 
 interface TreeRow {

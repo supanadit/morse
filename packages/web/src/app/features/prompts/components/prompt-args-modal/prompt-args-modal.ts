@@ -14,17 +14,10 @@ import {
   findMissingRequiredArgs,
   mapInlineArgsToValues,
   renderPromptTemplate,
-  type PromptAttachment,
   type PromptTemplate,
 } from '@morse/protocol';
-import { CodeBlockModalService } from '@features/workspace/services/code-block-modal.service';
-
-export interface PendingPromptTemplateRequest {
-  readonly template: PromptTemplate;
-  readonly rawArgs?: string;
-  readonly attachments: PromptAttachment[];
-  readonly isStreaming: boolean;
-}
+import { CodeBlockModalService } from '@features/editor/services/code-block-modal.service';
+import type { PendingPromptTemplateRequest } from '../../models/prompt.models';
 
 @Component({
   selector: 'app-prompt-args-modal',

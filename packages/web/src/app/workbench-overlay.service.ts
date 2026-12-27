@@ -1,9 +1,9 @@
 import { Injectable, signal } from '@angular/core';
-import type { PinNoteEditRequest } from '@features/composer/components/chat-composer/chat-composer';
-import type { PendingPromptTemplateRequest } from '@features/prompts/components/prompt-args-modal/prompt-args-modal';
-import type { ParsedPinChip } from '@features/transcript/utils/attached-files';
-import type { CompactConfirmRequest } from '@shared/ui/compact-confirm-modal/compact-confirm-modal';
-import type { ImagePreviewItem } from '@shared/ui/image-lightbox-modal/image-lightbox-modal';
+import type { PinNoteEditRequest } from '@features/composer/models/composer.models';
+import type { PendingPromptTemplateRequest } from '@features/prompts/models/prompt.models';
+import type { ParsedPinChip } from '@shared/domain/attached-files';
+import type { CompactConfirmRequest } from '@shared/ui/compact-confirm-modal/compact-confirm-modal.models';
+import type { ImagePreviewItem } from '@shared/ui/image-lightbox-modal/image-lightbox-modal.models';
 
 export interface TuiModalState {
   engineId: string;

@@ -13,13 +13,8 @@ import type {
   ElicitationField,
   PendingInteraction,
   PermissionOption,
-  ResolveInteractionRequest,
 } from '@morse/protocol';
-
-export interface InteractionSubmitEvent {
-  interactionId: string;
-  resolution: ResolveInteractionRequest;
-}
+import type { InteractionSubmitEvent } from '@shared/domain/session-ui-events';
 
 export interface QuestionStep {
   readonly primary: ElicitationField;

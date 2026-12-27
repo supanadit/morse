@@ -6,7 +6,7 @@ import {
   output,
   signal,
 } from '@angular/core';
-import type { DropdownOption } from '@shared/ui/ui-dropdown/ui-dropdown';
+import type { DropdownOption } from '@shared/ui/ui-dropdown/ui-dropdown.models';
 
 @Component({
   selector: 'app-composer-controls-sheet',

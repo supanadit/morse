@@ -5,7 +5,7 @@ import {
   partitionGitChanges,
   type GitChangeGroup,
   type GitChangeItem,
-} from '@features/git/utils/git-status';
+} from '@shared/domain/git-status';
 import { GitLogService } from './git-log.service';
 import { GitReposService } from './git-repos.service';
 import { WorkspaceApiService } from '@core/api/workspace-api.service';

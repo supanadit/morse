@@ -1,15 +1,13 @@
 import { Component, input, output } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
-import { CodeBlockModalService } from '@features/workspace/services/code-block-modal.service';
-import { parseComposerCodeBlocks } from '@features/composer/utils/composer-code-blocks';
+import { CodeBlockModalService } from '@features/editor/services/code-block-modal.service';
+import { parseComposerCodeBlocks } from '@features/editor/utils/composer-code-blocks';
 import { ChatComposer } from '@features/composer/components/chat-composer/chat-composer';
 import { PinAnnotation } from '@features/workspace/components/pin-annotation/pin-annotation';
 import { CODE_EDITOR_LOADER } from './code-editor-loader';
-import {
-  CodeEditorModal,
-  type CodeEditorApplyEvent,
-} from './code-editor-modal';
+import { CodeEditorModal } from './code-editor-modal';
+import type { CodeEditorApplyEvent } from '@features/editor/models/editor.models';
 import type { CodeEditorCursor } from './code-editor-surface';
 
 @Component({

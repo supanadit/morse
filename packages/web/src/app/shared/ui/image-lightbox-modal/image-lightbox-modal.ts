@@ -1,9 +1,5 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
-
-export interface ImagePreviewItem {
-  readonly src: string;
-  readonly name: string;
-}
+import type { ImagePreviewItem } from './image-lightbox-modal.models';
 
 @Component({
   selector: 'app-image-lightbox-modal',

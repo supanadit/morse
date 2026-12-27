@@ -23,7 +23,7 @@ import {
   type DiffRow,
   type ParsedDiff,
 } from '@features/workspace/utils/diff-parser';
-import type { CodeRangePin, PinRangeRequest } from '@features/workspace/utils/pin';
+import type { CodeRangePin, PinRangeRequest } from '@shared/domain/pin';
 
 export type DiffLineKind = 'context' | 'add' | 'del' | 'blank';
 export type DiffSide = 'old' | 'new' | 'both';

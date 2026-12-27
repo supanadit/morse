@@ -39,7 +39,7 @@
         class="command-trigger"
         title="Search or run a command"
         aria-label="Search or run a command"
-        (click)="openCommandPalette()"
+        (click)="overlays.openCommandPalette()"
       >
         <svg
           class="command-icon"
@@ -93,7 +93,7 @@
           [attr.aria-pressed]="usagePanelOpen()"
           title="Toggle Usage sidebar"
           aria-label="Toggle Usage sidebar"
-          (click)="toggleUsagePanel()"
+          (click)="layoutController.toggleUsagePanel()"
         >
           <svg
             viewBox="0 0 16 16"
@@ -142,7 +142,7 @@
             [attr.aria-pressed]="filesPanelOpen()"
             title="Toggle Files sidebar"
             aria-label="Toggle Files sidebar"
-            (click)="toggleFilesPanel()"
+            (click)="layoutController.toggleFilesPanel()"
           >
             <svg
               viewBox="0 0 16 16"
@@ -165,7 +165,7 @@
             [attr.aria-pressed]="gitPanelOpen()"
             title="Toggle Git sidebar"
             aria-label="Toggle Git sidebar"
-            (click)="toggleGitPanel()"
+            (click)="layoutController.toggleGitPanel()"
           >
             <span aria-hidden="true">⎇</span>
             @if (activeGitChangeCount() > 0) {
@@ -201,7 +201,7 @@
           [attr.aria-pressed]="usagePanelOpen()"
           title="Engine usage & quota"
           aria-label="Toggle Usage sidebar"
-          (click)="toggleUsagePanel()"
+          (click)="layoutController.toggleUsagePanel()"
         >
           <svg
             viewBox="0 0 16 16"
@@ -297,7 +297,7 @@
           type="button"
           class="sidebar-scrim"
           aria-label="Close sidebar drawer"
-          (click)="closeSidebarDrawer()"
+          (click)="layoutController.closeSidebarDrawer()"
         ></button>
       }
       <div
@@ -355,10 +355,10 @@
             class="sidebar-resize-handle"
             title="Drag to resize sidebar · Double-click to reset"
             appPaneResize
-            (resizeStart)="onSidebarResizeStart($event)"
-            (resizeDelta)="onSidebarResizeMove($event)"
-            (resizeEnd)="onSidebarResizeEnd()"
-            (resizeReset)="resetSidebarWidth()"
+            (resizeStart)="layoutController.onSidebarResizeStart($event)"
+            (resizeDelta)="layoutController.onSidebarResizeMove($event)"
+            (resizeEnd)="layoutController.onSidebarResizeEnd()"
+            (resizeReset)="layoutController.resetSidebarWidth()"
           ></div>
         }
       </div>
@@ -431,8 +431,8 @@
             [thinkingLevels]="thinkingLevels()"
             (scrollEvent)="onTranscriptScroll()"
             (loadOlder)="loadOlderMessages()"
-            (openPin)="openPinPreview($event)"
-            (openImage)="openImagePreview($event)"
+            (openPin)="overlays.openPinPreview($event)"
+            (openImage)="overlays.openImagePreview($event)"
             (openFile)="onOpenTranscriptFile($event)"
             (editSubmit)="submitEditUserMessage($event.message, $event.text)"
             (forkMessage)="forkUserMessage($event)"
@@ -560,12 +560,12 @@
               (dismissLiveSelection)="dismissLiveSelection()"
               (removePin)="removeComposerPin($event)"
               (openPinFile)="onOpenPinFile($event)"
-              (editPinNote)="openComposerPinNote($event)"
+              (editPinNote)="overlays.openComposerPinNote($event)"
               (workspaceItemDropped)="onWorkspaceItemDropped($event)"
-              (engineChange)="onSelectEngine($event)"
-              (modeChange)="onModeChange($event)"
-              (modelChange)="onModelChange($event)"
-              (thinkingChange)="onThinkingChange($event)"
+              (engineChange)="engineController.onSelectEngine($event)"
+              (modeChange)="engineController.onModeChange($event)"
+              (modelChange)="engineController.onModelChange($event)"
+              (thinkingChange)="engineController.onThinkingChange($event)"
               (submitPrompt)="onSubmitPrompt($event)"
               (queuePrompt)="onQueuePrompt($event)"
               (queueRemove)="onRemoveQueued($event)"
@@ -574,15 +574,15 @@
               (queueContinue)="onContinueQueue()"
               (queueContinueAnswer)="onContinueInterruptedAnswer()"
               (abortTurn)="onAbortTurn()"
-              (previewImage)="openImagePreview($event)"
+              (previewImage)="overlays.openImagePreview($event)"
               (newSessionRequest)="openProjectPicker()"
               (compactRequest)="onCompactRequest($event)"
-              (switchEngineRequest)="onSwitchEngineRequest($event)"
-              (keysRequest)="openKeysModal()"
+              (switchEngineRequest)="engineController.onSwitchEngineRequest($event)"
+              (keysRequest)="overlays.openKeysModal()"
               (promptsManagerRequest)="openPromptManager()"
               (promptTemplateInvoke)="onPromptTemplateInvoke($event)"
-              (requestQuota)="onRequestQuota($event)"
-              (tuiActionRequest)="openTuiAction($event)"
+              (requestQuota)="engineController.onRequestQuota($event)"
+              (tuiActionRequest)="engineController.openTuiAction($event)"
             />
           }
         </div>
@@ -602,7 +602,7 @@
                 ? 'Close Usage drawer'
                 : 'Close Files drawer'
           "
-          (click)="closeRightPanel()"
+          (click)="layoutController.closeRightPanel()"
         ></button>
       }
       <div
@@ -611,8 +611,8 @@
         [class.dragging-out]="rightPanelDrawerDragging()"
         [class.resizing]="resizingRightPanel()"
         [style.width.px]="rightPanelWidth()"
-        (dragstart)="onRightPanelDragStart($event)"
-        (dragend)="onRightPanelDragEnd()"
+        (dragstart)="layoutController.onRightPanelDragStart($event)"
+        (dragend)="layoutController.onRightPanelDragEnd()"
       >
         <div
           class="right-resize-handle"
@@ -624,17 +624,17 @@
                 : 'Drag to resize Files sidebar · Double-click to reset'
           "
           appPaneResize
-          (resizeStart)="onRightPanelResizeStart($event)"
-          (resizeDelta)="onSidebarResizeMove($event)"
-          (resizeEnd)="onSidebarResizeEnd()"
-          (resizeReset)="resetRightPanelWidth()"
+          (resizeStart)="layoutController.onRightPanelResizeStart($event)"
+          (resizeDelta)="layoutController.onSidebarResizeMove($event)"
+          (resizeEnd)="layoutController.onSidebarResizeEnd()"
+          (resizeReset)="layoutController.resetRightPanelWidth()"
         ></div>
         @if (panel === 'prompt' && activePromptTab(); as promptTab) {
           @defer (when promptInspectorOpen()) {
             <app-prompt-inspector
               [tab]="promptTab"
               [workspaceCwd]="activeWorkspaceCwd()"
-              (closePanel)="closeRightPanel()"
+              (closePanel)="layoutController.closeRightPanel()"
             />
           } @placeholder {
             <div class="bottom-drawer-loading">Loading inspector…</div>
@@ -651,17 +651,17 @@
             [loadingById]="quotaLoadingById()"
             [errorById]="quotaErrorById()"
             [checkedById]="quotaCheckedById()"
-            (refreshAll)="onRefreshAllQuotas()"
-            (refreshEngine)="onRefreshEngineQuota($event)"
+            (refreshAll)="engineController.onRefreshAllQuotas()"
+            (refreshEngine)="engineController.onRefreshEngineQuota($event)"
             (selectEngine)="onUsageSelectEngine($event)"
-            (closePanel)="closeRightPanel()"
+            (closePanel)="layoutController.closeRightPanel()"
           />
         } @else if (panel === 'files') {
           <app-file-explorer
             [cwd]="activeWorkspaceCwd()"
             [activeFilePath]="activeFileTab()?.path"
             (openFile)="onOpenExplorerFile($event)"
-            (closePanel)="closeRightPanel()"
+            (closePanel)="layoutController.closeRightPanel()"
           />
         } @else {
           @defer (when gitPanelOpen()) {
@@ -669,7 +669,7 @@
               [cwd]="activeGitCwd()"
               [activeFilePath]="activeFileTab()?.path"
               (openFile)="onOpenGitFile($event)"
-              (closePanel)="closeRightPanel()"
+              (closePanel)="layoutController.closeRightPanel()"
             />
           } @placeholder {
             <div class="bottom-drawer-loading">Loading Git…</div>
@@ -692,10 +692,10 @@
           class="bottom-resize-handle"
           title="Drag to resize Git Log · Double-click to reset"
           appPaneResize
-          (resizeStart)="onGitLogResizeStart($event)"
-          (resizeDelta)="onSidebarResizeMove($event)"
-          (resizeEnd)="onSidebarResizeEnd()"
-          (resizeReset)="resetGitLogHeight()"
+          (resizeStart)="layoutController.onGitLogResizeStart($event)"
+          (resizeDelta)="layoutController.onSidebarResizeMove($event)"
+          (resizeEnd)="layoutController.onSidebarResizeEnd()"
+          (resizeReset)="layoutController.resetGitLogHeight()"
         ></div>
       }
       <header class="bottom-drawer-bar">
@@ -710,7 +710,7 @@
             class="bottom-drawer-subtab"
             [class.active]="gitDrawerTab() === 'log'"
             [attr.aria-selected]="gitDrawerTab() === 'log'"
-            (click)="setGitDrawerTab('log')"
+            (click)="layoutController.setGitDrawerTab('log')"
           >
             Log
           </button>
@@ -720,7 +720,7 @@
             class="bottom-drawer-subtab"
             [class.active]="gitDrawerTab() === 'worktrees'"
             [attr.aria-selected]="gitDrawerTab() === 'worktrees'"
-            (click)="setGitDrawerTab('worktrees')"
+            (click)="layoutController.setGitDrawerTab('worktrees')"
           >
             Worktrees
           </button>
@@ -731,7 +731,7 @@
             class="bottom-drawer-btn"
             [title]="gitLogMaximized() ? 'Restore panel height' : 'Maximize Git panel'"
             [attr.aria-label]="gitLogMaximized() ? 'Restore panel height' : 'Maximize Git panel'"
-            (click)="toggleGitLogMaximized()"
+            (click)="layoutController.toggleGitLogMaximized()"
           >
             {{ gitLogMaximized() ? '⤡' : '⤢' }}
           </button>
@@ -740,7 +740,7 @@
             class="bottom-drawer-btn"
             title="Hide Git Log panel"
             aria-label="Hide Git Log panel"
-            (click)="closeGitLog()"
+            (click)="layoutController.closeGitLog()"
           >
             ▾
           </button>
@@ -783,18 +783,18 @@
           class="bottom-resize-handle"
           title="Drag to resize Terminal · Double-click to reset"
           appPaneResize
-          (resizeStart)="onTerminalResizeStart($event)"
-          (resizeDelta)="onSidebarResizeMove($event)"
-          (resizeEnd)="onSidebarResizeEnd()"
-          (resizeReset)="resetTerminalHeight()"
+          (resizeStart)="layoutController.onTerminalResizeStart($event)"
+          (resizeDelta)="layoutController.onSidebarResizeMove($event)"
+          (resizeEnd)="layoutController.onSidebarResizeEnd()"
+          (resizeReset)="layoutController.resetTerminalHeight()"
         ></div>
       }
       @defer (when terminalOpen()) {
         <app-terminal-drawer
           [cwd]="activeWorkspaceCwd()"
           [maximized]="terminalMaximized()"
-          (toggleMaximized)="toggleTerminalMaximized()"
-          (hideDrawer)="closeTerminalDrawer()"
+          (toggleMaximized)="layoutController.toggleTerminalMaximized()"
+          (hideDrawer)="layoutController.closeTerminalDrawer()"
         />
       } @placeholder {
         <div class="bottom-drawer-loading">Loading Terminal…</div>
@@ -813,7 +813,7 @@
             [class.active]="terminalOpen()"
             [attr.aria-pressed]="terminalOpen()"
             title="Toggle Terminal (Ctrl+`)"
-            (click)="toggleTerminal()"
+            (click)="layoutController.toggleTerminal()"
           >
             <span class="status-term-glyph" aria-hidden="true">&gt;_</span>
             <span>Terminal</span>
@@ -830,7 +830,7 @@
             [class.active]="gitLogOpen()"
             [attr.aria-pressed]="gitLogOpen()"
             title="Toggle Git Log panel"
-            (click)="toggleGitLog()"
+            (click)="layoutController.toggleGitLog()"
           >
             <span aria-hidden="true">⎇</span>
             <span>Git Log</span>
@@ -858,14 +858,14 @@
       [pin]="pin"
       [canOpenFile]="showWebChrome() && !!activeWorkspaceCwd() && pin.kind !== 'dir'"
       (openFile)="openPreviewedPinFile($event)"
-      (dismiss)="closePinPreview()"
+      (dismiss)="overlays.closePinPreview()"
     />
   }
 
   @if (previewingImage(); as img) {
     <app-image-lightbox-modal
       [image]="img"
-      (dismiss)="closeImagePreview()"
+      (dismiss)="overlays.closeImagePreview()"
     />
   }
 
@@ -873,7 +873,7 @@
     <app-compact-confirm-modal
       [request]="req"
       (confirm)="confirmCompact()"
-      (dismiss)="cancelCompactConfirm()"
+      (dismiss)="overlays.closeCompactConfirm()"
     />
   }
 
@@ -882,19 +882,19 @@
       [state]="sw"
       [fromEngineLabel]="formatEngineName(sw.fromEngineId)"
       [targetEngineLabel]="formatEngineName(sw.targetEngineId)"
-      (contextModeChange)="onSwitchContextModeSelect($event)"
-      (instructionsChange)="onSwitchInstructionsChange($event)"
-      (summaryDraftChange)="onSwitchSummaryDraftChange($event)"
-      (regenerate)="runPrepareSwitchEngine()"
-      (confirm)="confirmSwitchEngine()"
-      (dismiss)="closeSwitchEngineModal()"
+      (contextModeChange)="engineController.onSwitchContextModeSelect($event)"
+      (instructionsChange)="engineController.onSwitchInstructionsChange($event)"
+      (summaryDraftChange)="engineController.onSwitchSummaryDraftChange($event)"
+      (regenerate)="engineController.runPrepareSwitchEngine()"
+      (confirm)="engineController.confirmSwitchEngine()"
+      (dismiss)="engineController.closeSwitchEngineModal()"
     />
   }
 
   @if (keysModalOpen()) {
     <app-shortcuts-help-modal
       [groups]="shortcutGroups()"
-      (dismiss)="closeKeysModal()"
+      (dismiss)="overlays.closeKeysModal()"
     />
   }
 
@@ -902,7 +902,7 @@
     <app-prompt-args-modal
       [request]="pendingTpl"
       (confirm)="confirmPromptTemplateArgs($event)"
-      (dismiss)="closePromptTemplateArgs()"
+      (dismiss)="overlays.closePromptTemplateArgs()"
     />
   }
 
@@ -913,7 +913,7 @@
         [actionId]="tui.actionId"
         [title]="tui.title"
         [cwd]="tui.cwd"
-        (dismiss)="closeTuiModal()"
+        (dismiss)="overlays.closeTuiModal()"
       />
     }
   }
@@ -925,7 +925,7 @@
         [target]="editingComposerPinTarget()!"
         [note]="pinEdit.pin.note ?? ''"
         (save)="saveComposerPinNote($event)"
-        (dismiss)="closeComposerPinNote()"
+        (dismiss)="overlays.closeComposerPinNote()"
       />
     }
   }
@@ -946,7 +946,7 @@
       [items]="paletteItems()"
       [initialQuery]="paletteInitialQuery()"
       (selectItem)="onSelectPaletteItem($event)"
-      (dismiss)="closeCommandPalette()"
+      (dismiss)="overlays.closeCommandPalette()"
     />
   }
 
@@ -957,7 +957,7 @@
       [initialDirectory]="findInFilesInitialDir()"
       [initialQuery]="findInFilesInitialQuery()"
       (openMatch)="onOpenSearchMatch($event)"
-      (dismiss)="closeFindInFiles()"
+      (dismiss)="overlays.closeFindInFiles()"
     />
   }
 
@@ -966,7 +966,7 @@
       [projects]="projectPickerOptions()"
       [initialPath]="activeSession()?.cwd ?? selectedCwd()"
       (chooseDirectory)="onChooseProjectDirectory($event)"
-      (dismiss)="closeProjectPicker()"
+      (dismiss)="overlays.closeProjectPicker()"
     />
   }
 </div>

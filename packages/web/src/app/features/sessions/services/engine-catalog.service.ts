@@ -6,7 +6,7 @@ import type {
   SessionDetail,
   SlashCommandOption,
 } from '@morse/protocol';
-import type { ModelOption } from '@features/composer/components/chat-composer/chat-composer';
+import type { ModelOption } from '@shared/domain/model-option';
 import { extractApiErrorMessage } from '@core/utils/api-error';
 import type { SessionComposerControls } from '@features/composer/services/composer-state.service';
 import { EngineApiService } from '@core/api/engine-api.service';

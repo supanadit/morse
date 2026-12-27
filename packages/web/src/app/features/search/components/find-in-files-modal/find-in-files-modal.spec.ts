@@ -1,7 +1,8 @@
 import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceApiService } from '@core/api/workspace-api.service';
-import { FindInFilesModal, type OpenSearchMatchEvent } from './find-in-files-modal';
+import { FindInFilesModal } from './find-in-files-modal';
+import type { OpenSearchMatchEvent } from '../../models/search.models';
 import { splitHighlightedLines } from './search-preview.util';
 
 describe('FindInFilesModal', () => {

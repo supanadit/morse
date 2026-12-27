@@ -19,8 +19,8 @@ import { WorkspaceApiService } from '@core/api/workspace-api.service';
 import { CodePinsService } from '@features/workspace/services/code-pins.service';
 import {
   WorkspaceTabsService,
-  type FileTabState,
 } from '@features/workspace/services/workspace-tabs.service';
+import type { FileTabState } from '@features/workspace/models/workspace-tab.models';
 import { addedFileDiff, parseUnifiedDiff } from '@features/workspace/utils/diff-parser';
 import { formatBytes, isImagePath, isSvgPath } from '@shared/utils/file-tree';
 import { isApple } from '@core/shortcuts/shortcuts.catalog';
@@ -30,7 +30,7 @@ import {
   planPinMerge,
   type CodeRangePin,
   type PinRangeRequest,
-} from '@features/workspace/utils/pin';
+} from '@shared/domain/pin';
 import {
   CODE_VIEWER_LOADER,
   type CodeViewerLoader,

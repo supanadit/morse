@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core';
 import type { QueuePauseReason, QueuedPromptItem } from '@morse/protocol';
-import type { ModelOption } from './chat-composer';
+import type { ModelOption } from '@shared/domain/model-option';
 
 @Component({
   selector: 'app-queued-prompts-panel',

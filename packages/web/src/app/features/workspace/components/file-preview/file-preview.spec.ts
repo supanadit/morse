@@ -12,9 +12,9 @@ import { CodePinsService } from '@features/workspace/services/code-pins.service'
 import {
   STORAGE_WORD_WRAP_KEY,
   WorkspaceTabsService,
-  type FileTabState,
 } from '@features/workspace/services/workspace-tabs.service';
-import type { CodePin, PinRangeRequest } from '@features/workspace/utils/pin';
+import type { FileTabState } from '@features/workspace/models/workspace-tab.models';
+import type { CodePin, PinRangeRequest } from '@shared/domain/pin';
 import { CODE_VIEWER_LOADER } from '@features/workspace/components/code-viewer/code-viewer-loader';
 import { FilePreview } from './file-preview';
 

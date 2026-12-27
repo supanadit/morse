@@ -1,5 +1,5 @@
 import type { FileDiffGutterEntry } from '@features/workspace/utils/diff-parser';
-import { pinRangeLabel, type CodeRangePin } from '@features/workspace/utils/pin';
+import { pinRangeLabel, type CodeRangePin } from '@shared/domain/pin';
 import { bandCandidates, type DiffDocument } from './code-viewer-diff';
 
 export type OverviewMarkerKind =

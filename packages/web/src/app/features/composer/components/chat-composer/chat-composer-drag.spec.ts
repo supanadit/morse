@@ -1,11 +1,12 @@
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
-import type { CodePin } from '@features/workspace/utils/pin';
+import type { CodePin } from '@shared/domain/pin';
 import {
   setWorkspaceDragData,
   type WorkspaceDragItem,
-} from '@features/workspace/utils/workspace-drag';
-import { ChatComposer, type PinNoteEditRequest } from './chat-composer';
+} from '@shared/domain/workspace-drag';
+import { ChatComposer } from './chat-composer';
+import type { PinNoteEditRequest } from '../../models/composer.models';
 
 function createDragEvent(
   type: string,

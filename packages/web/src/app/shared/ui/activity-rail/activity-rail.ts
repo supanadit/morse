@@ -1,13 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
-
-export interface ActivityRailItem {
-  readonly id: string;
-  readonly label: string;
-  readonly tooltip?: string;
-  readonly icon: 'sessions' | 'prompts' | 'extensions' | 'settings';
-  readonly badge?: number;
-  readonly position?: 'top' | 'bottom';
-}
+import type { ActivityRailItem } from './activity-rail.models';
 
 /**
  * VS Code-style left Activity Bar rail. Driven purely by `items` so new

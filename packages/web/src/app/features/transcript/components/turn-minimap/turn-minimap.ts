@@ -10,11 +10,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-
-export interface TurnMinimapItem {
-  id: string;
-  text: string;
-}
+import type { TurnMinimapItem } from '@shared/domain/session-ui-events';
 
 const TICK_PITCH = 12;
 const MAX_VISIBLE_TICKS = 30;

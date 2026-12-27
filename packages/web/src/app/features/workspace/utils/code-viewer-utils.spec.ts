@@ -23,7 +23,7 @@ import {
   pinAtLine,
   pinFromOffsets,
 } from '@features/workspace/components/code-viewer/code-viewer-selection';
-import { relativePathWithinWorkspace } from '@features/workspace/services/workspace-tabs.service';
+import { relativePathWithinWorkspace } from '@shared/domain/workspace-paths';
 import {
   addedFileDiff,
   computeFileDiffGutter,
@@ -37,7 +37,7 @@ import {
   languageLabelForPath,
   rankFiles,
 } from '@shared/utils/file-tree';
-import { changeKind, statusByPath } from '@features/git/utils/git-status';
+import { changeKind, statusByPath } from '@shared/domain/git-status';
 import { highlightCode } from '@shared/utils/highlight';
 import {
   formatPinBlock,
@@ -45,7 +45,7 @@ import {
   parseLineFragment,
   parseLineRangeFragment,
   pinRangeLabel,
-} from './pin';
+} from '@shared/domain/pin';
 import { placePopover } from '@shared/utils/popover-placement';
 
 describe('code-viewer utils', () => {

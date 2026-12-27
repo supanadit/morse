@@ -3,7 +3,7 @@ import type { GitBranches, GitStatus, GitSync } from '@morse/protocol';
 import { vi } from 'vitest';
 import { GitPanelService } from '@features/git/services/git-panel.service';
 import { WorkspaceApiService } from '@core/api/workspace-api.service';
-import { partitionGitChanges } from '@features/git/utils/git-status';
+import { partitionGitChanges } from '@shared/domain/git-status';
 import { GitPanel } from './git-panel';
 
 describe('partitionGitChanges', () => {

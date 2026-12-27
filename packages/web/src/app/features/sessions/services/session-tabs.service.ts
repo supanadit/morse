@@ -2,12 +2,12 @@ import { Injectable, inject, signal } from '@angular/core';
 import { readStorageJson, writeStorage } from '@core/utils/storage';
 import { CodePinsService } from '@features/workspace/services/code-pins.service';
 import { ComposerStateService } from '@features/composer/services/composer-state.service';
+import { WorkspaceTabsService } from '@features/workspace/services/workspace-tabs.service';
 import {
   FILE_TAB_PREFIX,
-  WorkspaceTabsService,
   isFileTabId,
   isMentionTabId,
-} from '@features/workspace/services/workspace-tabs.service';
+} from '@shared/domain/workspace-paths';
 import {
   PromptTabsService,
   isPromptTabId,

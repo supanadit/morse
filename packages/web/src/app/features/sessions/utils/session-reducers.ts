@@ -9,7 +9,7 @@ import type {
   SessionSummary,
   SessionTraceStep,
 } from '@morse/protocol';
-import { formatTurnPreview } from '@features/transcript/utils/attached-files';
+import { formatTurnPreview } from '@shared/domain/attached-files';
 
 export type SessionPendingInteraction = NonNullable<
   SessionDetail['pendingInteractions']

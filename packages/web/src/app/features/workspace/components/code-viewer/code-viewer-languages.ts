@@ -1,5 +1,5 @@
 import { LanguageSupport, StreamLanguage } from '@codemirror/language';
-import { virtualPathForFence } from '@features/workspace/utils/code-block-languages';
+import { virtualPathForFence } from '@features/editor/utils/code-block-languages';
 import { fileBaseName, fileExtension } from '@shared/utils/file-tree';
 
 export type GrammarLoader = () => Promise<LanguageSupport | null>;

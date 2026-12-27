@@ -1,4 +1,4 @@
-import { relativePathWithinWorkspace } from '@features/workspace/services/workspace-tabs.service';
+import { relativePathWithinWorkspace } from './workspace-paths';
 
 export const WORKSPACE_ITEM_MIME = 'application/x-morse-workspace-item';
 

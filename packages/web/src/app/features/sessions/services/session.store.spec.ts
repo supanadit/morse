@@ -3,6 +3,7 @@ import type { SessionDetail, SessionSummary } from '@morse/protocol';
 import { vi } from 'vitest';
 import { SessionApiService } from '@core/api/session-api.service';
 import { SessionStore } from './session.store';
+import { SessionMessageActionsService } from './session-message-actions.service';
 
 function makeSummary(overrides: Partial<SessionSummary> = {}): SessionSummary {
   return {
@@ -44,6 +45,7 @@ describe('SessionStore', () => {
     subscribeGlobalSessionEvents: ReturnType<typeof vi.fn>;
   };
   let store: SessionStore;
+  let messageActions: SessionMessageActionsService;
 
   beforeEach(() => {
     api = {
@@ -62,6 +64,7 @@ describe('SessionStore', () => {
       ],
     });
     store = TestBed.inject(SessionStore);
+    messageActions = TestBed.inject(SessionMessageActionsService);
   });
 
   it('loads sessions and keeps upsertSessionSummary sorted by updatedAt descending', async () => {
@@ -208,7 +211,7 @@ describe('SessionStore', () => {
     store.activeSession.set(initial);
     api.editSessionMessage.mockRejectedValue(new Error('edit failed'));
 
-    await store.editUserMessage(initial.messages[0]!, 'Updated');
+    await messageActions.editUserMessage(initial.messages[0]!, 'Updated');
     expect(store.activeSession()?.messages[0]?.text).toBe('Hello');
     expect(store.streaming()).toBe(false);
     expect(store.errorMessage()).toBe('edit failed');
