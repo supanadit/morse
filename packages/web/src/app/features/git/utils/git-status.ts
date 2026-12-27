@@ -118,3 +118,107 @@ export function statusByPath(
   }
   return map;
 }
+
+export interface DirChangeSummary {
+  /** Total changed descendant files inside this directory. */
+  readonly count: number;
+  /** Highest-severity change kind among descendants (C > D > M > R > A > U). */
+  readonly dominantKind: ChangeKind;
+  /** Per-kind counts for breakdown tooltips. */
+  readonly counts: Readonly<Partial<Record<ChangeKind, number>>>;
+  /** Changed file paths inside this directory (sorted). */
+  readonly files: readonly string[];
+}
+
+const CHANGE_KIND_PRIORITY: readonly ChangeKind[] = ['C', 'D', 'M', 'R', 'A', 'U'];
+const CHANGE_KIND_RANK: Readonly<Record<ChangeKind, number>> = {
+  C: 0,
+  D: 1,
+  M: 2,
+  R: 3,
+  A: 4,
+  U: 5,
+};
+
+/**
+ * Aggregate per-file git change kinds up every ancestor directory so collapsed
+ * explorer folders can show count, dominant status color, and a file breakdown.
+ */
+export function dirStatusByPath(
+  fileStatuses: ReadonlyMap<string, ChangeKind>,
+): Map<string, DirChangeSummary> {
+  const buckets = new Map<
+    string,
+    {
+      count: number;
+      dominantKind: ChangeKind;
+      counts: Partial<Record<ChangeKind, number>>;
+      files: string[];
+    }
+  >();
+
+  for (const [rawPath, kind] of fileStatuses) {
+    const parts = rawPath.split('/').filter((segment) => segment.length > 0);
+    if (parts.length < 2) continue;
+
+    let dir = '';
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      dir = dir ? `${dir}/${parts[i]!}` : parts[i]!;
+      let bucket = buckets.get(dir);
+      if (!bucket) {
+        bucket = {
+          count: 0,
+          dominantKind: kind,
+          counts: {},
+          files: [],
+        };
+        buckets.set(dir, bucket);
+      }
+      bucket.count += 1;
+      bucket.counts[kind] = (bucket.counts[kind] ?? 0) + 1;
+      if (CHANGE_KIND_RANK[kind] < CHANGE_KIND_RANK[bucket.dominantKind]) {
+        bucket.dominantKind = kind;
+      }
+      bucket.files.push(rawPath);
+    }
+  }
+
+  const out = new Map<string, DirChangeSummary>();
+  for (const [dir, bucket] of buckets) {
+    bucket.files.sort((a, b) =>
+      a.localeCompare(b, undefined, { sensitivity: 'base' }),
+    );
+    out.set(dir, bucket);
+  }
+  return out;
+}
+
+/**
+ * Format a compact hover tooltip describing changed descendants inside `dirPath`.
+ */
+export function formatDirChangeSummary(
+  dirPath: string,
+  summary: DirChangeSummary,
+  fileStatuses: ReadonlyMap<string, ChangeKind>,
+  maxFiles = 12,
+): string {
+  const breakdown = CHANGE_KIND_PRIORITY.filter(
+    (kind) => (summary.counts[kind] ?? 0) > 0,
+  )
+    .map((kind) => `${summary.counts[kind]}${kind}`)
+    .join(', ');
+  const label = summary.count === 1 ? '1 changed file' : `${summary.count} changed files`;
+  const lines = [`${dirPath} — ${label} (${breakdown})`];
+  const prefix = `${dirPath}/`;
+  const shown = summary.files.slice(0, maxFiles);
+  for (const filePath of shown) {
+    const rel = filePath.startsWith(prefix) ? filePath.slice(prefix.length) : filePath;
+    const kind = fileStatuses.get(filePath);
+    lines.push(kind ? `• ${rel} (${kind})` : `• ${rel}`);
+  }
+  const remaining = summary.files.length - shown.length;
+  if (remaining > 0) {
+    lines.push(`… and ${remaining} more`);
+  }
+  return lines.join('\n');
+}

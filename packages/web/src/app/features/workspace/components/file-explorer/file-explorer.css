@@ -104,6 +104,58 @@
   border-color: var(--accent);
 }
 
+.fe-filter-btn {
+  flex-shrink: 0;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: var(--morse-radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-main);
+  color: var(--text-muted);
+  font-family: var(--morse-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.fe-filter-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.fe-filter-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.fe-filter-btn.has-changes {
+  color: var(--warning);
+}
+
+.fe-filter-btn.active {
+  border-color: color-mix(in srgb, var(--warning) 55%, transparent);
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  color: var(--warning);
+}
+
+.fe-filter-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.fe-filter-count {
+  line-height: 1;
+}
+
 .fe-list {
   flex: 1;
   overflow: auto;
@@ -162,6 +214,71 @@
 
 .fe-row.is-dir .fe-name {
   font-weight: 500;
+}
+
+.fe-row.has-changes[data-change-kind='M'] .fe-name,
+.fe-row.has-changes[data-change-kind='R'] .fe-name {
+  color: color-mix(in srgb, var(--warning) 82%, var(--text-primary));
+}
+
+.fe-row.has-changes[data-change-kind='A'] .fe-name,
+.fe-row.has-changes[data-change-kind='U'] .fe-name {
+  color: color-mix(in srgb, var(--success) 82%, var(--text-primary));
+}
+
+.fe-row.has-changes[data-change-kind='D'] .fe-name,
+.fe-row.has-changes[data-change-kind='C'] .fe-name {
+  color: color-mix(in srgb, var(--danger) 85%, var(--text-primary));
+}
+
+.fe-dir-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px;
+  height: 16px;
+  border-radius: 999px;
+  font-family: var(--morse-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+}
+
+.fe-dir-badge[data-kind='A'],
+.fe-dir-badge[data-kind='U'] {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 14%, transparent);
+}
+
+.fe-dir-badge[data-kind='D'],
+.fe-dir-badge[data-kind='C'] {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
+.fe-dir-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--warning);
+}
+
+.fe-dir-dot[data-kind='A'],
+.fe-dir-dot[data-kind='U'] {
+  background: var(--success);
+}
+
+.fe-dir-dot[data-kind='D'],
+.fe-dir-dot[data-kind='C'] {
+  background: var(--danger);
+}
+
+.fe-dir-count {
+  line-height: 1;
 }
 
 .fe-name {

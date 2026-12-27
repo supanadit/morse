@@ -12,8 +12,20 @@ import {
 import type { WorkspaceDirItem } from '@morse/protocol';
 import { WorkspaceApiService } from '@core/api/workspace-api.service';
 import { WorkspaceTabsService } from '@features/workspace/services/workspace-tabs.service';
-import { fileIconKind, rankFiles, type FileIconKind } from '@shared/utils/file-tree';
-import type { ChangeKind } from '@features/git/utils/git-status';
+import {
+  fileBaseName,
+  fileDirName,
+  fileIconKind,
+  rankFiles,
+  type FileIconKind,
+  type FileMatch,
+} from '@shared/utils/file-tree';
+import {
+  dirStatusByPath,
+  formatDirChangeSummary,
+  type ChangeKind,
+  type DirChangeSummary,
+} from '@features/git/utils/git-status';
 import { readStorageJson, writeStorageJson } from '@core/utils/storage';
 import { setWorkspaceDragData } from '@features/workspace/utils/workspace-drag';
 import { FileIcon } from '@shared/ui/file-icon/file-icon';
@@ -28,9 +40,12 @@ interface TreeRow {
   readonly expanded: boolean;
   readonly loading: boolean;
   readonly badge?: ChangeKind;
+  readonly dirSummary?: DirChangeSummary;
+  readonly title: string;
 }
 
 const EXPANDED_STORAGE_PREFIX = 'morse.v2.explorerExpanded:';
+const DRAG_HINT = 'Drag to composer to pin or Shift+drag to @mention';
 
 /**
  * Lazy-expanding workspace file tree with flat search filtering and git status
@@ -54,6 +69,7 @@ export class FileExplorer {
   private readonly workspaceTabs = inject(WorkspaceTabsService);
 
   protected readonly searchQuery = signal('');
+  protected readonly changesOnly = signal(false);
   protected readonly loadingRoot = signal(false);
   protected readonly rootError = signal<string | undefined>(undefined);
   protected readonly draggingKey = signal<string | null>(null);
@@ -67,11 +83,32 @@ export class FileExplorer {
   protected readonly statusMap = computed(() =>
     this.workspaceTabs.statusMapFor(this.cwd()),
   );
+  protected readonly dirStatusMap = computed(() =>
+    dirStatusByPath(this.statusMap()),
+  );
+  protected readonly changedCount = computed(() => this.statusMap().size);
   protected readonly flatFiles = computed(() =>
     this.workspaceTabs.filesFor(this.cwd()),
   );
-  protected readonly searchMatches = computed(() => {
+  protected readonly showingFlatList = computed(
+    () => this.changesOnly() || this.searchQuery().trim().length > 0,
+  );
+  protected readonly flatMatches = computed<FileMatch[]>(() => {
     const query = this.searchQuery().trim();
+    if (this.changesOnly()) {
+      const changedPaths = [...this.statusMap().keys()];
+      if (query) {
+        return rankFiles(changedPaths, query, changedPaths.length);
+      }
+      changedPaths.sort((a, b) =>
+        a.localeCompare(b, undefined, { sensitivity: 'base' }),
+      );
+      return changedPaths.map((path) => ({
+        path,
+        name: fileBaseName(path),
+        dir: fileDirName(path),
+      }));
+    }
     if (!query) return [];
     return rankFiles(this.flatFiles(), query, 80);
   });
@@ -84,6 +121,7 @@ export class FileExplorer {
     const expanded = this.expandedDirs();
     const loading = this.loadingDirs();
     const badges = this.statusMap();
+    const dirSummaries = this.dirStatusMap();
     const out: TreeRow[] = [];
 
     const visit = (dirPath: string, depth: number) => {
@@ -91,6 +129,10 @@ export class FileExplorer {
       for (const entry of entries) {
         const isDir = entry.kind === 'dir';
         const isExpanded = isDir && expanded.has(entry.path);
+        const dirSummary = isDir ? dirSummaries.get(entry.path) : undefined;
+        const title = dirSummary
+          ? `${formatDirChangeSummary(entry.path, dirSummary, badges)}\n\n${DRAG_HINT}`
+          : `${entry.path} — ${DRAG_HINT}`;
         out.push({
           key: `${entry.kind}:${entry.path}`,
           name: entry.name,
@@ -101,6 +143,8 @@ export class FileExplorer {
           expanded: isExpanded,
           loading: loading.has(entry.path),
           badge: badges.get(entry.path),
+          dirSummary,
+          title,
         });
         if (isExpanded) {
           visit(entry.path, depth + 1);
@@ -123,9 +167,18 @@ export class FileExplorer {
     const value = (event.target as HTMLInputElement).value;
     this.searchQuery.set(value);
     const cwd = this.cwd();
-    if (value.trim() && cwd && this.flatFiles().length === 0) {
+    if (
+      value.trim() &&
+      !this.changesOnly() &&
+      cwd &&
+      this.flatFiles().length === 0
+    ) {
       void this.workspaceTabs.refreshFilesIndex(cwd);
     }
+  }
+
+  protected toggleChangesOnly(): void {
+    this.changesOnly.update((prev) => !prev);
   }
 
   protected refresh(): void {
@@ -193,6 +246,7 @@ export class FileExplorer {
   private resetForCwd(cwd: string | undefined): void {
     this.dirCache.set(new Map());
     this.rootError.set(undefined);
+    this.changesOnly.set(false);
     if (!cwd) {
       this.expandedDirs.set(new Set());
       return;

@@ -29,19 +29,35 @@
     <input
       type="search"
       class="fe-search"
-      placeholder="Filter files..."
+      [placeholder]="changesOnly() ? 'Filter changed files...' : 'Filter files...'"
       aria-label="Filter files"
       [value]="searchQuery()"
       [disabled]="!cwd()"
       (input)="onSearchInput($event)"
     />
+    <button
+      type="button"
+      class="fe-filter-btn"
+      [class.active]="changesOnly()"
+      [class.has-changes]="changedCount() > 0"
+      [disabled]="!cwd()"
+      [attr.aria-pressed]="changesOnly()"
+      [title]="changesOnly() ? 'Show all files' : 'Show changed files only'"
+      aria-label="Show changed files only"
+      (click)="toggleChangesOnly()"
+    >
+      <span class="fe-filter-dot" aria-hidden="true"></span>
+      @if (changedCount() > 0) {
+        <span class="fe-filter-count">{{ changedCount() }}</span>
+      }
+    </button>
   </div>
 
   <div class="fe-list" role="tree" aria-label="Workspace files">
     @if (!cwd()) {
       <div class="fe-empty">Open a session to browse project files.</div>
-    } @else if (searchQuery().trim()) {
-      @for (match of searchMatches(); track match.path) {
+    } @else if (showingFlatList()) {
+      @for (match of flatMatches(); track match.path) {
         <div
           class="fe-row fe-match"
           role="treeitem"
@@ -68,7 +84,15 @@
           }
         </div>
       } @empty {
-        <div class="fe-empty">No matching files.</div>
+        <div class="fe-empty">
+          @if (changesOnly() && changedCount() === 0) {
+            No changed files.
+          } @else if (changesOnly()) {
+            No matching changed files.
+          } @else {
+            No matching files.
+          }
+        </div>
       }
     } @else if (rootError(); as err) {
       <div class="fe-empty fe-error">{{ err }}</div>
@@ -82,11 +106,13 @@
           tabindex="0"
           draggable="true"
           [attr.aria-expanded]="row.kind === 'dir' ? row.expanded : null"
+          [attr.data-change-kind]="row.kind === 'dir' ? (row.dirSummary?.dominantKind ?? null) : null"
           [class.active]="row.kind === 'file' && row.path === activeFilePath()"
           [class.is-dir]="row.kind === 'dir'"
+          [class.has-changes]="row.kind === 'dir' && !!row.dirSummary"
           [class.dragging]="draggingKey() === row.key"
           [style.padding-left.px]="indentPx(row.depth)"
-          [title]="row.path + ' — Drag to composer to pin or Shift+drag to @mention'"
+          [title]="row.title"
           (click)="onRowClick(row)"
           (keydown.enter)="onRowClick(row)"
           (keydown.space)="$event.preventDefault(); onRowClick(row)"
@@ -104,6 +130,27 @@
             <span class="fe-loading">…</span>
           } @else if (row.badge) {
             <span class="fe-badge" [attr.data-kind]="row.badge">{{ row.badge }}</span>
+          } @else if (row.dirSummary; as summary) {
+            @if (row.expanded) {
+              <span
+                class="fe-dir-dot"
+                [attr.data-kind]="summary.dominantKind"
+                [attr.aria-label]="summary.count + ' changed files inside'"
+              ></span>
+            } @else {
+              <span
+                class="fe-dir-badge"
+                [attr.data-kind]="summary.dominantKind"
+                [attr.aria-label]="summary.count + ' changed files inside'"
+              >
+                <span
+                  class="fe-dir-dot"
+                  [attr.data-kind]="summary.dominantKind"
+                  aria-hidden="true"
+                ></span>
+                <span class="fe-dir-count">{{ summary.count }}</span>
+              </span>
+            }
           }
         </div>
       } @empty {
