@@ -60,6 +60,7 @@ export {
   type FetchCommandCodeQuotaOptions,
 } from './native/command-code.js';
 export { CopilotNative, resolveCopilotHome } from './native/copilot.js';
+export { HermesNative, resolveHermesHome } from './native/hermes.js';
 export {
   OmpNative,
   parseOmpModelsOutput,
@@ -86,6 +87,7 @@ export { EngineClaude } from './acp/claude.js';
 export { EngineCodex } from './acp/codex.js';
 export { EngineCommandCode } from './acp/command-code.js';
 export { EngineCopilot } from './acp/copilot.js';
+export { EngineHermes } from './acp/hermes.js';
 export { EngineOmp } from './acp/omp.js';
 export { EngineOpenCode } from './acp/opencode.js';
 export { EnginePi } from './acp/pi.js';

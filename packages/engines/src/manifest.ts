@@ -4,6 +4,7 @@ import { EngineClaude } from './acp/claude.js';
 import { EngineCodex } from './acp/codex.js';
 import { EngineCommandCode } from './acp/command-code.js';
 import { EngineCopilot } from './acp/copilot.js';
+import { EngineHermes } from './acp/hermes.js';
 import { EngineOmp } from './acp/omp.js';
 import { EngineOpenCode } from './acp/opencode.js';
 import { EnginePi } from './acp/pi.js';
@@ -28,6 +29,7 @@ export const DEFAULT_ENGINE_MANIFEST: readonly EngineManifestEntry[] = [
   { id: 'codex', create: (options) => new EngineCodex(options) },
   { id: 'claude', create: (options) => new EngineClaude(options) },
   { id: 'copilot', create: (options) => new EngineCopilot(options) },
+  { id: 'hermes', create: (options) => new EngineHermes(options) },
 ];
 
 /**

@@ -18,6 +18,7 @@ import {
   EngineCodex,
   EngineCommandCode,
   EngineCopilot,
+  EngineHermes,
   EngineOmp,
   EngineOpenCode,
   EnginePi,
@@ -184,6 +185,7 @@ describe('CliEngineDiscoveryBatch', () => {
       ['codex', false],
       ['claude', false],
       ['copilot', false],
+      ['hermes', false],
     ]);
     expect(all[0]?.executablePath).toBe(opencodePath);
 
@@ -196,6 +198,7 @@ describe('CliEngineDiscoveryBatch', () => {
       'codex',
       'claude',
       'copilot',
+      'hermes',
     ]);
 
     const available = await discovery.availables();
@@ -211,6 +214,7 @@ describe('CliEngineDiscoveryBatch', () => {
       'codex',
       'claude',
       'copilot',
+      'hermes',
     ]);
   });
 
@@ -239,6 +243,7 @@ describe('CliEngineDiscoveryBatch', () => {
     const customCodex = await createExecutable(dir, 'custom-codex-acp');
     const customClaude = await createExecutable(dir, 'custom-claude-agent-acp');
     const customCopilot = await createExecutable(dir, 'custom-copilot');
+    const customHermes = await createExecutable(dir, 'custom-hermes');
 
     const discovery = new CliEngineDiscoveryBatch({
       env: {
@@ -251,6 +256,7 @@ describe('CliEngineDiscoveryBatch', () => {
         BINARY_PATH_ACP_CODEX: customCodex,
         BINARY_PATH_ACP_CLAUDE: customClaude,
         BINARY_PATH_ACP_COPILOT: customCopilot,
+        BINARY_PATH_ACP_HERMES: customHermes,
       },
       includeCommonDirs: false,
     });
@@ -265,6 +271,7 @@ describe('CliEngineDiscoveryBatch', () => {
       ['codex', customCodex],
       ['claude', customClaude],
       ['copilot', customCopilot],
+      ['hermes', customHermes],
     ]);
   });
 
@@ -309,7 +316,7 @@ describe('CliEngineDiscoveryBatch', () => {
   });
 
   it('uses Engine subclasses for default engines and registry', () => {
-    expect(DEFAULT_CLI_ENGINES).toHaveLength(8);
+    expect(DEFAULT_CLI_ENGINES).toHaveLength(9);
     for (const engine of DEFAULT_CLI_ENGINES) {
       expect(engine).toBeInstanceOf(Engine);
     }
@@ -322,6 +329,7 @@ describe('CliEngineDiscoveryBatch', () => {
       'codex',
       'claude',
       'copilot',
+      'hermes',
     ]);
 
     const registry = createDefaultEngines();
@@ -333,6 +341,7 @@ describe('CliEngineDiscoveryBatch', () => {
     const codex = registry.create('codex');
     const claude = registry.create('claude');
     const copilot = registry.create('copilot');
+    const hermes = registry.create('hermes');
 
     expect(opencode).toBeInstanceOf(EngineOpenCode);
     expect(agy).toBeInstanceOf(EngineAntigravity);
@@ -342,6 +351,7 @@ describe('CliEngineDiscoveryBatch', () => {
     expect(codex).toBeInstanceOf(EngineCodex);
     expect(claude).toBeInstanceOf(EngineClaude);
     expect(copilot).toBeInstanceOf(EngineCopilot);
+    expect(hermes).toBeInstanceOf(EngineHermes);
 
     expect(omp.command).toBe('omp');
     expect(omp.args).toEqual(['acp']);
@@ -351,6 +361,8 @@ describe('CliEngineDiscoveryBatch', () => {
     expect(claude.args).toBeUndefined();
     expect(copilot.command).toBe('copilot');
     expect(copilot.args).toEqual(['--acp']);
+    expect(hermes.command).toBe('hermes');
+    expect(hermes.args).toEqual(['acp']);
 
     expect(opencode.capabilities.messageFork).toBe(true);
     expect(opencode.capabilities.messageEdit).toBe(true);
@@ -417,6 +429,23 @@ describe('CliEngineDiscoveryBatch', () => {
       ['interactive', 'copilot'],
       ['login', 'copilot'],
       ['mcp', 'copilot'],
+    ]);
+    expect(hermes.capabilities.modes).toBe(true);
+    expect(hermes.capabilities.models).toBe(true);
+    expect(hermes.capabilities.resume).toBe(true);
+    expect(hermes.capabilities.messageFork).toBe(false);
+    expect(hermes.capabilities.messageEdit).toBe(false);
+    expect(hermes.capabilities.tui).toBe(true);
+    expect(hermes.capabilities.promptMedia).toEqual({
+      image: true,
+      audio: false,
+      video: false,
+    });
+    expect(hermes.getTuiActions?.().map((a) => [a.id, a.command])).toEqual([
+      ['interactive', 'hermes'],
+      ['auth', 'hermes'],
+      ['model', 'hermes'],
+      ['mcp', 'hermes'],
     ]);
   });
 });

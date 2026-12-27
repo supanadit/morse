@@ -26,6 +26,8 @@ const ENGINE_ID_ALIASES: Record<string, string> = {
   'claude-code': 'claude',
   'copilot-cli': 'copilot',
   'github-copilot': 'copilot',
+  'hermes-agent': 'hermes',
+  'hermes-acp': 'hermes',
 };
 
 export interface EnginesRuntimeOptions {
