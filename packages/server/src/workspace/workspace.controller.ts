@@ -1,3 +1,4 @@
+import { createReadStream } from 'node:fs';
 import {
   BadRequestException,
   Body,
@@ -8,7 +9,10 @@ import {
   NotFoundException,
   Post,
   Query,
+  Res,
+  StreamableFile,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import type {
   DirectoryListing,
   GitBranches,
@@ -55,6 +59,7 @@ import {
   pushGit,
   readWorkspaceFile,
   removeGitWorktree,
+  resolveWorkspaceImageFile,
   searchWorkspaceText,
   stageGitPaths,
   unlockGitWorktree,
@@ -118,6 +123,26 @@ export class WorkspaceController {
     return wrapRuntimeAsync(() =>
       readWorkspaceFile(cwd ?? process.cwd(), path ?? ''),
     );
+  }
+
+  @Get('file-raw')
+  async readRawImage(
+    @Query('cwd') cwd?: string,
+    @Query('path') path?: string,
+    @Res({ passthrough: true }) res?: Response,
+  ): Promise<StreamableFile> {
+    const file = await wrapRuntimeAsync(() =>
+      resolveWorkspaceImageFile(cwd ?? process.cwd(), path ?? ''),
+    );
+    res?.setHeader('Content-Type', file.mimeType);
+    res?.setHeader('Content-Length', String(file.size));
+    res?.setHeader('Cache-Control', 'no-store');
+    res?.setHeader('X-Content-Type-Options', 'nosniff');
+    res?.setHeader(
+      'Content-Security-Policy',
+      "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
+    );
+    return new StreamableFile(createReadStream(file.absolutePath));
   }
 
   @Post('search')

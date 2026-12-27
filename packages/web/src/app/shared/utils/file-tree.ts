@@ -38,6 +38,17 @@ const LANGUAGE_BY_EXT: Readonly<Record<string, string>> = {
   yml: 'yaml',
   xml: 'xml',
   svg: 'xml',
+  png: 'png',
+  jpg: 'jpeg',
+  jpeg: 'jpeg',
+  jpe: 'jpeg',
+  jfif: 'jpeg',
+  gif: 'gif',
+  webp: 'webp',
+  ico: 'ico',
+  cur: 'ico',
+  bmp: 'bmp',
+  avif: 'avif',
   php: 'php',
   phtml: 'php',
   c: 'c',
@@ -80,6 +91,30 @@ export function fileExtension(path: string): string {
   const name = fileBaseName(path);
   const dot = name.lastIndexOf('.');
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+}
+
+/** Browser-renderable image file extensions (lowercase, without leading dot). */
+export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'jpe',
+  'jfif',
+  'gif',
+  'webp',
+  'svg',
+  'ico',
+  'cur',
+  'bmp',
+  'avif',
+]);
+
+export function isImagePath(path: string): boolean {
+  return IMAGE_EXTENSIONS.has(fileExtension(path));
+}
+
+export function isSvgPath(path: string): boolean {
+  return fileExtension(path) === 'svg';
 }
 
 export function languageLabelForPath(path: string): string {
@@ -176,11 +211,7 @@ export function fileIconKind(
   if (['css', 'scss', 'sass', 'less', 'styl'].includes(ext)) return 'css';
   if (['md', 'mdx', 'markdown', 'rst', 'txt'].includes(ext)) return 'markdown';
   if (ext === 'pdf') return 'pdf';
-  if (
-    ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'ico', 'avif', 'bmp'].includes(
-      ext,
-    )
-  ) {
+  if (IMAGE_EXTENSIONS.has(ext)) {
     return 'image';
   }
   if (['sh', 'bash', 'zsh', 'fish', 'ps1', 'bat', 'cmd'].includes(ext)) {

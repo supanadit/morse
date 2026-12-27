@@ -27,6 +27,7 @@ export interface FileTabState {
   readonly content: string;
   readonly size: number;
   readonly binary: boolean;
+  readonly mimeType?: string;
   readonly truncated: boolean;
   readonly loading: boolean;
   readonly error?: string;
@@ -38,6 +39,7 @@ export interface FileTabState {
   readonly focusLine?: number;
   readonly focusEndLine?: number;
   readonly focusNonce: number;
+  readonly reloadNonce?: number;
 }
 
 export function isFileTabId(id: string | null | undefined): boolean {
@@ -274,6 +276,7 @@ export class WorkspaceTabsService {
       ...(options.line !== undefined ? { focusLine: options.line } : {}),
       ...(options.endLine !== undefined ? { focusEndLine: options.endLine } : {}),
       focusNonce,
+      reloadNonce: 0,
     };
 
     this.tabsMap.update((prev) => {
@@ -451,6 +454,7 @@ export class WorkspaceTabsService {
   async reload(id: string): Promise<void> {
     const tab = this.tabsMap().get(id);
     if (!tab) return;
+    this.patchTab(id, { reloadNonce: (tab.reloadNonce ?? 0) + 1 });
     const tasks: Promise<unknown>[] = [
       this.loadFile(id),
       this.refreshGitStatus(tab.cwd),
@@ -479,6 +483,7 @@ export class WorkspaceTabsService {
         content: preview.content,
         size: preview.size,
         binary: preview.binary,
+        mimeType: preview.mimeType,
         truncated: preview.truncated,
         loading: false,
         error: undefined,

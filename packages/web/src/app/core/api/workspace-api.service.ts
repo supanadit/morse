@@ -63,6 +63,14 @@ export class WorkspaceApiService {
     );
   }
 
+  rawImageUrl(cwd: string, path: string, cacheBust?: number): string {
+    const params = new URLSearchParams({ cwd, path });
+    if (cacheBust !== undefined && cacheBust > 0) {
+      params.set('v', String(cacheBust));
+    }
+    return `/api/workspace/file-raw?${params.toString()}`;
+  }
+
   searchText(
     request: WorkspaceSearchRequest,
   ): Promise<WorkspaceSearchResponse> {

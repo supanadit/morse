@@ -4,11 +4,13 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   MAX_PREVIEW_BYTES,
+  imageMimeTypeForPath,
   listWorkspaceDir,
   listWorkspaceFiles,
   parsePorcelainStatus,
   readWorkspaceFile,
   resolveWithin,
+  resolveWorkspaceImageFile,
 } from './workspace-files.js';
 
 describe('workspace-files', () => {
@@ -78,5 +80,52 @@ describe('workspace-files', () => {
       { path: 'src/new.ts', status: '??' },
       { path: 'src/renamed.ts', status: 'R ' },
     ]);
+  });
+
+  it('detects image MIME types and resolves workspace image files safely', async () => {
+    expect(imageMimeTypeForPath('public/favicon.ico')).toBe('image/x-icon');
+    expect(imageMimeTypeForPath('public/logo.SVG')).toBe('image/svg+xml');
+    expect(imageMimeTypeForPath('assets/pic.png')).toBe('image/png');
+    expect(imageMimeTypeForPath('src/index.ts')).toBeUndefined();
+
+    await writeFile(
+      join(root, 'favicon.ico'),
+      Buffer.from([0x00, 0x00, 0x01, 0x00]),
+    );
+    await writeFile(
+      join(root, 'icon.svg'),
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"></svg>',
+      'utf8',
+    );
+
+    const icoPreview = await readWorkspaceFile(root, 'favicon.ico');
+    expect(icoPreview.binary).toBe(true);
+    expect(icoPreview.mimeType).toBe('image/x-icon');
+
+    const svgPreview = await readWorkspaceFile(root, 'icon.svg');
+    expect(svgPreview.binary).toBe(false);
+    expect(svgPreview.mimeType).toBe('image/svg+xml');
+    expect(svgPreview.content).toContain('<svg');
+
+    const resolvedIco = await resolveWorkspaceImageFile(root, 'favicon.ico');
+    expect(resolvedIco).toEqual({
+      absolutePath: join(root, 'favicon.ico'),
+      path: 'favicon.ico',
+      mimeType: 'image/x-icon',
+      size: 4,
+    });
+
+    await expect(
+      resolveWorkspaceImageFile(root, 'src/index.ts'),
+    ).rejects.toThrow(/Unsupported image file type/);
+    await expect(
+      resolveWorkspaceImageFile(root, '../secret.png'),
+    ).rejects.toThrow(/escapes the workspace root/);
+    await expect(
+      resolveWorkspaceImageFile(root, 'src'),
+    ).rejects.toThrow(/is a directory/);
+    await expect(
+      resolveWorkspaceImageFile(root, 'missing.png'),
+    ).rejects.toThrow(/No such file/);
   });
 });

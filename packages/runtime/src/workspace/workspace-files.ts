@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { open, readdir, stat } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import type {
   GitFileStatus,
   GitStatus,
@@ -15,6 +15,38 @@ import { DEFAULT_SKIP_DIRS, isBinaryBuffer } from './workspace-common.js';
 
 /** Maximum bytes loaded for a single code-viewer preview tab (512 KB). */
 export const MAX_PREVIEW_BYTES = 512 * 1024;
+
+/** Maximum bytes served by the raw image preview endpoint (25 MB). */
+export const MAX_RAW_IMAGE_BYTES = 25 * 1024 * 1024;
+
+/** Browser-renderable image extensions mapped to their MIME types. */
+const IMAGE_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.jpe': 'image/jpeg',
+  '.jfif': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.cur': 'image/x-icon',
+  '.bmp': 'image/bmp',
+  '.avif': 'image/avif',
+};
+
+/** Returns a browser-renderable image MIME type for `filePath`, if recognized. */
+export function imageMimeTypeForPath(filePath: string): string | undefined {
+  const ext = extname(filePath).toLowerCase();
+  return IMAGE_MIME_BY_EXT[ext];
+}
+
+export interface ResolvedWorkspaceImageFile {
+  absolutePath: string;
+  path: string;
+  mimeType: string;
+  size: number;
+}
 
 /** Maximum flat file paths returned for search/quick-open indexing. */
 const MAX_INDEX_FILES = 5_000;
@@ -129,16 +161,52 @@ export async function readWorkspaceFile(
     const { bytesRead } = await handle.read(buffer, 0, length, 0);
     const slice = buffer.subarray(0, bytesRead);
     const binary = isBinaryBuffer(slice, bytesRead);
+    const mimeType = imageMimeTypeForPath(target);
     return {
       path: toPosixPath(relative(root, target)),
       content: binary ? '' : slice.toString('utf8'),
       size: info.size,
       truncated: info.size > bytesRead,
       binary,
+      ...(mimeType ? { mimeType } : {}),
     };
   } finally {
     await handle.close();
   }
+}
+
+/**
+ * Validate and resolve an image file inside `cwd` for raw streaming preview.
+ * Rejects non-image extensions, directories, path traversal, and oversized files.
+ */
+export async function resolveWorkspaceImageFile(
+  cwd: string,
+  requested: string,
+): Promise<ResolvedWorkspaceImageFile> {
+  const root = await ensureWorkspaceRoot(cwd);
+  const target = resolveWithin(root, requested);
+  const info = await stat(target).catch(() => undefined);
+  if (!info) {
+    throw new NotFoundError(`No such file: ${requested}`);
+  }
+  if (info.isDirectory()) {
+    throw new BadRequestError(`${requested} is a directory, not a file.`);
+  }
+  const mimeType = imageMimeTypeForPath(target);
+  if (!mimeType) {
+    throw new BadRequestError(`Unsupported image file type: ${requested}`);
+  }
+  if (info.size > MAX_RAW_IMAGE_BYTES) {
+    throw new BadRequestError(
+      `Image file exceeds the ${Math.round(MAX_RAW_IMAGE_BYTES / (1024 * 1024))} MB preview limit.`,
+    );
+  }
+  return {
+    absolutePath: target,
+    path: toPosixPath(relative(root, target)),
+    mimeType,
+    size: info.size,
+  };
 }
 
 /**

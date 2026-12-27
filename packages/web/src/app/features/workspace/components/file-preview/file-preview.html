@@ -42,6 +42,25 @@
         }
       }
 
+      @if (isSvgFile() && mode() === 'file') {
+        <div class="fp-modes" role="group" aria-label="SVG view mode">
+          <button
+            type="button"
+            [class.on]="svgViewMode() === 'preview'"
+            (click)="setSvgViewMode('preview')"
+          >
+            Preview
+          </button>
+          <button
+            type="button"
+            [class.on]="svgViewMode() === 'code'"
+            (click)="setSvgViewMode('code')"
+          >
+            Code
+          </button>
+        </div>
+      }
+
       @if (pendingPin(); as pending) {
         @if (pendingMergePlan(); as plan) {
           <button
@@ -125,62 +144,64 @@
         </div>
       }
 
-      <span class="fp-badge">{{ tab().language }}</span>
+      <span class="fp-badge">{{ languageBadge() }}</span>
       <span class="fp-stat fp-size">{{ sizeLabel() }}</span>
     </div>
 
     <div class="fp-actions">
-      <button
-        type="button"
-        class="fp-icon-btn fp-find-btn"
-        [class.on]="findOpen()"
-        [attr.aria-pressed]="findOpen()"
-        [disabled]="!canSearch()"
-        [title]="'Find in file (' + findShortcutLabel + ')'"
-        aria-label="Find in file"
-        (click)="toggleFind()"
-      >
-        <svg
-          viewBox="0 0 16 16"
-          width="14"
-          height="14"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-          stroke-linecap="round"
-          aria-hidden="true"
+      @if (!showImagePreview()) {
+        <button
+          type="button"
+          class="fp-icon-btn fp-find-btn"
+          [class.on]="findOpen()"
+          [attr.aria-pressed]="findOpen()"
+          [disabled]="!canSearch()"
+          [title]="'Find in file (' + findShortcutLabel + ')'"
+          aria-label="Find in file"
+          (click)="toggleFind()"
         >
-          <circle cx="7" cy="7" r="4.25" />
-          <path d="m10.25 10.25 3.25 3.25" />
-        </svg>
-      </button>
+          <svg
+            viewBox="0 0 16 16"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <circle cx="7" cy="7" r="4.25" />
+            <path d="m10.25 10.25 3.25 3.25" />
+          </svg>
+        </button>
 
-      <button
-        type="button"
-        class="fp-icon-btn fp-wrap-btn"
-        [class.on]="wordWrap()"
-        [attr.aria-pressed]="wordWrap()"
-        aria-label="Toggle word wrap"
-        title="Toggle word wrap"
-        (click)="toggleWordWrap()"
-      >
-        <svg
-          viewBox="0 0 16 16"
-          width="14"
-          height="14"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
+        <button
+          type="button"
+          class="fp-icon-btn fp-wrap-btn"
+          [class.on]="wordWrap()"
+          [attr.aria-pressed]="wordWrap()"
+          aria-label="Toggle word wrap"
+          title="Toggle word wrap"
+          (click)="toggleWordWrap()"
         >
-          <path d="M2.5 4h11" />
-          <path d="M2.5 8h8.5a2 2 0 1 1 0 4H8.5" />
-          <path d="M10 10.5 8.5 12l1.5 1.5" />
-          <path d="M2.5 12h3.5" />
-        </svg>
-      </button>
+          <svg
+            viewBox="0 0 16 16"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M2.5 4h11" />
+            <path d="M2.5 8h8.5a2 2 0 1 1 0 4H8.5" />
+            <path d="M10 10.5 8.5 12l1.5 1.5" />
+            <path d="M2.5 12h3.5" />
+          </svg>
+        </button>
+      }
 
       <button
         type="button"
@@ -207,6 +228,12 @@
       <p class="fp-hint">Reading {{ tab().title }}…</p>
     } @else if (mode() === 'file' && tab().error; as err) {
       <p class="fp-hint error">{{ err }}</p>
+    } @else if (showImagePreview()) {
+      <app-image-preview
+        [src]="imageSrc()"
+        [name]="tab().title"
+        [svg]="isSvgFile()"
+      />
     } @else if (mode() === 'file' && tab().binary) {
       <p class="fp-hint">Binary file · {{ sizeLabel() }} · no text preview.</p>
     } @else if (viewerClass()) {

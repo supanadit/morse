@@ -39,6 +39,8 @@ export interface WorkspaceFilePreview {
   size: number;
   truncated: boolean;
   binary: boolean;
+  /** Detected MIME type for previewable media files (e.g. `image/png`, `image/svg+xml`). */
+  mimeType?: string;
 }
 
 export interface WorkspaceSearchMatchRange {

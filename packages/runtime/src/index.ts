@@ -54,17 +54,21 @@ export {
 } from './terminals/terminals-runtime.js';
 export {
   MAX_PREVIEW_BYTES,
+  MAX_RAW_IMAGE_BYTES,
   clearWorkspaceFilesCache,
   ensureWorkspaceRoot,
   getGitDiff,
   getGitStatus,
   gitText,
+  imageMimeTypeForPath,
   listWorkspaceDir,
   listWorkspaceFiles,
   parsePorcelainStatus,
   readWorkspaceFile,
   resolveWithin,
+  resolveWorkspaceImageFile,
   toPosixPath,
+  type ResolvedWorkspaceImageFile,
 } from './workspace/workspace-files.js';
 export { resolvePromptMentions } from './workspace/workspace-mentions.js';
 export {

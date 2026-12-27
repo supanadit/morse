@@ -487,4 +487,142 @@ describe('FilePreview', () => {
     fixture.detectChanges();
     expect(findBtn.getAttribute('aria-pressed')).toBe('false');
   });
+
+  it('renders ImagePreview for raster image files and keeps binary fallback for non-images', async () => {
+    await TestBed.configureTestingModule({
+      imports: [FilePreview],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: CODE_VIEWER_LOADER,
+          useValue: () => Promise.resolve(FakeCodeViewer),
+        },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(FilePreview);
+    fixture.componentRef.setInput(
+      'tab',
+      makeTab({
+        id: 'file:/repo::packages/web/public/favicon.ico',
+        path: 'packages/web/public/favicon.ico',
+        title: 'favicon.ico',
+        language: 'ico',
+        content: '',
+        size: 15052,
+        binary: true,
+        mimeType: 'image/x-icon',
+        reloadNonce: 2,
+      }),
+    );
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const img = fixture.nativeElement.querySelector(
+      'app-image-preview img.ip-img',
+    ) as HTMLImageElement;
+    expect(img).not.toBeNull();
+    expect(img.getAttribute('src')).toBe(
+      '/api/workspace/file-raw?cwd=%2Frepo&path=packages%2Fweb%2Fpublic%2Ffavicon.ico&v=2',
+    );
+    expect(fixture.nativeElement.textContent).not.toContain('no text preview');
+    expect(fixture.nativeElement.querySelector('.fp-find-btn')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.fp-wrap-btn')).toBeNull();
+
+    // Non-image binary file still shows binary fallback
+    fixture.componentRef.setInput(
+      'tab',
+      makeTab({
+        id: 'file:/repo::bin.dat',
+        path: 'bin.dat',
+        title: 'bin.dat',
+        language: 'text',
+        content: '',
+        size: 1024,
+        binary: true,
+      }),
+    );
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-image-preview')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain(
+      'Binary file · 1 KB · no text preview.',
+    );
+  });
+
+  it('defaults SVG files to visual preview, toggles to Code, and switches to Code on line jump', async () => {
+    await TestBed.configureTestingModule({
+      imports: [FilePreview],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: CODE_VIEWER_LOADER,
+          useValue: () => Promise.resolve(FakeCodeViewer),
+        },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(FilePreview);
+    fixture.componentRef.setInput(
+      'tab',
+      makeTab({
+        id: 'file:/repo::public/favicon.svg',
+        path: 'public/favicon.svg',
+        title: 'favicon.svg',
+        language: 'xml',
+        content: '<svg viewBox="0 0 16 16"></svg>',
+        size: 31,
+        binary: false,
+        mimeType: 'image/svg+xml',
+      }),
+    );
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('app-image-preview')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('.fp-badge')?.textContent?.trim()).toBe(
+      'svg',
+    );
+
+    const codeBtn = [
+      ...fixture.nativeElement.querySelectorAll('.fp-modes button'),
+    ].find((btn: Element) => btn.textContent?.trim() === 'Code') as HTMLButtonElement;
+    expect(codeBtn).toBeDefined();
+    codeBtn.click();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('app-image-preview')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('public/favicon.svg:file');
+    expect(fixture.nativeElement.querySelector('.fp-badge')?.textContent?.trim()).toBe(
+      'xml',
+    );
+
+    // Switch back to Preview, then trigger a line jump which should switch back to Code
+    const previewBtn = [
+      ...fixture.nativeElement.querySelectorAll('.fp-modes button'),
+    ].find((btn: Element) => btn.textContent?.trim() === 'Preview') as HTMLButtonElement;
+    previewBtn.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-image-preview')).not.toBeNull();
+
+    fixture.componentRef.setInput(
+      'tab',
+      makeTab({
+        id: 'file:/repo::public/favicon.svg',
+        path: 'public/favicon.svg',
+        title: 'favicon.svg',
+        language: 'xml',
+        content: '<svg viewBox="0 0 16 16"></svg>',
+        size: 31,
+        binary: false,
+        mimeType: 'image/svg+xml',
+        focusLine: 1,
+        focusNonce: 1,
+      }),
+    );
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-image-preview')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('public/favicon.svg:file');
+  });
 });

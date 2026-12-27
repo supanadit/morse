@@ -15,13 +15,14 @@ import {
   type Type,
 } from '@angular/core';
 import type { DiffViewMode } from '@morse/protocol';
+import { WorkspaceApiService } from '@core/api/workspace-api.service';
 import { CodePinsService } from '@features/workspace/services/code-pins.service';
 import {
   WorkspaceTabsService,
   type FileTabState,
 } from '@features/workspace/services/workspace-tabs.service';
 import { addedFileDiff, parseUnifiedDiff } from '@features/workspace/utils/diff-parser';
-import { formatBytes } from '@shared/utils/file-tree';
+import { formatBytes, isImagePath, isSvgPath } from '@shared/utils/file-tree';
 import { isApple } from '@core/shortcuts/shortcuts.catalog';
 import {
   noteFirstLineLabel,
@@ -34,6 +35,7 @@ import {
   CODE_VIEWER_LOADER,
   type CodeViewerLoader,
 } from '@features/workspace/components/code-viewer/code-viewer-loader';
+import { ImagePreview } from '@features/workspace/components/image-preview/image-preview';
 
 interface ViewerOutputs {
   readonly pinRequested: OutputEmitterRef<PinRangeRequest>;
@@ -75,6 +77,7 @@ type MountedViewer = ComponentRef<unknown> & {
  */
 @Component({
   selector: 'app-file-preview',
+  imports: [ImagePreview],
   templateUrl: './file-preview.html',
   styleUrl: './file-preview.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -87,6 +90,7 @@ type MountedViewer = ComponentRef<unknown> & {
 export class FilePreview {
   readonly tab = input.required<FileTabState>();
 
+  private readonly workspaceApi = inject(WorkspaceApiService);
   private readonly workspaceTabs = inject(WorkspaceTabsService);
   private readonly codePins = inject(CodePinsService);
   private readonly loader = inject<CodeViewerLoader>(CODE_VIEWER_LOADER);
@@ -101,13 +105,38 @@ export class FilePreview {
   protected readonly pendingPin = signal<PinRangeRequest | null>(null);
   protected readonly pinsMenuOpen = signal(false);
   protected readonly findOpen = signal(false);
+  protected readonly svgViewMode = signal<'preview' | 'code'>('preview');
   protected readonly pinRangeLabel = pinRangeLabel;
   protected readonly findShortcutLabel = isApple() ? '⌘F' : 'Ctrl+F';
   protected readonly wordWrap = this.workspaceTabs.wordWrap;
 
   private viewerRef?: MountedViewer;
+  private lastSvgTabId: string | undefined;
+  private lastSvgFocusNonce = 0;
 
   protected readonly sizeLabel = computed(() => formatBytes(this.tab().size));
+  protected readonly isImageFile = computed(
+    () =>
+      isImagePath(this.tab().path) ||
+      Boolean(this.tab().mimeType?.startsWith('image/')),
+  );
+  protected readonly isSvgFile = computed(
+    () =>
+      isSvgPath(this.tab().path) || this.tab().mimeType === 'image/svg+xml',
+  );
+  protected readonly showImagePreview = computed(
+    () =>
+      this.mode() === 'file' &&
+      this.isImageFile() &&
+      (!this.isSvgFile() || this.svgViewMode() === 'preview'),
+  );
+  protected readonly imageSrc = computed(() => {
+    const tab = this.tab();
+    return this.workspaceApi.rawImageUrl(tab.cwd, tab.path, tab.reloadNonce);
+  });
+  protected readonly languageBadge = computed(() =>
+    this.isSvgFile() && this.showImagePreview() ? 'svg' : this.tab().language,
+  );
   protected readonly gitBadge = computed(() =>
     this.workspaceTabs.statusMapFor(this.tab().cwd).get(this.tab().path),
   );
@@ -170,11 +199,12 @@ export class FilePreview {
   protected readonly hasSecondaryMeta = computed(
     () =>
       this.diffable() ||
+      (this.isSvgFile() && this.mode() === 'file') ||
       this.pendingPin() !== null ||
       this.pins().length > 0,
   );
   protected readonly canSearch = computed(() => {
-    if (!this.viewerClass()) return false;
+    if (!this.viewerClass() || this.showImagePreview()) return false;
     const tab = this.tab();
     if (this.mode() === 'file') {
       return !tab.loading && !tab.error && !tab.binary;
@@ -189,6 +219,26 @@ export class FilePreview {
 
   constructor() {
     void this.loadViewer();
+
+    effect(() => {
+      const tab = this.tab();
+      if (!this.isSvgFile()) {
+        this.lastSvgTabId = undefined;
+        this.lastSvgFocusNonce = 0;
+        return;
+      }
+      const tabChanged = tab.id !== this.lastSvgTabId;
+      const focusChanged =
+        tab.focusLine !== undefined && tab.focusNonce !== this.lastSvgFocusNonce;
+      if (tabChanged) {
+        this.lastSvgTabId = tab.id;
+        this.lastSvgFocusNonce = tab.focusNonce;
+        this.svgViewMode.set(tab.focusLine !== undefined ? 'code' : 'preview');
+      } else if (focusChanged) {
+        this.lastSvgFocusNonce = tab.focusNonce;
+        this.svgViewMode.set('code');
+      }
+    });
 
     effect(() => {
       const host = this.viewerHost();
@@ -272,6 +322,13 @@ export class FilePreview {
   protected setMode(mode: DiffViewMode): void {
     this.pendingPin.set(null);
     this.workspaceTabs.setMode(this.tab().id, mode);
+  }
+
+  protected setSvgViewMode(view: 'preview' | 'code'): void {
+    if (view === 'preview') {
+      this.pendingPin.set(null);
+    }
+    this.svgViewMode.set(view);
   }
 
   protected toggleFind(): void {

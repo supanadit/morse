@@ -82,4 +82,13 @@ describe('WorkspaceApiService', () => {
     stageReq.flush({ isRepo: true, files: [] });
     await stagePromise;
   });
+
+  it('builds raw image preview URLs with optional cache-busting nonce', () => {
+    expect(api.rawImageUrl('/repo', 'public/favicon.ico')).toBe(
+      '/api/workspace/file-raw?cwd=%2Frepo&path=public%2Ffavicon.ico',
+    );
+    expect(api.rawImageUrl('/repo', 'public/favicon.ico', 3)).toBe(
+      '/api/workspace/file-raw?cwd=%2Frepo&path=public%2Ffavicon.ico&v=3',
+    );
+  });
 });
