@@ -108,10 +108,24 @@
   flex-shrink: 0;
 }
 
+.tab-prompt-icon {
+  font-family: var(--morse-font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--accent, #5b9dff);
+  flex-shrink: 0;
+}
+
 .tab-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* VS Code-style color cue for tabs with unsaved changes (no dot/icon). */
+.tab-item.dirty .tab-label {
+  color: #e2b93d;
 }
 
 .tab-close {

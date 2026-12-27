@@ -1,0 +1,131 @@
+@let req = request();
+@let tpl = req.template;
+<div
+  class="image-lightbox"
+  role="dialog"
+  aria-modal="true"
+  [attr.aria-label]="'Fill template arguments for /' + tpl.name"
+  (click)="dismiss.emit()"
+>
+  <div
+    class="lightbox-card modal-card prompt-args-card"
+    (click)="$event.stopPropagation()"
+  >
+    <div class="lightbox-header">
+      <div class="prompt-args-heading">
+        <span class="lightbox-title mono">/{{ tpl.name }}</span>
+        <span class="prompt-pill">{{ tpl.scope }}</span>
+        @if (tpl.source !== 'morse') {
+          <span class="prompt-pill source">{{ tpl.source }}</span>
+        }
+      </div>
+      <button
+        type="button"
+        class="lightbox-close"
+        aria-label="Close"
+        (click)="dismiss.emit()"
+      >
+        ×
+      </button>
+    </div>
+
+    <div class="modal-body prompt-args-body">
+      @if (tpl.description) {
+        <p class="prompt-args-desc">{{ tpl.description }}</p>
+      }
+
+      <div class="prompt-args-fields">
+        @for (arg of tpl.args; track arg.name; let i = $index) {
+          <div class="prompt-arg-field">
+            <div class="prompt-arg-label-row">
+              <label
+                class="prompt-arg-label"
+                [attr.for]="'prompt-arg-' + arg.name"
+              >
+                {{ arg.label }}
+              </label>
+              <span class="prompt-arg-meta">
+                <button
+                  type="button"
+                  class="prompt-code-btn"
+                  [class.primary]="arg.inputType === 'code'"
+                  title="Edit this argument in the full CodeMirror code editor"
+                  (click)="openCodeEditor(arg)"
+                >
+                  <span aria-hidden="true">⌘</span>
+                  <span>
+                    {{ arg.codeLanguage ? 'Edit ' + arg.codeLanguage : 'Edit code' }}
+                  </span>
+                </button>
+                @if (arg.required) {
+                  <span class="prompt-pill required">required</span>
+                } @else {
+                  <span class="prompt-pill">optional</span>
+                }
+                @if (arg.defaultValue !== undefined) {
+                  <span class="prompt-arg-default" [title]="arg.defaultValue">
+                    default:
+                    <code>{{ arg.defaultValue === '' ? '""' : arg.defaultValue }}</code>
+                  </span>
+                }
+              </span>
+            </div>
+
+            @if (arg.description) {
+              <span class="prompt-arg-help">{{ arg.description }}</span>
+            }
+
+            @if (arg.variadic || arg.inputType === 'textarea' || arg.inputType === 'code') {
+              <textarea
+                #argField
+                [id]="'prompt-arg-' + arg.name"
+                class="prompt-arg-input prompt-arg-textarea"
+                [class.code-field]="arg.inputType === 'code'"
+                [attr.rows]="arg.inputType === 'code' ? 5 : 3"
+                [placeholder]="placeholderFor(arg)"
+                [value]="valueFor(arg.name)"
+                (input)="onValueInput(arg.name, $event)"
+                (keydown)="onFieldKeydown(i, true, $event)"
+              ></textarea>
+            } @else {
+              <input
+                #argField
+                [id]="'prompt-arg-' + arg.name"
+                type="text"
+                class="prompt-arg-input"
+                [placeholder]="placeholderFor(arg)"
+                [value]="valueFor(arg.name)"
+                (input)="onValueInput(arg.name, $event)"
+                (keydown)="onFieldKeydown(i, false, $event)"
+              />
+            }
+          </div>
+        }
+      </div>
+
+      <div class="prompt-preview-section">
+        <div class="prompt-preview-header">
+          <span>Preview</span>
+          <span class="prompt-preview-hint">
+            Leave blank fields empty to use defaults
+          </span>
+        </div>
+        <pre class="prompt-preview-box">{{ renderedPreview() }}</pre>
+      </div>
+    </div>
+
+    <div class="modal-actions">
+      <button type="button" class="modal-btn" (click)="dismiss.emit()">
+        Cancel
+      </button>
+      <button
+        type="button"
+        class="modal-btn primary"
+        [disabled]="!canSubmit()"
+        (click)="submit()"
+      >
+        {{ req.isStreaming ? 'Queue Prompt' : 'Send Prompt' }}
+      </button>
+    </div>
+  </div>
+</div>

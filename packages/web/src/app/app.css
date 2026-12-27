@@ -331,6 +331,36 @@
   display: none;
 }
 
+.drawer-rail-tabs {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-chrome);
+  flex-shrink: 0;
+}
+
+.drawer-rail-tab {
+  flex: 1;
+  height: 30px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.drawer-rail-tab:hover {
+  color: var(--text-primary);
+}
+
+.drawer-rail-tab.active {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent, #5b9dff);
+}
+
 .sidebar-pane.drawer {
   position: fixed;
   top: 0;

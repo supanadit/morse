@@ -27,6 +27,7 @@ import {
   type ComposerSubmitEvent,
   type ModelOption,
   type PinNoteEditRequest,
+  type PromptTemplateInvokeEvent,
 } from '@features/composer/components/chat-composer/chat-composer';
 import { CodeEditorModal } from '@features/workspace/components/code-editor-modal/code-editor-modal';
 import { CommandPalette } from '@shared/ui/command-palette/command-palette';
@@ -84,6 +85,7 @@ import {
   WorkspaceTabsService,
   duplicateBasenames,
   isFileTabId,
+  isMentionTabId,
   relativePathWithinWorkspace,
 } from '@features/workspace/services/workspace-tabs.service';
 import { ShortcutService } from '@core/shortcuts/shortcut.service';
@@ -96,9 +98,15 @@ import {
 } from '@core/shortcuts/shortcuts.catalog';
 import { VsCodeBridgeService } from '@core/host/vscode-bridge.service';
 import {
+  ActivityRail,
+  type ActivityRailItem,
+} from '@shared/ui/activity-rail/activity-rail';
+import {
   WorkbenchLayoutService,
   type GitDrawerTab,
+  type LeftRailView,
 } from '@core/layout/workbench-layout.service';
+import { WorkbenchUiStateService } from '@core/state/workbench-ui-state.service';
 import {
   MESSAGE_PAGE_SIZE,
   PENDING_SESSION_PREFIX,
@@ -131,6 +139,19 @@ import {
   type ShortcutHelpRow,
 } from '@shared/ui/shortcuts-help-modal/shortcuts-help-modal';
 import { SwitchEngineModal } from '@features/sessions/components/switch-engine-modal/switch-engine-modal';
+import {
+  PromptArgsModal,
+  type PendingPromptTemplateRequest,
+} from '@features/prompts/components/prompt-args-modal/prompt-args-modal';
+import { PromptEditor } from '@features/prompts/components/prompt-editor/prompt-editor';
+import { PromptInspector } from '@features/prompts/components/prompt-inspector/prompt-inspector';
+import { PromptSidebar } from '@features/prompts/components/prompt-sidebar/prompt-sidebar';
+import {
+  PromptTabsService,
+  isPromptTabId,
+} from '@features/prompts/services/prompt-tabs.service';
+import { PromptTemplatesService } from '@features/prompts/services/prompt-templates.service';
+import type { PromptTemplate, WorkbenchUiState } from '@morse/protocol';
 import { UsagePanel } from '@features/sessions/components/usage-panel/usage-panel';
 import { SwitchEngineFlowService } from '@features/sessions/services/switch-engine-flow.service';
 import { TranscriptScrollService } from '@features/transcript/services/transcript-scroll.service';
@@ -161,6 +182,11 @@ export type OpenTab = SessionTabItem;
     ImageLightboxModal,
     ShortcutsHelpModal,
     SwitchEngineModal,
+    ActivityRail,
+    PromptArgsModal,
+    PromptEditor,
+    PromptInspector,
+    PromptSidebar,
     UsagePanel,
     TranscriptView,
     CommandPalette,
@@ -197,7 +223,12 @@ export class App implements OnInit, OnDestroy {
   private readonly composerState = inject(ComposerStateService);
   private readonly transcriptScroll = inject(TranscriptScrollService);
   private readonly overlays = inject(WorkbenchOverlayService);
+  private readonly promptTemplatesStore = inject(PromptTemplatesService);
+  private readonly promptTabs = inject(PromptTabsService);
+  private readonly uiState = inject(WorkbenchUiStateService);
   private readonly vscodeDisposables: Array<() => void> = [];
+  private restoringTabLayout = false;
+  private lastLayoutTabId: string | null = null;
 
   private readonly transcriptView = viewChild(TranscriptView);
   private transcriptRef(): { nativeElement: HTMLElement } | undefined {
@@ -345,6 +376,94 @@ export class App implements OnInit, OnDestroy {
     });
 
     effect(() => {
+      const cwd = this.activeWorkspaceCwd();
+      untracked(() => {
+        void this.promptTemplatesStore.ensureLoaded(cwd);
+      });
+    });
+
+    // Remember right-sidebar, Git Log drawer, and focused file chip per tab,
+    // and restore the incoming tab's remembered layout when switching tabs.
+    effect(() => {
+      const rawTabId = this.activeTabId();
+      const rightPanel = this.layout.rightPanel();
+      const gitLogOpen = this.layout.gitLogOpen();
+      const gitDrawerTab = this.layout.gitDrawerTab();
+      if (!this.uiState.ready() || this.isEmbeddedTab()) return;
+      untracked(() => {
+        if (this.restoringTabLayout) return;
+        const chipOwner = this.workspaceTabs.chipOwner(rawTabId);
+        const ownerTabId = chipOwner ?? rawTabId;
+        const activeChipId = chipOwner ? rawTabId : null;
+
+        if (ownerTabId && ownerTabId === this.lastLayoutTabId) {
+          this.uiState.setTabState(ownerTabId, {
+            rightPanel,
+            gitLogOpen,
+            gitDrawerTab,
+            activeChipId,
+          });
+          return;
+        }
+        if (ownerTabId !== this.lastLayoutTabId) {
+          this.lastLayoutTabId = ownerTabId;
+          const remembered = this.uiState.getTabState(ownerTabId);
+          if (remembered) {
+            this.restoringTabLayout = true;
+            try {
+              this.layout.applyTabLayout(remembered);
+            } finally {
+              this.restoringTabLayout = false;
+            }
+            if (activeChipId) {
+              this.uiState.setTabState(ownerTabId!, {
+                rightPanel: remembered.rightPanel ?? rightPanel,
+                gitLogOpen: remembered.gitLogOpen ?? gitLogOpen,
+                gitDrawerTab: remembered.gitDrawerTab ?? gitDrawerTab,
+                activeChipId,
+              });
+            }
+          } else if (ownerTabId) {
+            this.uiState.setTabState(ownerTabId, {
+              rightPanel,
+              gitLogOpen,
+              gitDrawerTab,
+              activeChipId,
+            });
+          }
+        }
+      });
+    });
+
+    // Persist tabs, open file chips, unsaved prompt drafts, layout, and
+    // per-tab state to the server (`~/.morse/ui-state.json`).
+    effect(() => {
+      if (!this.uiState.ready() || this.isEmbeddedTab()) return;
+      const openTabIds = this.openTabIds().filter(
+        (id) => !isMentionTabId(id),
+      );
+      const rawActive = this.activeTabId();
+      const snapshot: WorkbenchUiState = {
+        version: 1,
+        openTabIds,
+        activeTabId: rawActive,
+        draftTabs: this.draftTabs(),
+        promptTabs: this.promptTabs.tabs(),
+        fileTabs: this.workspaceTabs.serializeTabs(),
+        activeRailView: this.layout.activeRailView(),
+        sidebarOpen: this.layout.sidebarOpen(),
+        sidebarWidth: this.layout.sidebarWidth(),
+        rightPanel: this.layout.rightPanel(),
+        rightPanelWidth: this.layout.rightPanelWidth(),
+        gitLogOpen: this.layout.gitLogOpen(),
+        gitDrawerTab: this.layout.gitDrawerTab(),
+        gitLogHeight: this.layout.gitLogHeight(),
+        tabStates: this.uiState.tabStates(),
+      };
+      untracked(() => this.uiState.scheduleSave(snapshot));
+    });
+
+    effect(() => {
       if (!this.usagePanelOpen()) return;
       if (this.loadingEngines() || this.engines().length === 0) return;
       untracked(() => {
@@ -446,9 +565,11 @@ export class App implements OnInit, OnDestroy {
   protected readonly showRightPanel = computed(() => {
     const panel = this.rightPanel();
     if (!panel) return false;
+    if (panel === 'prompt') return this.activePromptTab() !== undefined;
     if (panel === 'usage') return true;
     return this.showWebChrome() && this.hasWorkspaceContext();
   });
+  protected readonly promptInspectorOpen = this.layout.promptInspectorOpen;
   protected readonly activeGitCwd = computed(
     () => this.gitRepos.activeRepoCwd() ?? this.activeWorkspaceCwd(),
   );
@@ -585,6 +706,23 @@ export class App implements OnInit, OnDestroy {
     const drafts = this.draftTabs();
     return this.openTabIds()
       .map((id): OpenTab | null => {
+        if (isPromptTabId(id)) {
+          const promptTab = this.promptTabs.getTab(id);
+          if (!promptTab) {
+            return null;
+          }
+          return {
+            id,
+            title: promptTab.title,
+            engineId: 'prompt',
+            streaming: false,
+            isPrompt: true,
+            dirty: promptTab.draft.dirty,
+            tooltip: promptTab.draft.dirty
+              ? `${promptTab.tooltip} (unsaved)`
+              : promptTab.tooltip,
+          };
+        }
         if (isFileTabId(id)) {
           const fileTab = this.workspaceTabs.getTab(id);
           if (!fileTab) {
@@ -678,8 +816,41 @@ export class App implements OnInit, OnDestroy {
   protected readonly initializing = signal(true);
   protected readonly initStatus = signal('Starting Morse...');
   protected readonly previewingImage = this.overlays.previewingImage;
+  protected readonly activeRailView = this.layout.activeRailView;
+  protected readonly railItems = computed<ActivityRailItem[]>(() => {
+    const activeSessions = this.sessions().filter((s) => s.streaming).length;
+    const unreadSessions = this.notifications.unreadCount();
+    const sessionAttention = activeSessions + unreadSessions;
+    return [
+      {
+        id: 'sessions',
+        label: 'Sessions',
+        tooltip:
+          sessionAttention > 0
+            ? `Sessions (${activeSessions} running, ${unreadSessions} unread)`
+            : 'Sessions',
+        icon: 'sessions',
+        badge: sessionAttention || undefined,
+      },
+      {
+        id: 'prompts',
+        label: 'Prompt Templates',
+        tooltip: 'Prompt Templates (/commands)',
+        icon: 'prompts',
+      },
+    ];
+  });
+  protected readonly activePromptTab = computed(() => {
+    const id = this.activeTabId();
+    return isPromptTabId(id) ? this.promptTabs.getTab(id) : undefined;
+  });
+  protected readonly activePromptTemplateId = computed(
+    () => this.activePromptTab()?.template?.id ?? null,
+  );
   protected readonly previewingPin = this.overlays.previewingPin;
   protected readonly compactConfirm = this.overlays.compactConfirm;
+  protected readonly pendingPromptTemplate = this.overlays.pendingPromptTemplate;
+  protected readonly promptTemplates = this.promptTemplatesStore.effectiveTemplates;
   protected readonly switchEngineModal = this.switchEngineFlow.modal;
   protected readonly availableSwitchEngines = computed(() =>
     this.engines().filter((e) => e.available),
@@ -876,6 +1047,7 @@ export class App implements OnInit, OnDestroy {
       gitLogOpen: this.gitLogOpen(),
       toggleGitLog: () => this.toggleGitLog(),
       openGitWorktrees: () => this.openGitDrawerTab('worktrees'),
+      openPromptManager: () => this.openPromptManager(),
       reconciling: this.reconciling(),
       reconcileSessions: () => void this.onReconcileSessions(),
       notificationsEnabled,
@@ -1030,7 +1202,8 @@ export class App implements OnInit, OnDestroy {
       if (pinnedSessionId) {
         await this.onSelectSession(pinnedSessionId, true);
       } else {
-        await this.restorePersistedTabs();
+        const persisted = await this.uiState.load();
+        await this.restorePersistedTabs(persisted);
       }
     } finally {
       this.initializing.set(false);
@@ -1194,13 +1367,32 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected onSelectTab(id: string): void {
-    if (this.activeTabId() !== id) {
+    const prevRaw = this.activeTabId();
+    const prevOwner = this.workspaceTabs.chipOwner(prevRaw) ?? prevRaw;
+    if (prevRaw !== id) {
       this.saveTranscriptScroll();
     }
-    if (isFileTabId(id)) {
+    if (isPromptTabId(id) || isFileTabId(id)) {
       this.activeTabId.set(id);
       return;
     }
+
+    // When switching *from* a different tab onto a session/draft tab, restore
+    // that tab's last focused file chip if it is still open.
+    const comingFromOtherTab = prevOwner !== id;
+    if (comingFromOtherTab) {
+      const rememberedChipId = this.uiState.getTabState(id)?.activeChipId;
+      if (rememberedChipId && this.workspaceTabs.getTab(rememberedChipId)) {
+        if (id.startsWith(DRAFT_TAB_PREFIX)) {
+          this.activateDraftTab(id);
+        } else {
+          void this.onSelectSession(id);
+        }
+        this.activeTabId.set(rememberedChipId);
+        return;
+      }
+    }
+
     if (id.startsWith(DRAFT_TAB_PREFIX)) {
       this.activateDraftTab(id);
     } else {
@@ -1497,6 +1689,10 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected onCloseTab(id: string): void {
+    this.uiState.deleteTabState(id);
+    if (this.lastLayoutTabId === id) {
+      this.lastLayoutTabId = null;
+    }
     const { closedActive, fallbackId } = this.sessionTabs.closeTab(
       id,
       (sessionId) => this.transcriptScroll.deletePosition(sessionId),
@@ -1524,6 +1720,8 @@ export class App implements OnInit, OnDestroy {
 
   protected onCloseAllTabs(): void {
     this.sessionTabs.closeAllTabs();
+    this.uiState.clearAllTabStates();
+    this.lastLayoutTabId = null;
     this.clearActiveView();
   }
 
@@ -1796,6 +1994,151 @@ export class App implements OnInit, OnDestroy {
     this.overlays.closeKeysModal();
   }
 
+  protected onSelectRailView(viewId: string): void {
+    const view: LeftRailView = viewId === 'prompts' ? 'prompts' : 'sessions';
+    if (view === 'prompts') {
+      void this.promptTemplatesStore.ensureLoaded(this.activeWorkspaceCwd());
+    }
+    this.layout.selectRailView(view);
+  }
+
+  protected openPromptManager(): void {
+    void this.promptTemplatesStore.load(this.activeWorkspaceCwd());
+    this.layout.openRailView('prompts');
+  }
+
+  protected togglePromptInspector(): void {
+    if (!this.activePromptTab()) return;
+    this.layout.toggleRightPanel('prompt');
+  }
+
+  protected openPromptTemplateTab(tpl: PromptTemplate): void {
+    this.saveTranscriptScroll();
+    const tab = this.promptTabs.openTemplate(tpl);
+    this.ensureTabOpen(tab.id);
+    if (!this.uiState.getTabState(tab.id) && !this.useRightPanelDrawer()) {
+      this.uiState.setTabState(tab.id, {
+        rightPanel: 'prompt',
+        gitLogOpen: false,
+        gitDrawerTab: this.layout.gitDrawerTab(),
+      });
+    }
+    this.activeTabId.set(tab.id);
+    this.layout.closeSidebarDrawer();
+  }
+
+  protected openNewPromptTab(): void {
+    this.saveTranscriptScroll();
+    const tab = this.promptTabs.openNew();
+    this.ensureTabOpen(tab.id);
+    if (!this.uiState.getTabState(tab.id) && !this.useRightPanelDrawer()) {
+      this.uiState.setTabState(tab.id, {
+        rightPanel: 'prompt',
+        gitLogOpen: false,
+        gitDrawerTab: this.layout.gitDrawerTab(),
+      });
+    }
+    this.activeTabId.set(tab.id);
+    this.layout.closeSidebarDrawer();
+  }
+
+  protected openImportPromptTab(): void {
+    this.saveTranscriptScroll();
+    const tab = this.promptTabs.openImport();
+    this.ensureTabOpen(tab.id);
+    if (!this.uiState.getTabState(tab.id) && !this.useRightPanelDrawer()) {
+      this.uiState.setTabState(tab.id, {
+        rightPanel: 'prompt',
+        gitLogOpen: false,
+        gitDrawerTab: this.layout.gitDrawerTab(),
+      });
+    }
+    this.activeTabId.set(tab.id);
+    this.layout.closeSidebarDrawer();
+  }
+
+  protected onPromptSaved(event: {
+    previousTabId: string;
+    template: PromptTemplate;
+  }): void {
+    const nextTab = this.promptTabs.markSaved(
+      event.previousTabId,
+      event.template,
+    );
+    if (event.previousTabId !== nextTab.id) {
+      const prevLayout = this.uiState.getTabState(event.previousTabId);
+      if (prevLayout) {
+        this.uiState.setTabState(nextTab.id, prevLayout);
+        this.uiState.deleteTabState(event.previousTabId);
+      }
+      const current = this.openTabIds();
+      const replaced = current.map((id) =>
+        id === event.previousTabId ? nextTab.id : id,
+      );
+      this.sessionTabs.setOpenTabIds([...new Set(replaced)]);
+      if (this.activeTabId() === event.previousTabId) {
+        this.lastLayoutTabId = nextTab.id;
+        this.activeTabId.set(nextTab.id);
+      }
+    }
+  }
+
+  protected onPromptDeleted(event: {
+    tabId: string;
+    template: PromptTemplate;
+  }): void {
+    this.onCloseTab(event.tabId);
+  }
+
+  protected onPromptTemplateDeletedFromSidebar(tpl: PromptTemplate): void {
+    const tabId = this.promptTabs.findTabIdByTemplate(tpl.id);
+    if (tabId) {
+      this.onCloseTab(tabId);
+    }
+  }
+
+  protected onUsePromptTemplate(tpl: PromptTemplate): void {
+    this.layout.closeSidebarDrawer();
+    if (tpl.args.length > 0) {
+      this.overlays.openPromptTemplateArgs({
+        template: tpl,
+        attachments: [],
+        isStreaming: this.streaming(),
+      });
+      return;
+    }
+    this.composerRef()?.seedDraft(`/${tpl.name}`);
+  }
+
+  protected onPromptTemplateInvoke(event: PromptTemplateInvokeEvent): void {
+    this.overlays.openPromptTemplateArgs({
+      template: event.template,
+      rawArgs: event.rawArgs,
+      attachments: event.attachments,
+      isStreaming: event.isStreaming,
+    });
+  }
+
+  protected closePromptTemplateArgs(): void {
+    this.overlays.closePromptTemplateArgs();
+  }
+
+  protected async confirmPromptTemplateArgs(renderedText: string): Promise<void> {
+    const req = this.overlays.pendingPromptTemplate();
+    this.overlays.closePromptTemplateArgs();
+    if (!req) return;
+    this.composerRef()?.consumeTemplateDraft();
+    const payload = this.applyPinsToPayload({
+      text: renderedText,
+      attachments: req.attachments,
+    });
+    if (req.isStreaming) {
+      await this.sessionStore.queuePrompt(payload);
+    } else {
+      await this.sessionStore.submitPrompt(payload);
+    }
+  }
+
   protected pinLiveSelection(selection?: EditorSelectionPayload): void {
     const sel = selection ?? this.liveSelection();
     if (!sel) return;
@@ -2036,15 +2379,82 @@ export class App implements OnInit, OnDestroy {
     this.sessionTabs.setOpenTabIds(ids);
   }
 
-  private async restorePersistedTabs(): Promise<void> {
+  private async restorePersistedTabs(
+    persisted: WorkbenchUiState | null,
+  ): Promise<void> {
+    if (persisted) {
+      this.layout.applyPersistedState(persisted);
+      this.promptTabs.restoreTabs(persisted.promptTabs);
+      this.workspaceTabs.restoreTabs(persisted.fileTabs);
+    }
     const knownIds = new Set(this.sessions().map((s) => s.id));
-    const targetId = this.sessionTabs.restorePersistedTabs(knownIds);
-    if (targetId) {
-      if (targetId.startsWith(DRAFT_TAB_PREFIX)) {
-        this.activateDraftTab(targetId);
+    const validPromptTabIds = new Set(Object.keys(this.promptTabs.tabs()));
+    const validFileTabIds = new Set(
+      this.workspaceTabs
+        .tabs()
+        .filter((tab) => !tab.mention)
+        .map((tab) => tab.id),
+    );
+    const validOwnerIds = new Set([
+      ...validPromptTabIds,
+      ...validFileTabIds,
+    ]);
+    const targetId = this.sessionTabs.restorePersistedTabs(
+      knownIds,
+      persisted
+        ? {
+            openTabIds: persisted.openTabIds,
+            activeTabId: persisted.activeTabId,
+            draftTabs: persisted.draftTabs,
+          }
+        : undefined,
+      validOwnerIds,
+    );
+
+    const savedActive = persisted?.activeTabId ?? null;
+    const savedChip =
+      savedActive &&
+      isMentionTabId(savedActive) &&
+      this.workspaceTabs.getTab(savedActive)
+        ? savedActive
+        : null;
+    const savedChipOwner = savedChip
+      ? this.workspaceTabs.chipOwner(savedChip)
+      : undefined;
+
+    const effectiveTarget = savedChipOwner ?? targetId;
+    if (effectiveTarget) {
+      if (isPromptTabId(effectiveTarget) || isFileTabId(effectiveTarget)) {
+        this.activeTabId.set(effectiveTarget);
+      } else if (effectiveTarget.startsWith(DRAFT_TAB_PREFIX)) {
+        this.activateDraftTab(effectiveTarget);
       } else {
-        await this.onSelectSession(targetId);
+        await this.onSelectSession(effectiveTarget);
       }
+
+      const remembered = this.uiState.getTabState(effectiveTarget);
+      if (remembered) {
+        this.restoringTabLayout = true;
+        try {
+          this.layout.applyTabLayout(remembered);
+        } finally {
+          this.restoringTabLayout = false;
+        }
+      }
+
+      const chipToFocus =
+        savedChip ??
+        (remembered?.activeChipId &&
+        this.workspaceTabs.getTab(remembered.activeChipId)
+          ? remembered.activeChipId
+          : null);
+      if (chipToFocus) {
+        this.activeTabId.set(chipToFocus);
+      }
+      this.lastLayoutTabId = effectiveTarget;
+    }
+    if (!this.isEmbeddedTab()) {
+      this.uiState.ready.set(true);
     }
   }
 

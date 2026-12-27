@@ -3,6 +3,7 @@ import type {
   EngineInfo,
   EngineTuiAction,
   PromptAttachment,
+  PromptTemplate,
   SlashCommandOption,
 } from '@morse/protocol';
 import type { DropdownOption } from '@shared/ui/ui-dropdown/ui-dropdown';
@@ -112,10 +113,26 @@ export function buildModelDropdownOptions(
 export function mergePaletteCommands(
   tuiActions: readonly EngineTuiAction[],
   commands: readonly SlashCommandOption[],
+  promptTemplates: readonly PromptTemplate[] = [],
 ): PaletteCommand[] {
   const merged = new Map<string, PaletteCommand>();
   for (const cmd of BUILTIN_SLASH_COMMANDS) {
     merged.set(cmd.name, cmd);
+  }
+  for (const tpl of promptTemplates) {
+    if (merged.has(tpl.name) && merged.get(tpl.name)?.builtin) {
+      continue;
+    }
+    const existing = merged.get(tpl.name);
+    if (existing?.template && existing.template.scope === 'project' && tpl.scope !== 'project') {
+      continue;
+    }
+    merged.set(tpl.name, {
+      name: tpl.name,
+      description: tpl.description,
+      inputHint: tpl.argumentHint,
+      template: tpl,
+    });
   }
   for (const action of tuiActions) {
     const slash = action.slashCommand?.trim();

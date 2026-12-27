@@ -25,6 +25,7 @@ describe('buildPaletteItems', () => {
       gitLogOpen: false,
       toggleGitLog: vi.fn(),
       openGitWorktrees: vi.fn(),
+      openPromptManager: vi.fn(),
       reconciling: false,
       reconcileSessions: vi.fn(),
       notificationsEnabled: true,
@@ -82,5 +83,8 @@ describe('buildPaletteItems', () => {
     expect(modelItem?.description).toBe('context 200k');
     modelItem?.run();
     expect(selectModel).toHaveBeenCalledWith('m1');
+
+    const promptMgrItem = items.find((i) => i.id === 'command:prompts.manage');
+    expect(promptMgrItem?.label).toBe('Manage prompt templates');
   });
 });

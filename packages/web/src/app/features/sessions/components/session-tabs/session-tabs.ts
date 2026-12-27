@@ -16,6 +16,8 @@ export interface SessionTabItem {
   streaming: boolean;
   isDraft?: boolean;
   isFile?: boolean;
+  isPrompt?: boolean;
+  dirty?: boolean;
   tooltip?: string;
 }
 

@@ -1,5 +1,6 @@
 import { Injectable, signal } from '@angular/core';
 import type { PinNoteEditRequest } from '@features/composer/components/chat-composer/chat-composer';
+import type { PendingPromptTemplateRequest } from '@features/prompts/components/prompt-args-modal/prompt-args-modal';
 import type { ParsedPinChip } from '@features/transcript/utils/attached-files';
 import type { CompactConfirmRequest } from '@shared/ui/compact-confirm-modal/compact-confirm-modal';
 import type { ImagePreviewItem } from '@shared/ui/image-lightbox-modal/image-lightbox-modal';
@@ -29,6 +30,9 @@ export class WorkbenchOverlayService {
   readonly findInFilesInitialDir = signal('');
   readonly keysModalOpen = signal(false);
   readonly projectPickerOpen = signal(false);
+  readonly pendingPromptTemplate = signal<PendingPromptTemplateRequest | null>(
+    null,
+  );
 
   openCommandPalette(initialQuery = ''): void {
     this.paletteInitialQuery.set(initialQuery);
@@ -65,6 +69,14 @@ export class WorkbenchOverlayService {
 
   closeProjectPicker(): void {
     this.projectPickerOpen.set(false);
+  }
+
+  openPromptTemplateArgs(req: PendingPromptTemplateRequest): void {
+    this.pendingPromptTemplate.set(req);
+  }
+
+  closePromptTemplateArgs(): void {
+    this.pendingPromptTemplate.set(null);
   }
 
   openImagePreview(image: ImagePreviewItem): void {
@@ -116,6 +128,7 @@ export class WorkbenchOverlayService {
       this.findInFilesOpen() ||
       this.keysModalOpen() ||
       this.projectPickerOpen() ||
+      this.pendingPromptTemplate() !== null ||
       this.previewingImage() !== null ||
       this.previewingPin() !== null ||
       this.compactConfirm() !== null
@@ -132,7 +145,8 @@ export class WorkbenchOverlayService {
     if (
       this.activeTuiModal() ||
       codeBlockModalOpen ||
-      this.editingComposerPin()
+      this.editingComposerPin() ||
+      this.pendingPromptTemplate()
     ) {
       return 'blocked';
     }

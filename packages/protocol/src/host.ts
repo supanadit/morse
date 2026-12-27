@@ -4,6 +4,13 @@ import type {
   EngineQuota,
   EngineTuiAction,
 } from './engine.js';
+import type {
+  DeletePromptTemplateRequest,
+  DiscoveredPromptTemplate,
+  ParsePromptTemplateRequest,
+  PromptTemplate,
+  SavePromptTemplateRequest,
+} from './prompt-template.js';
 import type { ResolveInteractionRequest } from './interaction.js';
 import type {
   CreateSessionRequest,
@@ -32,6 +39,7 @@ import type {
   SwitchEngineResponse,
 } from './session.js';
 import type { DirectoryListing, WorkspaceFilesListing } from './workspace.js';
+import type { WorkbenchUiState } from './ui-state.js';
 
 export interface HostConfirmRequest {
   message: string;
@@ -232,6 +240,34 @@ export interface MorseRpcMap {
   'sessions/deleteProject': {
     params: { cwd: string };
     result: { deletedCount: number; deletedIds: string[] };
+  };
+  'prompts/list': {
+    params: { cwd?: string } | undefined;
+    result: PromptTemplate[];
+  };
+  'prompts/save': {
+    params: SavePromptTemplateRequest;
+    result: PromptTemplate;
+  };
+  'prompts/delete': {
+    params: DeletePromptTemplateRequest;
+    result: { deleted: boolean };
+  };
+  'prompts/parse': {
+    params: ParsePromptTemplateRequest;
+    result: PromptTemplate;
+  };
+  'prompts/discover': {
+    params: { cwd?: string } | undefined;
+    result: DiscoveredPromptTemplate[];
+  };
+  'ui-state/get': {
+    params: undefined;
+    result: WorkbenchUiState | null;
+  };
+  'ui-state/save': {
+    params: WorkbenchUiState;
+    result: WorkbenchUiState;
   };
 }
 

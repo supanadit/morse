@@ -7,6 +7,7 @@
         draggable="true"
         [class.active]="activeTabId() === tab.id"
         [class.parent]="parentTabId() === tab.id"
+        [class.dirty]="tab.dirty"
         [class.dragging]="draggingId() === tab.id"
         [class.drop-left]="dragOverId() === tab.id && dragOverEdge() === 'left'"
         [class.drop-right]="dragOverId() === tab.id && dragOverEdge() === 'right'"
@@ -25,6 +26,8 @@
           <span class="tab-draft-icon" aria-hidden="true">+</span>
         } @else if (tab.isFile) {
           <span class="tab-file-icon" aria-hidden="true"></span>
+        } @else if (tab.isPrompt) {
+          <span class="tab-prompt-icon" aria-hidden="true">/</span>
         }
         <span class="tab-label">{{ tab.title }}</span>
         <button

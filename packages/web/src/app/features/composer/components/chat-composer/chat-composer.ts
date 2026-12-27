@@ -19,6 +19,7 @@ import type {
   EngineQuota,
   EngineTuiAction,
   PromptAttachment,
+  PromptTemplate,
   QueuePauseReason,
   QueuedPromptItem,
   SessionUsage,
@@ -91,6 +92,14 @@ export interface ComposerSubmitEvent {
   attachments: PromptAttachment[];
 }
 
+export interface PromptTemplateInvokeEvent {
+  template: PromptTemplate;
+  rawArgs?: string;
+  attachments: PromptAttachment[];
+  draftText: string;
+  isStreaming: boolean;
+}
+
 export interface PinNoteEditRequest {
   readonly pin: CodePin;
   readonly anchor: PopoverAnchor;
@@ -155,6 +164,7 @@ export class ChatComposer {
   readonly thinkingLevels = input<ModelOption[]>([]);
   readonly selectedThinking = input<string | undefined>(undefined);
   readonly commands = input<SlashCommandOption[]>([]);
+  readonly promptTemplates = input<PromptTemplate[]>([]);
   readonly tuiActions = input<EngineTuiAction[]>([]);
 
   readonly engineLabel = input<string | undefined>(undefined);
@@ -210,6 +220,8 @@ export class ChatComposer {
   readonly newSessionRequest = output<void>();
   readonly compactRequest = output<string | undefined>();
   readonly keysRequest = output<void>();
+  readonly promptsManagerRequest = output<void>();
+  readonly promptTemplateInvoke = output<PromptTemplateInvokeEvent>();
   readonly pinLiveSelection = output<EditorSelectionPayload>();
   readonly dismissLiveSelection = output<void>();
   readonly removePin = output<string>();
@@ -488,7 +500,11 @@ export class ChatComposer {
   protected readonly composerNotice = signal<string | null>(null);
 
   protected readonly allCommands = computed<PaletteCommand[]>(() =>
-    mergePaletteCommands(this.tuiActions(), this.commands()),
+    mergePaletteCommands(
+      this.tuiActions(),
+      this.commands(),
+      this.promptTemplates(),
+    ),
   );
 
   protected readonly slashQuery = computed<string | null>(() => {
@@ -594,6 +610,18 @@ export class ChatComposer {
   }
 
   protected selectSlashCommand(cmd: PaletteCommand): void {
+    if (cmd.template) {
+      if (cmd.template.args.length === 0) {
+        this.draft.set(`/${cmd.name}`);
+      } else {
+        this.draft.set(`/${cmd.name} `);
+      }
+      this.persistDraftState();
+      this.slashDismissed.set(true);
+      this.slashActiveIndex.set(0);
+      this.editorRef()?.focusEnd();
+      return;
+    }
     if (cmd.tuiAction) {
       this.draft.set('');
       this.persistDraftState();
@@ -632,9 +660,39 @@ export class ChatComposer {
     this.composerNotice.set(null);
   }
 
-  private tryHandleBuiltinSubmit(rawText: string): boolean {
-    const parsed = parseSlashSubmit(rawText, this.tuiActions());
+  private tryHandleBuiltinSubmit(
+    rawText: string,
+    attachments: PromptAttachment[],
+    isStreaming: boolean,
+  ): boolean {
+    const parsed = parseSlashSubmit(
+      rawText,
+      this.tuiActions(),
+      this.promptTemplates(),
+    );
     if (!parsed) return false;
+    if (parsed.template) {
+      if (parsed.template.args.length === 0) {
+        const expanded = parsed.arg
+          ? `${parsed.template.body}\n\n${parsed.arg}`
+          : parsed.template.body;
+        this.clearDraftAndEmitPrompt(expanded, attachments, isStreaming);
+        return true;
+      }
+      this.slashDismissed.set(true);
+      this.composerNotice.set(null);
+      this.promptTemplateInvoke.emit({
+        template: parsed.template,
+        rawArgs: parsed.arg,
+        attachments,
+        draftText: rawText,
+        isStreaming,
+      });
+      return true;
+    }
+    if (attachments.length > 0) {
+      return false;
+    }
     this.draft.set('');
     this.persistDraftState();
     this.slashDismissed.set(true);
@@ -645,6 +703,30 @@ export class ChatComposer {
     }
     this.executeBuiltinCommand(parsed.name, parsed.arg);
     return true;
+  }
+
+  private clearDraftAndEmitPrompt(
+    text: string,
+    files: PromptAttachment[],
+    isStreaming: boolean,
+  ): void {
+    const live = this.visibleLiveSelection();
+    this.draft.set('');
+    this.attachments.set([]);
+    this.composerState.clearDraft(this.activeScopeKey());
+    if (live) {
+      this.pinLiveSelection.emit(live);
+    }
+    this.composerNotice.set(null);
+    this.editorRef()?.resetAutoHeight();
+    if (this.maximized()) {
+      this.maximized.set(false);
+    }
+    if (isStreaming) {
+      this.queuePrompt.emit({ text, attachments: files });
+    } else {
+      this.submitPrompt.emit({ text, attachments: files });
+    }
   }
 
   private executeBuiltinCommand(name: string, arg?: string): void {
@@ -660,6 +742,9 @@ export class ChatComposer {
         return;
       case 'openKeys':
         this.keysRequest.emit();
+        return;
+      case 'openPrompts':
+        this.promptsManagerRequest.emit();
         return;
       case 'compact':
         this.compactRequest.emit(result.instructions);
@@ -994,11 +1079,16 @@ export class ChatComposer {
     const isStreaming = this.streaming();
     if (isStreaming ? !this.canQueue() : !this.canSend()) return;
     const text = this.draft().trim();
-    const live = this.visibleLiveSelection();
     const files = this.attachments();
-    if (files.length === 0 && this.tryHandleBuiltinSubmit(text)) {
+    if (this.tryHandleBuiltinSubmit(text, files, isStreaming)) {
       return;
     }
+    this.clearDraftAndEmitPrompt(text, files, isStreaming);
+  }
+
+  /** Clears the draft and attachments after a prompt template modal confirms submission. */
+  consumeTemplateDraft(): void {
+    const live = this.visibleLiveSelection();
     this.draft.set('');
     this.attachments.set([]);
     this.composerState.clearDraft(this.activeScopeKey());
@@ -1009,11 +1099,6 @@ export class ChatComposer {
     this.editorRef()?.resetAutoHeight();
     if (this.maximized()) {
       this.maximized.set(false);
-    }
-    if (isStreaming) {
-      this.queuePrompt.emit({ text, attachments: files });
-    } else {
-      this.submitPrompt.emit({ text, attachments: files });
     }
   }
 

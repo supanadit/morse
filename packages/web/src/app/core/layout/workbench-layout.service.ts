@@ -1,10 +1,13 @@
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { readStorage, readStorageNumber, writeStorage } from '@core/utils/storage';
 import { VsCodeBridgeService } from '@core/host/vscode-bridge.service';
+import type { TabUiLayoutState, WorkbenchUiState } from '@morse/protocol';
 
-export type RightPanelMode = 'files' | 'git' | 'usage' | null;
+export type LeftRailView = 'sessions' | 'prompts';
+export type RightPanelMode = 'files' | 'git' | 'usage' | 'prompt' | null;
 export type GitDrawerTab = 'log' | 'worktrees';
 
+export const STORAGE_ACTIVE_RAIL_VIEW_KEY = 'morse.v2.activeRailView';
 export const STORAGE_SIDEBAR_WIDTH_KEY = 'morse.v2.sidebarWidth';
 export const DEFAULT_SIDEBAR_WIDTH = 256;
 export const MIN_SIDEBAR_WIDTH = 200;
@@ -59,6 +62,7 @@ export class WorkbenchLayoutService {
   );
   readonly rightPanelDrawerDragging = signal(false);
 
+  readonly activeRailView = signal<LeftRailView>(readStoredRailView());
   readonly sidebarOpen = signal(
     !this.vscode.isVsCode && !this.isCompactViewport(),
   );
@@ -78,6 +82,7 @@ export class WorkbenchLayoutService {
   readonly gitPanelOpen = computed(() => this.rightPanel() === 'git');
   readonly filesPanelOpen = computed(() => this.rightPanel() === 'files');
   readonly usagePanelOpen = computed(() => this.rightPanel() === 'usage');
+  readonly promptInspectorOpen = computed(() => this.rightPanel() === 'prompt');
   readonly rightPanelWidth = signal(
     readStorageNumber(
       STORAGE_GIT_PANEL_WIDTH_KEY,
@@ -150,13 +155,95 @@ export class WorkbenchLayoutService {
     });
   }
 
+  /**
+   * VS Code-style Activity Bar toggle: clicking the active view collapses the
+   * sidebar; clicking a different view switches to it and opens the sidebar.
+   */
+  selectRailView(view: LeftRailView): void {
+    if (this.sidebarOpen() && this.activeRailView() === view) {
+      this.sidebarOpen.set(false);
+      return;
+    }
+    this.openRailView(view);
+  }
+
+  openRailView(view: LeftRailView): void {
+    this.activeRailView.set(view);
+    writeStorage(STORAGE_ACTIVE_RAIL_VIEW_KEY, view);
+    this.sidebarOpen.set(true);
+    if (this.useRightPanelDrawer()) {
+      this.rightPanel.set(null);
+    }
+  }
+
+  captureTabLayout(): TabUiLayoutState {
+    return {
+      rightPanel: this.rightPanel(),
+      gitLogOpen: this.gitLogOpen(),
+      gitDrawerTab: this.gitDrawerTab(),
+    };
+  }
+
+  applyTabLayout(state: TabUiLayoutState): void {
+    if (state.rightPanel !== undefined && !this.useRightPanelDrawer()) {
+      this.persistRightPanel(state.rightPanel);
+    }
+    if (state.gitDrawerTab === 'log' || state.gitDrawerTab === 'worktrees') {
+      this.setGitDrawerTab(state.gitDrawerTab);
+    }
+    if (typeof state.gitLogOpen === 'boolean') {
+      this.gitLogOpen.set(state.gitLogOpen);
+      if (!state.gitLogOpen) {
+        this.gitLogMaximized.set(false);
+      }
+      writeStorage(STORAGE_GIT_LOG_OPEN_KEY, String(state.gitLogOpen));
+    }
+  }
+
+  applyPersistedState(state: WorkbenchUiState): void {
+    if (state.activeRailView === 'sessions' || state.activeRailView === 'prompts') {
+      this.activeRailView.set(state.activeRailView);
+      writeStorage(STORAGE_ACTIVE_RAIL_VIEW_KEY, state.activeRailView);
+    }
+    if (typeof state.sidebarWidth === 'number') {
+      const clamped = Math.min(
+        MAX_SIDEBAR_WIDTH,
+        Math.max(MIN_SIDEBAR_WIDTH, Math.round(state.sidebarWidth)),
+      );
+      this.setSidebarWidth(clamped);
+    }
+    if (typeof state.rightPanelWidth === 'number') {
+      const clamped = Math.min(
+        MAX_RIGHT_PANEL_WIDTH,
+        Math.max(MIN_RIGHT_PANEL_WIDTH, Math.round(state.rightPanelWidth)),
+      );
+      this.setRightPanelWidth(clamped);
+    }
+    if (typeof state.gitLogHeight === 'number') {
+      const clamped = Math.min(
+        MAX_GIT_LOG_HEIGHT,
+        Math.max(MIN_GIT_LOG_HEIGHT, Math.round(state.gitLogHeight)),
+      );
+      this.setGitLogHeight(clamped);
+    }
+    if (!this.useSidebarDrawer()) {
+      this.sidebarOpen.set(state.sidebarOpen);
+    }
+    if (!this.useRightPanelDrawer()) {
+      this.persistRightPanel(state.rightPanel);
+    }
+    this.setGitDrawerTab(state.gitDrawerTab);
+    this.gitLogOpen.set(state.gitLogOpen);
+    writeStorage(STORAGE_GIT_LOG_OPEN_KEY, String(state.gitLogOpen));
+  }
+
   closeSidebarDrawer(): void {
     if (this.useSidebarDrawer()) {
       this.sidebarOpen.set(false);
     }
   }
 
-  toggleRightPanel(target: 'files' | 'git' | 'usage'): RightPanelMode {
+  toggleRightPanel(target: 'files' | 'git' | 'usage' | 'prompt'): RightPanelMode {
     const next: RightPanelMode = this.rightPanel() === target ? null : target;
     if (next && this.useSidebarDrawer()) {
       this.sidebarOpen.set(false);
@@ -332,9 +419,16 @@ export class WorkbenchLayoutService {
   }
 }
 
+function readStoredRailView(): LeftRailView {
+  const raw = readStorage(STORAGE_ACTIVE_RAIL_VIEW_KEY);
+  return raw === 'prompts' ? 'prompts' : 'sessions';
+}
+
 function readStoredRightPanel(): RightPanelMode {
   const raw = readStorage(STORAGE_RIGHT_PANEL_KEY);
-  if (raw === 'files' || raw === 'git' || raw === 'usage') return raw;
+  if (raw === 'files' || raw === 'git' || raw === 'usage' || raw === 'prompt') {
+    return raw;
+  }
   if (raw === 'none' || raw === '') return null;
   return readStorage(STORAGE_GIT_PANEL_OPEN_KEY) === '1' ? 'git' : null;
 }

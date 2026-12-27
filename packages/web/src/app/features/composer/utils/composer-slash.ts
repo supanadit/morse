@@ -1,6 +1,7 @@
 import type {
   EngineInfo,
   EngineTuiAction,
+  PromptTemplate,
   SlashCommandOption,
 } from '@morse/protocol';
 import type { ModelOption } from '@features/composer/components/chat-composer/chat-composer';
@@ -8,6 +9,7 @@ import type { ModelOption } from '@features/composer/components/chat-composer/ch
 export interface PaletteCommand extends SlashCommandOption {
   builtin?: boolean;
   tuiAction?: EngineTuiAction;
+  template?: PromptTemplate;
 }
 
 export const BUILTIN_SLASH_COMMANDS: readonly PaletteCommand[] = [
@@ -36,12 +38,14 @@ export const BUILTIN_SLASH_COMMANDS: readonly PaletteCommand[] = [
     inputHint: '[engine]',
     builtin: true,
   },
+  { name: 'prompts', description: 'Manage prompt templates', builtin: true },
   { name: 'keys', description: 'Keyboard shortcuts', builtin: true },
 ];
 
 export type BuiltinSlashResolution =
   | { type: 'newSession' }
   | { type: 'openKeys' }
+  | { type: 'openPrompts' }
   | { type: 'compact'; instructions?: string }
   | { type: 'openEnginePicker' }
   | { type: 'switchEngine'; engineId: string }
@@ -56,21 +60,30 @@ export interface ParsedSlashSubmit {
   name: string;
   arg?: string;
   tuiAction?: EngineTuiAction;
+  template?: PromptTemplate;
   isBuiltin: boolean;
 }
 
 export function parseSlashSubmit(
   rawText: string,
   tuiActions: readonly EngineTuiAction[],
+  templates: readonly PromptTemplate[] = [],
 ): ParsedSlashSubmit | null {
-  const match = /^\/([\w-]+)(?:[ \t]+([\s\S]+))?$/.exec(rawText);
+  const match = /^\/([\w./-]+)(?:[ \t]+([\s\S]+))?$/.exec(rawText);
   if (!match) return null;
   const name = match[1] ?? '';
   const arg = match[2]?.trim() || undefined;
-  const tuiAction = tuiActions.find((a) => a.slashCommand === name);
   const isBuiltin = BUILTIN_SLASH_COMMANDS.some((c) => c.name === name);
-  if (!tuiAction && !isBuiltin) return null;
-  return { name, arg, tuiAction, isBuiltin };
+  const template = isBuiltin
+    ? undefined
+    : (templates.find((t) => t.name === name && t.scope === 'project') ??
+      templates.find((t) => t.name === name));
+  const tuiAction =
+    isBuiltin || template
+      ? undefined
+      : tuiActions.find((a) => a.slashCommand === name);
+  if (!tuiAction && !template && !isBuiltin) return null;
+  return { name, arg, tuiAction, template, isBuiltin };
 }
 
 export function resolveBuiltinSlashCommand(
@@ -85,6 +98,8 @@ export function resolveBuiltinSlashCommand(
   switch (name) {
     case 'new':
       return { type: 'newSession' };
+    case 'prompts':
+      return { type: 'openPrompts' };
     case 'keys':
       return { type: 'openKeys' };
     case 'compact':

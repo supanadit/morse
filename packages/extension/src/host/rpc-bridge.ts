@@ -337,6 +337,13 @@ export class WebviewRpcBridge implements vscode.Disposable {
         this.runtime.sessions.deleteSession(String(params.id ?? '')),
       'sessions/deleteProject': (params) =>
         this.runtime.sessions.deleteProject(String(params.cwd ?? '')),
+      'prompts/list': (params) => this.runtime.prompts.list(params?.cwd),
+      'prompts/save': (params) => this.runtime.prompts.save(params),
+      'prompts/delete': (params) => this.runtime.prompts.delete(params),
+      'prompts/parse': (params) => this.runtime.prompts.parse(params),
+      'prompts/discover': (params) => this.runtime.prompts.discover(params?.cwd),
+      'ui-state/get': () => this.runtime.uiState.get(),
+      'ui-state/save': (params) => this.runtime.uiState.save(params),
     };
   }
 

@@ -17,6 +17,7 @@ import { indentUnit, type LanguageSupport } from '@codemirror/language';
 import { EditorView, placeholder } from '@codemirror/view';
 import { buildEditableCodeExtensions } from '@features/workspace/components/code-viewer/code-viewer-extensions';
 import { loadLanguageByFence } from '@features/workspace/components/code-viewer/code-viewer-languages';
+import { templatePlaceholderHighlight } from './template-highlight';
 
 export interface CodeEditorCursor {
   readonly line: number;
@@ -44,6 +45,12 @@ export class CodeEditorSurface {
   readonly language = input<string>('');
   readonly tabSize = input<number>(2);
   readonly wrap = input<boolean>(false);
+  readonly readOnly = input<boolean>(false);
+  readonly autoFocus = input<boolean>(true);
+  readonly highlightTemplateVars = input<boolean>(false);
+  readonly placeholderText = input<string>(
+    'Write or paste code here… (Tab indents, Ctrl+Enter applies)',
+  );
 
   readonly codeChange = output<string>();
   readonly cursorChange = output<CodeEditorCursor>();
@@ -54,6 +61,8 @@ export class CodeEditorSurface {
   private readonly languageCompartment = new Compartment();
   private readonly tabSizeCompartment = new Compartment();
   private readonly wrapCompartment = new Compartment();
+  private readonly readOnlyCompartment = new Compartment();
+  private readonly templateHighlightCompartment = new Compartment();
 
   private view?: EditorView;
   private loadedLang?: string;
@@ -81,6 +90,16 @@ export class CodeEditorSurface {
     effect(() => {
       const wrap = this.wrap();
       untracked(() => this.applyWrap(wrap));
+    });
+
+    effect(() => {
+      const readOnly = this.readOnly();
+      untracked(() => this.applyReadOnly(readOnly));
+    });
+
+    effect(() => {
+      const highlight = this.highlightTemplateVars();
+      untracked(() => this.applyTemplateHighlight(highlight));
     });
 
     inject(DestroyRef).onDestroy(() => {
@@ -116,13 +135,20 @@ export class CodeEditorSurface {
               return true;
             },
           }),
-          placeholder('Write or paste code here… (Tab indents, Ctrl+Enter applies)'),
+          placeholder(this.placeholderText()),
           this.languageCompartment.of(this.grammar ?? []),
           this.tabSizeCompartment.of([
             EditorState.tabSize.of(initialTabSize),
             indentUnit.of(' '.repeat(initialTabSize)),
           ]),
           this.wrapCompartment.of(initialWrap ? EditorView.lineWrapping : []),
+          this.readOnlyCompartment.of([
+            EditorState.readOnly.of(this.readOnly()),
+            EditorView.editable.of(!this.readOnly()),
+          ]),
+          this.templateHighlightCompartment.of(
+            this.highlightTemplateVars() ? templatePlaceholderHighlight : [],
+          ),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
               const next = update.state.doc.toString();
@@ -138,7 +164,9 @@ export class CodeEditorSurface {
     });
 
     this.emitCursor(this.view.state);
-    this.view.focus();
+    if (this.autoFocus()) {
+      this.view.focus();
+    }
   }
 
   private syncExternalCode(code: string): void {
@@ -175,6 +203,23 @@ export class CodeEditorSurface {
     this.view?.dispatch({
       effects: this.wrapCompartment.reconfigure(
         wrap ? EditorView.lineWrapping : [],
+      ),
+    });
+  }
+
+  private applyReadOnly(readOnly: boolean): void {
+    this.view?.dispatch({
+      effects: this.readOnlyCompartment.reconfigure([
+        EditorState.readOnly.of(readOnly),
+        EditorView.editable.of(!readOnly),
+      ]),
+    });
+  }
+
+  private applyTemplateHighlight(enabled: boolean): void {
+    this.view?.dispatch({
+      effects: this.templateHighlightCompartment.reconfigure(
+        enabled ? templatePlaceholderHighlight : [],
       ),
     });
   }

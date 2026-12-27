@@ -60,6 +60,32 @@
       </button>
 
       <div class="topbar-right">
+        @if (activePromptTab()) {
+          <button
+            type="button"
+            class="chrome-btn"
+            [class.active]="showRightPanel() && promptInspectorOpen()"
+            [attr.aria-pressed]="showRightPanel() && promptInspectorOpen()"
+            title="Toggle Template Inspector"
+            aria-label="Toggle Template Inspector"
+            (click)="togglePromptInspector()"
+          >
+            <svg
+              viewBox="0 0 16 16"
+              width="14"
+              height="14"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.35"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+              <path d="M9.5 2.5v11" />
+            </svg>
+          </button>
+        }
         <button
           type="button"
           class="chrome-btn"
@@ -255,12 +281,21 @@
   }
 
   <div class="shell">
+    @if (showWebChrome() && !isEmbeddedTab()) {
+      <app-activity-rail
+        [items]="railItems()"
+        [activeId]="activeRailView()"
+        [sidebarOpen]="sidebarOpen()"
+        (selectItem)="onSelectRailView($event)"
+      />
+    }
+
     @if (sidebarOpen() && !isEmbeddedTab()) {
       @if (useSidebarDrawer()) {
         <button
           type="button"
           class="sidebar-scrim"
-          aria-label="Close sessions drawer"
+          aria-label="Close sidebar drawer"
           (click)="closeSidebarDrawer()"
         ></button>
       }
@@ -270,22 +305,50 @@
         [class.resizing]="resizingSidebar()"
         [style.width.px]="useSidebarDrawer() ? null : sidebarWidth()"
       >
-        <app-session-sidebar
-          [sessions]="sessions()"
-          [activeSessionId]="activeSession()?.id ?? null"
-          [openTabIds]="isVsCode ? [] : openTabIds()"
-          [allowProjectFilter]="!isVsCode"
-          [reconciling]="reconciling()"
-          [deletingSessionIds]="deletingSessionIds()"
-          [deletingProjectCwds]="deletingProjectCwds()"
-          (newSession)="onSidebarNewSession($event)"
-          (selectSession)="onSelectSession($event)"
-          (closeSession)="onCloseTab($event)"
-          (deleteSession)="onDeleteSession($event)"
-          (deleteProject)="onDeleteProject($event)"
-          (renameSession)="onRenameSession($event)"
-          (reconcile)="onReconcileSessions()"
-        />
+        @if (useSidebarDrawer() && !showWebChrome()) {
+          <div class="drawer-rail-tabs" role="tablist" aria-label="Sidebar view">
+            @for (item of railItems(); track item.id) {
+              <button
+                type="button"
+                role="tab"
+                class="drawer-rail-tab"
+                [class.active]="activeRailView() === item.id"
+                [attr.aria-selected]="activeRailView() === item.id"
+                (click)="onSelectRailView(item.id)"
+              >
+                {{ item.label }}
+              </button>
+            }
+          </div>
+        }
+        @if (activeRailView() === 'prompts') {
+          <app-prompt-sidebar
+            [activeTemplateId]="activePromptTemplateId()"
+            [workspaceCwd]="activeWorkspaceCwd()"
+            (openTemplate)="openPromptTemplateTab($event)"
+            (createNew)="openNewPromptTab()"
+            (openImport)="openImportPromptTab()"
+            (useTemplate)="onUsePromptTemplate($event)"
+            (templateDeleted)="onPromptTemplateDeletedFromSidebar($event)"
+          />
+        } @else {
+          <app-session-sidebar
+            [sessions]="sessions()"
+            [activeSessionId]="activeSession()?.id ?? null"
+            [openTabIds]="isVsCode ? [] : openTabIds()"
+            [allowProjectFilter]="!isVsCode"
+            [reconciling]="reconciling()"
+            [deletingSessionIds]="deletingSessionIds()"
+            [deletingProjectCwds]="deletingProjectCwds()"
+            (newSession)="onSidebarNewSession($event)"
+            (selectSession)="onSelectSession($event)"
+            (closeSession)="onCloseTab($event)"
+            (deleteSession)="onDeleteSession($event)"
+            (deleteProject)="onDeleteProject($event)"
+            (renameSession)="onRenameSession($event)"
+            (reconcile)="onReconcileSessions()"
+          />
+        }
         @if (!useSidebarDrawer()) {
           <div
             class="sidebar-resize-handle"
@@ -323,7 +386,21 @@
       }
 
       <div class="stage">
-        @if (activeFileTab(); as fileTab) {
+        @if (activePromptTab(); as promptTab) {
+          @defer (when activePromptTab() !== undefined) {
+            <app-prompt-editor
+              [tab]="promptTab"
+              [workspaceCwd]="activeWorkspaceCwd()"
+              [inspectorOpen]="showRightPanel() && promptInspectorOpen()"
+              (saved)="onPromptSaved($event)"
+              (deleted)="onPromptDeleted($event)"
+              (useTemplate)="onUsePromptTemplate($event)"
+              (toggleInspector)="togglePromptInspector()"
+            />
+          } @placeholder {
+            <div class="bottom-drawer-loading">Loading editor…</div>
+          }
+        } @else if (activeFileTab(); as fileTab) {
           <app-file-preview [tab]="fileTab" />
         } @else if (loadingSession()) {
           <div class="fresh-stage">
@@ -380,7 +457,7 @@
           </div>
         }
 
-        <div #floatingDockEl class="floating-dock" [class.hidden]="!!activeFileTab()">
+        <div #floatingDockEl class="floating-dock" [class.hidden]="!!activeFileTab() || !!activePromptTab()">
           @if (errorMessage(); as error) {
             <div class="error-banner" role="alert">
               <span class="error-icon" aria-hidden="true">!</span>
@@ -455,6 +532,7 @@
               [thinkingLevels]="thinkingLevels()"
               [selectedThinking]="selectedThinking()"
               [commands]="composerCommands()"
+              [promptTemplates]="promptTemplates()"
               [tuiActions]="activeTuiActions()"
               [engineLabel]="activeEngineLabel()"
               [engineCapabilities]="activeEngineCapabilities()"
@@ -500,6 +578,8 @@
               (compactRequest)="onCompactRequest($event)"
               (switchEngineRequest)="onSwitchEngineRequest($event)"
               (keysRequest)="openKeysModal()"
+              (promptsManagerRequest)="openPromptManager()"
+              (promptTemplateInvoke)="onPromptTemplateInvoke($event)"
               (requestQuota)="onRequestQuota($event)"
               (tuiActionRequest)="openTuiAction($event)"
             />
@@ -548,7 +628,17 @@
           (resizeEnd)="onSidebarResizeEnd()"
           (resizeReset)="resetRightPanelWidth()"
         ></div>
-        @if (panel === 'usage') {
+        @if (panel === 'prompt' && activePromptTab(); as promptTab) {
+          @defer (when promptInspectorOpen()) {
+            <app-prompt-inspector
+              [tab]="promptTab"
+              [workspaceCwd]="activeWorkspaceCwd()"
+              (closePanel)="closeRightPanel()"
+            />
+          } @placeholder {
+            <div class="bottom-drawer-loading">Loading inspector…</div>
+          }
+        } @else if (panel === 'usage') {
           <app-usage-panel
             [engines]="engines()"
             [loadingEngines]="loadingEngines()"
@@ -754,6 +844,14 @@
     <app-shortcuts-help-modal
       [groups]="shortcutGroups()"
       (dismiss)="closeKeysModal()"
+    />
+  }
+
+  @if (pendingPromptTemplate(); as pendingTpl) {
+    <app-prompt-args-modal
+      [request]="pendingTpl"
+      (confirm)="confirmPromptTemplateArgs($event)"
+      (dismiss)="closePromptTemplateArgs()"
     />
   }
 

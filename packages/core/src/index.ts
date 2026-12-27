@@ -28,7 +28,38 @@ export {
   type EngineSessionOptions,
   type EngineSessionSummary,
 } from './engine/session.js';
-export { morseDataDir, morseSessionsDir } from './session/data-dir.js';
+export {
+  morseDataDir,
+  morsePromptsDir,
+  morseSessionsDir,
+  morseUiStatePath,
+} from './session/data-dir.js';
+export {
+  FileUiStateStore,
+  type FileUiStateStoreOptions,
+} from './ui-state/store.js';
+export {
+  detectPromptTemplateSource,
+  humanizeArgName,
+  normalizeMorseTemplate,
+  normalizeOpenCodeTemplate,
+  normalizePiTemplate,
+  normalizePromptTemplate,
+  parseArgumentHint,
+  parseFrontmatter,
+  serializePromptTemplate,
+  type NormalizePromptTemplateOptions,
+  type ParsedFrontmatter,
+} from './prompt-templates/normalize.js';
+export {
+  discoverExternalPromptTemplates,
+  type DiscoverPromptTemplatesOptions,
+} from './prompt-templates/discover.js';
+export {
+  FilePromptTemplateStore,
+  InvalidPromptTemplateError,
+  type FilePromptTemplateStoreOptions,
+} from './prompt-templates/store.js';
 export {
   deriveSessionId,
   type EngineSessionIdentityRef,

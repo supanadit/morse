@@ -514,6 +514,11 @@
   color: #6ee7b7;
 }
 
+.slash-badge-template {
+  background: rgba(168, 85, 247, 0.14);
+  color: #d8b4fe;
+}
+
 .composer-notice {
   display: flex;
   align-items: center;

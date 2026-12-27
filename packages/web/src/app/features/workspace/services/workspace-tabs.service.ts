@@ -1,5 +1,9 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
-import type { DiffViewMode, GitStatus } from '@morse/protocol';
+import type {
+  DiffViewMode,
+  GitStatus,
+  PersistedFileTab,
+} from '@morse/protocol';
 import { fileBaseName, fileDirName, languageLabelForPath } from '@shared/utils/file-tree';
 import { statusByPath, type ChangeKind } from '@features/git/utils/git-status';
 import { readStorage, writeStorageBool } from '@core/utils/storage';
@@ -317,6 +321,46 @@ export class WorkspaceTabsService {
       }
       return changed ? next : prev;
     });
+  }
+
+  /**
+   * Compact serializable list of open file tabs and per-session file chips
+   * (content and diff reload fresh from disk on restore).
+   */
+  serializeTabs(): PersistedFileTab[] {
+    return this.tabs().map((tab) => ({
+      id: tab.id,
+      ...(tab.sessionId ? { sessionId: tab.sessionId } : {}),
+      ...(tab.mention ? { mention: true } : {}),
+      cwd: tab.cwd,
+      path: tab.path,
+      mode: tab.mode,
+      ...(tab.commitHash ? { commitHash: tab.commitHash } : {}),
+      ...(tab.focusLine !== undefined ? { focusLine: tab.focusLine } : {}),
+      ...(tab.focusEndLine !== undefined
+        ? { focusEndLine: tab.focusEndLine }
+        : {}),
+    }));
+  }
+
+  /**
+   * Reopens persisted file tabs and per-session file chips in their original
+   * order and reloads their contents/diffs from disk.
+   */
+  restoreTabs(tabs: readonly PersistedFileTab[] | undefined): void {
+    if (!Array.isArray(tabs) || tabs.length === 0) return;
+    for (const item of tabs) {
+      if (!item?.cwd || !item?.path) continue;
+      this.openFile(item.cwd, item.path, {
+        ...(item.mention && item.sessionId ? { sessionId: item.sessionId } : {}),
+        ...(item.focusLine !== undefined ? { line: item.focusLine } : {}),
+        ...(item.focusEndLine !== undefined
+          ? { endLine: item.focusEndLine }
+          : {}),
+        ...(item.mode ? { mode: item.mode } : {}),
+        ...(item.commitHash ? { commitHash: item.commitHash } : {}),
+      });
+    }
   }
 
   /**

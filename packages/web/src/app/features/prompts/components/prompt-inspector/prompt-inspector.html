@@ -1,0 +1,399 @@
+<aside class="pi-panel">
+  <header class="pi-head morse-header-bar">
+    <span class="pi-heading">TEMPLATE INSPECTOR</span>
+    <button
+      type="button"
+      class="pi-close"
+      title="Close inspector"
+      aria-label="Close template inspector"
+      (click)="closePanel.emit()"
+    >
+      ×
+    </button>
+  </header>
+
+  <div class="pi-scroll">
+    @if (error(); as err) {
+      <div class="pi-alert error" role="alert">
+        <span>{{ err }}</span>
+        <button type="button" class="pi-alert-close" aria-label="Dismiss" (click)="error.set(null)">×</button>
+      </div>
+    }
+    @if (notice(); as msg) {
+      <div class="pi-alert info" role="status">
+        <span>{{ msg }}</span>
+        <button type="button" class="pi-alert-close" aria-label="Dismiss" (click)="notice.set(null)">×</button>
+      </div>
+    }
+
+    @if (draft().mode === 'import') {
+      <section class="pi-section">
+        <div class="pi-section-head">
+          <span class="pi-section-title">IMPORT / NORMALIZE</span>
+          <button
+            type="button"
+            class="pi-mini-btn"
+            title="Rescan ~/.pi/agent/prompts and OpenCode commands"
+            [disabled]="discovering()"
+            (click)="refreshDiscovered()"
+          >
+            {{ discovering() ? 'Scanning…' : '↻ Rescan' }}
+          </button>
+        </div>
+        <p class="pi-hint">
+          Pick a discovered Pi / OpenCode template below or paste Markdown into the editor, then normalize into canonical arguments.
+        </p>
+        <label class="pi-field">
+          <span class="pi-label">Command name / search</span>
+          <div class="pi-name-wrap">
+            <span class="pi-slash">/</span>
+            <input
+              type="text"
+              class="pi-input mono pi-name-input"
+              placeholder="Search discovered or enter name…"
+              [value]="draft().importName"
+              (input)="patchField({ importName: onInputValue($event) })"
+            />
+          </div>
+        </label>
+        <label class="pi-field">
+          <span class="pi-label">Source format</span>
+          <select
+            class="pi-input"
+            [value]="draft().importSource"
+            (change)="onImportSourceChange($event)"
+          >
+            <option value="auto">Auto-detect</option>
+            <option value="pi">Pi</option>
+            <option value="opencode">OpenCode</option>
+            <option value="morse">Morse</option>
+          </select>
+        </label>
+
+        <div class="pi-discovered-wrap">
+          <div class="pi-discovered-head">
+            <span class="pi-label">
+              Discovered ({{ filteredDiscovered().length }})
+            </span>
+          </div>
+          @if (discovering() && discovered().length === 0) {
+            <div class="pi-empty">Scanning Pi &amp; OpenCode prompt folders…</div>
+          } @else if (filteredDiscovered().length === 0) {
+            <div class="pi-empty">
+              No matching local templates found. You can still paste Markdown directly in the editor.
+            </div>
+          } @else {
+            <div class="pi-discovered-list" role="listbox" aria-label="Discovered prompt templates">
+              @for (item of filteredDiscovered(); track item.id) {
+                <button
+                  type="button"
+                  role="option"
+                  class="pi-discovered-item"
+                  [class.selected]="draft().importRaw === item.raw && draft().importRaw.length > 0"
+                  [title]="item.filePath"
+                  (click)="pickDiscovered(item)"
+                >
+                  <div class="pi-discovered-top">
+                    <span class="pi-discovered-name mono">/{{ item.name }}</span>
+                    <span class="pi-pill source">{{ item.source }}</span>
+                    @if (item.scope === 'project') {
+                      <span class="pi-pill">project</span>
+                    }
+                    @if (existingNames().has(item.name)) {
+                      <span class="pi-pill req">exists</span>
+                    }
+                  </div>
+                  @if (item.argumentHint) {
+                    <span class="pi-discovered-hint mono">{{ item.argumentHint }}</span>
+                  }
+                  @if (item.description) {
+                    <span class="pi-discovered-desc">{{ item.description }}</span>
+                  }
+                </button>
+              }
+            </div>
+          }
+        </div>
+
+        <button
+          type="button"
+          class="pi-primary-btn"
+          [disabled]="normalizing() || !draft().importRaw.trim()"
+          (click)="runNormalize()"
+        >
+          {{ normalizing() ? 'Normalizing…' : 'Normalize to Morse' }}
+        </button>
+      </section>
+    }
+
+    <section class="pi-section">
+      <div class="pi-section-title">METADATA</div>
+
+      <label class="pi-field">
+        <span class="pi-label">Slash command</span>
+        <div class="pi-name-wrap">
+          <span class="pi-slash">/</span>
+          <input
+            type="text"
+            class="pi-input mono pi-name-input"
+            placeholder="review or team/review"
+            [value]="draft().name"
+            (input)="patchField({ name: onInputValue($event) })"
+          />
+        </div>
+      </label>
+
+      <label class="pi-field">
+        <span class="pi-label">Scope</span>
+        <select
+          class="pi-input"
+          [value]="draft().editingScope"
+          (change)="onScopeChange($event)"
+        >
+          <option value="global">Global (~/.morse/prompts)</option>
+          <option value="project" [disabled]="!workspaceCwd()">
+            Project (.morse/prompts)
+          </option>
+        </select>
+      </label>
+
+      <label class="pi-field">
+        <span class="pi-label">Description</span>
+        <input
+          type="text"
+          class="pi-input"
+          placeholder="Shown in / autocomplete"
+          [value]="draft().description"
+          (input)="patchField({ description: onInputValue($event) })"
+        />
+      </label>
+
+      <label class="pi-field">
+        <span class="pi-label">Argument hint</span>
+        <input
+          type="text"
+          class="pi-input mono"
+          [placeholder]="derivedHint() || '<target> [focus]'"
+          [value]="draft().argumentHint"
+          (input)="patchField({ argumentHint: onInputValue($event) })"
+        />
+      </label>
+    </section>
+
+    <section class="pi-section">
+      <div class="pi-section-head">
+        <span class="pi-section-title">ARGUMENTS ({{ draft().args.length }})</span>
+        <div class="pi-section-actions">
+          <button
+            type="button"
+            class="pi-mini-btn"
+            title="Detect placeholders from template body"
+            (click)="syncArgs()"
+          >
+            Sync
+          </button>
+          <button
+            type="button"
+            class="pi-mini-btn"
+            title="Add argument"
+            (click)="addArg()"
+          >
+            + Add
+          </button>
+        </div>
+      </div>
+
+      @if (draft().args.length === 0) {
+        <div class="pi-empty">
+          No arguments — sends immediately without a modal.
+        </div>
+      } @else {
+        <div class="pi-arg-list">
+          @for (arg of draft().args; track arg.key; let i = $index; let last = $last) {
+            <div class="pi-arg-card">
+              <div class="pi-arg-top">
+                <input
+                  type="text"
+                  class="pi-input mono"
+                  placeholder="name"
+                  [title]="argNameTitle"
+                  [value]="arg.name"
+                  (input)="updateArg(arg.key, { name: onInputValue($event) })"
+                />
+                <button
+                  type="button"
+                  class="pi-icon-btn"
+                  title="Move up"
+                  [disabled]="i === 0"
+                  (click)="moveArg(i, -1)"
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  class="pi-icon-btn"
+                  title="Move down"
+                  [disabled]="last"
+                  (click)="moveArg(i, 1)"
+                >
+                  ↓
+                </button>
+                <button
+                  type="button"
+                  class="pi-icon-btn danger"
+                  title="Remove argument"
+                  (click)="removeArg(arg.key)"
+                >
+                  ×
+                </button>
+              </div>
+              <input
+                type="text"
+                class="pi-input"
+                placeholder="Display label"
+                [value]="arg.label"
+                (input)="updateArg(arg.key, { label: onInputValue($event) })"
+              />
+              <input
+                type="text"
+                class="pi-input"
+                placeholder="Description (optional)"
+                [value]="arg.description"
+                (input)="updateArg(arg.key, { description: onInputValue($event) })"
+              />
+              <input
+                type="text"
+                class="pi-input mono"
+                placeholder="Default value"
+                [disabled]="!arg.hasDefault"
+                [value]="arg.defaultValue"
+                (input)="updateArg(arg.key, { defaultValue: onInputValue($event) })"
+              />
+              <div class="pi-inline-row">
+                <select
+                  class="pi-input"
+                  title="Input type in argument modal"
+                  [value]="arg.inputType || (arg.variadic ? 'textarea' : 'text')"
+                  (change)="onArgInputTypeChange(arg.key, $event)"
+                >
+                  <option value="text">Text</option>
+                  <option value="textarea">Multi-line</option>
+                  <option value="code">Code block</option>
+                </select>
+                @if (arg.inputType === 'code') {
+                  <input
+                    type="text"
+                    class="pi-input mono"
+                    placeholder="lang (ts, bash…)"
+                    [value]="arg.codeLanguage || ''"
+                    (input)="updateArg(arg.key, { codeLanguage: onInputValue($event) })"
+                  />
+                }
+              </div>
+              <div class="pi-flags">
+                <label class="pi-check">
+                  <input
+                    type="checkbox"
+                    [checked]="arg.hasDefault"
+                    (change)="updateArg(arg.key, { hasDefault: onCheckbox($event) })"
+                  />
+                  <span>Default</span>
+                </label>
+                <label class="pi-check">
+                  <input
+                    type="checkbox"
+                    [checked]="arg.required"
+                    (change)="updateArg(arg.key, { required: onCheckbox($event) })"
+                  />
+                  <span>Required</span>
+                </label>
+                <label class="pi-check">
+                  <input
+                    type="checkbox"
+                    [checked]="arg.variadic"
+                    (change)="updateArg(arg.key, { variadic: onCheckbox($event) })"
+                  />
+                  <span>Variadic</span>
+                </label>
+              </div>
+            </div>
+          }
+        </div>
+      }
+    </section>
+
+    <section class="pi-section">
+      <div class="pi-section-head">
+        <span class="pi-section-title">TEST PREVIEW</span>
+        @if (draft().args.length > 0) {
+          <button
+            type="button"
+            class="pi-mini-btn"
+            (click)="resetTestValues()"
+          >
+            Clear
+          </button>
+        }
+      </div>
+
+      @if (draft().args.length > 0) {
+        <div class="pi-inline-row">
+          <input
+            type="text"
+            class="pi-input mono"
+            [placeholder]="'/' + (draft().name || 'cmd') + ' arg1 &quot;arg 2&quot;'"
+            [value]="draft().testInlineArgs"
+            (input)="patchDraft({ testInlineArgs: onInputValue($event) })"
+            (keydown.enter)="applyTestInlineArgs()"
+          />
+          <button
+            type="button"
+            class="pi-mini-btn"
+            (click)="applyTestInlineArgs()"
+          >
+            Parse
+          </button>
+        </div>
+
+        @for (arg of draft().args; track arg.key) {
+          <label class="pi-field">
+            <span class="pi-arg-meta-row">
+              <span class="pi-label">{{ arg.label || arg.name }}</span>
+              @if (arg.required) {
+                <span class="pi-pill req">req</span>
+              } @else if (arg.hasDefault) {
+                <span class="pi-pill">default</span>
+              }
+            </span>
+            @if (arg.variadic) {
+              <textarea
+                class="pi-textarea mono"
+                rows="2"
+                [placeholder]="testPlaceholderFor(arg)"
+                [value]="testValueFor(arg.name)"
+                (input)="onTestValueInput(arg.name, $event)"
+              ></textarea>
+            } @else {
+              <input
+                type="text"
+                class="pi-input mono"
+                [placeholder]="testPlaceholderFor(arg)"
+                [value]="testValueFor(arg.name)"
+                (input)="onTestValueInput(arg.name, $event)"
+              />
+            }
+          </label>
+        }
+      }
+
+      @if (testMissingRequired().length > 0) {
+        <div class="pi-alert warn">
+          Missing:
+          @for (m of testMissingRequired(); track m.name; let last = $last) {
+            <strong>{{ m.label }}</strong>{{ last ? '' : ', ' }}
+          }
+        </div>
+      }
+    </section>
+  </div>
+</aside>

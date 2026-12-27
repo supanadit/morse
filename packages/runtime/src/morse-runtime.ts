@@ -12,6 +12,14 @@ import {
   NotFoundError,
   type RuntimeLogger,
 } from './errors.js';
+import {
+  PromptTemplatesRuntime,
+  type PromptTemplatesRuntimeOptions,
+} from './prompts/prompt-templates-runtime.js';
+import {
+  UiStateRuntime,
+  type UiStateRuntimeOptions,
+} from './ui-state/ui-state-runtime.js';
 import { SessionsRuntime } from './sessions/sessions-runtime.js';
 
 export interface MorseRuntimeOptions {
@@ -19,6 +27,8 @@ export interface MorseRuntimeOptions {
   discovery?: CliEngineDiscoveryBatch;
   store?: SessionStore;
   queuesFile?: string;
+  prompts?: PromptTemplatesRuntimeOptions;
+  uiState?: UiStateRuntimeOptions;
   logger?: RuntimeLogger;
   defaultCwd?: () => string;
   workspaceRoots?: () => readonly string[];
@@ -28,6 +38,8 @@ export interface MorseRuntimeOptions {
 export class MorseRuntime {
   readonly engines: EnginesRuntime;
   readonly sessions: SessionsRuntime;
+  readonly prompts: PromptTemplatesRuntime;
+  readonly uiState: UiStateRuntime;
   private readonly defaultCwd: () => string;
   private readonly workspaceRoots: () => readonly string[];
 
@@ -46,6 +58,8 @@ export class MorseRuntime {
       logger: options?.logger,
       defaultCwd: this.defaultCwd,
     });
+    this.prompts = new PromptTemplatesRuntime(options?.prompts);
+    this.uiState = new UiStateRuntime(options?.uiState);
   }
 
   init(): void {

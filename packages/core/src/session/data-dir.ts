@@ -22,3 +22,21 @@ export function morseSessionsDir(
 ): string {
   return join(morseDataDir(env), 'sessions');
 }
+
+/**
+ * Resolves the global prompt templates directory (`<morseDataDir>/prompts`).
+ */
+export function morsePromptsDir(
+  env: { MORSE_HOME?: string | undefined } = process.env,
+): string {
+  return join(morseDataDir(env), 'prompts');
+}
+
+/**
+ * Resolves the persisted workbench UI state file (`<morseDataDir>/ui-state.json`).
+ */
+export function morseUiStatePath(
+  env: { MORSE_HOME?: string | undefined } = process.env,
+): string {
+  return join(morseDataDir(env), 'ui-state.json');
+}

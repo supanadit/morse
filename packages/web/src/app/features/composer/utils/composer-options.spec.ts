@@ -5,6 +5,7 @@ import {
   filterPaletteCommands,
   formatContextLimit,
   mediaKindOf,
+  mergePaletteCommands,
 } from './composer-options';
 
 describe('composer-options', () => {
@@ -47,5 +48,40 @@ describe('composer-options', () => {
       'recompact',
       'help',
     ]);
+  });
+
+  it('merges prompt templates ahead of engine commands with project overriding global', () => {
+    const merged = mergePaletteCommands(
+      [],
+      [{ name: 'review', description: 'Engine review' }],
+      [
+        {
+          id: 'global:review',
+          name: 'review',
+          description: 'Global review',
+          argumentHint: '<target>',
+          args: [],
+          body: 'global',
+          source: 'morse',
+          scope: 'global',
+          editable: true,
+        },
+        {
+          id: 'project:review',
+          name: 'review',
+          description: 'Project review',
+          argumentHint: '<pr>',
+          args: [],
+          body: 'project',
+          source: 'pi',
+          scope: 'project',
+          editable: true,
+        },
+      ],
+    );
+    const review = merged.find((c) => c.name === 'review');
+    expect(review?.description).toBe('Project review');
+    expect(review?.inputHint).toBe('<pr>');
+    expect(review?.template?.scope).toBe('project');
   });
 });

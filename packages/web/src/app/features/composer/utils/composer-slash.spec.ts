@@ -6,15 +6,51 @@ import {
 } from './composer-slash';
 
 describe('composer-slash', () => {
-  it('parses built-in and TUI slash submissions', () => {
+  it('parses built-in, prompt template, and TUI slash submissions', () => {
     expect(parseSlashSubmit('/model opus', [])).toEqual({
       name: 'model',
       arg: 'opus',
       tuiAction: undefined,
+      template: undefined,
+      isBuiltin: true,
+    });
+    const nestedTemplate = {
+      id: 'project:team/review',
+      name: 'team/review',
+      args: [{ name: 'target', label: 'Target', required: true }],
+      body: 'Review {{target}}',
+      source: 'morse' as const,
+      scope: 'project' as const,
+      editable: true,
+    };
+    expect(
+      parseSlashSubmit('/team/review src/auth.ts', [], [nestedTemplate]),
+    ).toEqual({
+      name: 'team/review',
+      arg: 'src/auth.ts',
+      tuiAction: undefined,
+      template: nestedTemplate,
+      isBuiltin: false,
+    });
+    expect(parseSlashSubmit('/prompts', [])).toEqual({
+      name: 'prompts',
+      arg: undefined,
+      tuiAction: undefined,
+      template: undefined,
       isBuiltin: true,
     });
     expect(parseSlashSubmit('/unknown', [])).toBeNull();
     expect(parseSlashSubmit('hello /model', [])).toBeNull();
+  });
+
+  it('resolves prompts built-in command', () => {
+    expect(
+      resolveBuiltinSlashCommand('prompts', undefined, {
+        engines: [],
+        models: [],
+        thinkingLevels: [],
+      }),
+    ).toEqual({ type: 'openPrompts' });
   });
 
   it('resolves model, switch, thinking, and notice fallbacks', () => {

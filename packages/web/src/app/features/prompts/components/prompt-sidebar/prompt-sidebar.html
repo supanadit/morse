@@ -1,0 +1,200 @@
+<aside class="prompt-sidebar">
+  <header class="ps-header morse-header-bar">
+    <span class="sidebar-heading">PROMPT TEMPLATES</span>
+    <div class="sidebar-header-actions">
+      <button
+        type="button"
+        class="icon-btn"
+        title="Refresh templates"
+        aria-label="Refresh templates"
+        [disabled]="loading()"
+        (click)="onRefresh()"
+      >
+        ↻
+      </button>
+    </div>
+  </header>
+
+  <div class="sidebar-top">
+    <div class="sidebar-action-row">
+      <button
+        type="button"
+        class="new-btn"
+        (click)="createNew.emit()"
+      >
+        <span class="plus-icon" aria-hidden="true">+</span>
+        <span>New template</span>
+      </button>
+      <button
+        type="button"
+        class="import-btn"
+        title="Import / normalize Pi, OpenCode, or Morse Markdown template"
+        (click)="openImport.emit()"
+      >
+        <span aria-hidden="true">↓</span>
+        <span>Import</span>
+      </button>
+    </div>
+
+    <input
+      type="text"
+      class="search-input"
+      placeholder="Filter templates..."
+      [value]="searchQuery()"
+      (input)="onSearchInput($event)"
+    />
+  </div>
+
+  @if (loadError(); as err) {
+    <div class="sidebar-error">{{ err }}</div>
+  }
+
+  <div class="sidebar-scroll">
+    @if (loading() && templates().length === 0) {
+      <div class="sidebar-empty">Loading templates…</div>
+    } @else if (filteredTemplates().length === 0) {
+      <div class="sidebar-empty">
+        @if (searchQuery().trim()) {
+          No templates match "{{ searchQuery() }}".
+        } @else {
+          No prompt templates yet.
+          <div class="sidebar-empty-actions">
+            <button type="button" class="link-btn" (click)="createNew.emit()">
+              Create one
+            </button>
+            <span>or</span>
+            <button type="button" class="link-btn" (click)="openImport.emit()">
+              import from Pi / OpenCode
+            </button>
+          </div>
+        }
+      </div>
+    } @else {
+      @if (projectTemplates().length > 0) {
+        <div class="section-header">
+          <span>PROJECT</span>
+          <span class="section-count">{{ projectTemplates().length }}</span>
+        </div>
+        @for (tpl of projectTemplates(); track tpl.id) {
+          <div
+            class="tpl-row"
+            role="button"
+            tabindex="0"
+            [class.active]="activeTemplateId() === tpl.id"
+            (click)="openTemplate.emit(tpl)"
+            (keydown.enter)="openTemplate.emit(tpl)"
+          >
+            <div class="tpl-row-top">
+              <span class="tpl-name">/{{ tpl.name }}</span>
+              @if (tpl.source !== 'morse') {
+                <span class="tpl-source">{{ tpl.source }}</span>
+              }
+            </div>
+            @if (tpl.description || tpl.argumentHint) {
+              <span class="tpl-sub">{{ tpl.description || tpl.argumentHint }}</span>
+            }
+            <div class="tpl-actions" (click)="$event.stopPropagation()">
+              @if (confirmDeleteId() === tpl.id) {
+                <button
+                  type="button"
+                  class="mini-btn danger"
+                  [disabled]="deleting()"
+                  (click)="confirmDelete(tpl)"
+                >
+                  Confirm
+                </button>
+                <button
+                  type="button"
+                  class="mini-btn"
+                  (click)="cancelDelete()"
+                >
+                  Cancel
+                </button>
+              } @else {
+                <button
+                  type="button"
+                  class="mini-btn"
+                  title="Use in chat"
+                  (click)="useTemplate.emit(tpl)"
+                >
+                  Use
+                </button>
+                <button
+                  type="button"
+                  class="mini-btn danger-hover"
+                  title="Delete"
+                  (click)="requestDelete(tpl)"
+                >
+                  ×
+                </button>
+              }
+            </div>
+          </div>
+        }
+      }
+
+      @if (globalTemplates().length > 0) {
+        <div class="section-header">
+          <span>GLOBAL</span>
+          <span class="section-count">{{ globalTemplates().length }}</span>
+        </div>
+        @for (tpl of globalTemplates(); track tpl.id) {
+          <div
+            class="tpl-row"
+            role="button"
+            tabindex="0"
+            [class.active]="activeTemplateId() === tpl.id"
+            (click)="openTemplate.emit(tpl)"
+            (keydown.enter)="openTemplate.emit(tpl)"
+          >
+            <div class="tpl-row-top">
+              <span class="tpl-name">/{{ tpl.name }}</span>
+              @if (tpl.source !== 'morse') {
+                <span class="tpl-source">{{ tpl.source }}</span>
+              }
+            </div>
+            @if (tpl.description || tpl.argumentHint) {
+              <span class="tpl-sub">{{ tpl.description || tpl.argumentHint }}</span>
+            }
+            <div class="tpl-actions" (click)="$event.stopPropagation()">
+              @if (confirmDeleteId() === tpl.id) {
+                <button
+                  type="button"
+                  class="mini-btn danger"
+                  [disabled]="deleting()"
+                  (click)="confirmDelete(tpl)"
+                >
+                  Confirm
+                </button>
+                <button
+                  type="button"
+                  class="mini-btn"
+                  (click)="cancelDelete()"
+                >
+                  Cancel
+                </button>
+              } @else {
+                <button
+                  type="button"
+                  class="mini-btn"
+                  title="Use in chat"
+                  (click)="useTemplate.emit(tpl)"
+                >
+                  Use
+                </button>
+                <button
+                  type="button"
+                  class="mini-btn danger-hover"
+                  title="Delete"
+                  (click)="requestDelete(tpl)"
+                >
+                  ×
+                </button>
+              }
+            </div>
+          </div>
+        }
+      }
+    }
+  </div>
+</aside>

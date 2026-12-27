@@ -2,6 +2,8 @@ export * from './engine.js';
 export * from './git.js';
 export * from './host.js';
 export * from './interaction.js';
+export * from './prompt-template.js';
 export * from './session.js';
 export * from './terminal.js';
+export * from './ui-state.js';
 export * from './workspace.js';

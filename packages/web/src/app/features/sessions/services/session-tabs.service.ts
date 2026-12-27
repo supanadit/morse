@@ -8,6 +8,10 @@ import {
   isFileTabId,
   isMentionTabId,
 } from '@features/workspace/services/workspace-tabs.service';
+import {
+  PromptTabsService,
+  isPromptTabId,
+} from '@features/prompts/services/prompt-tabs.service';
 
 export const STORAGE_OPEN_TABS_KEY = 'morse.v2.openTabs';
 export const STORAGE_ACTIVE_TAB_KEY = 'morse.v2.activeTabId';
@@ -26,6 +30,7 @@ export interface DraftTabMeta {
 @Injectable({ providedIn: 'root' })
 export class SessionTabsService {
   private readonly workspaceTabs = inject(WorkspaceTabsService);
+  private readonly promptTabs = inject(PromptTabsService);
   private readonly codePins = inject(CodePinsService);
   private readonly composerState = inject(ComposerStateService);
 
@@ -90,6 +95,8 @@ export class SessionTabsService {
     this.setOpenTabIds(nextTabs);
     if (isFileTabId(id)) {
       this.workspaceTabs.closeTab(id);
+    } else if (isPromptTabId(id)) {
+      this.promptTabs.closeTab(id);
     } else if (id.startsWith(DRAFT_TAB_PREFIX)) {
       this.workspaceTabs.closeSessionChips(id);
       this.codePins.clearSession(id);
@@ -152,6 +159,8 @@ export class SessionTabsService {
     for (const id of this.openTabIds()) {
       if (isFileTabId(id)) {
         this.workspaceTabs.closeTab(id);
+      } else if (isPromptTabId(id)) {
+        this.promptTabs.closeTab(id);
       } else {
         this.workspaceTabs.closeSessionChips(id);
         this.codePins.clearSession(id);
@@ -181,27 +190,48 @@ export class SessionTabsService {
     this.setOpenTabIds(tabs);
   }
 
-  restorePersistedTabs(knownIds: ReadonlySet<string>): string | undefined {
-    const parsed = readStorageJson<unknown>(STORAGE_OPEN_TABS_KEY, null);
-    if (!Array.isArray(parsed)) return undefined;
+  restorePersistedTabs(
+    knownIds: ReadonlySet<string>,
+    serverSnapshot?: {
+      openTabIds: readonly string[];
+      activeTabId: string | null;
+      draftTabs: Record<string, DraftTabMeta>;
+    },
+    validPromptTabIds: ReadonlySet<string> = new Set(),
+  ): string | undefined {
+    const rawOpen =
+      serverSnapshot !== undefined
+        ? serverSnapshot.openTabIds
+        : readStorageJson<unknown>(STORAGE_OPEN_TABS_KEY, null);
+    if (!Array.isArray(rawOpen)) return undefined;
 
-    const rawDrafts = readStorageJson<unknown>(STORAGE_DRAFT_TABS_KEY, null);
+    const rawDrafts =
+      serverSnapshot !== undefined
+        ? serverSnapshot.draftTabs
+        : readStorageJson<unknown>(STORAGE_DRAFT_TABS_KEY, null);
     const parsedDrafts: Record<string, DraftTabMeta> =
       rawDrafts && typeof rawDrafts === 'object' && !Array.isArray(rawDrafts)
         ? (rawDrafts as Record<string, DraftTabMeta>)
         : {};
 
     let savedActive: string | null = null;
-    try {
-      savedActive = globalThis.localStorage?.getItem(STORAGE_ACTIVE_TAB_KEY) ?? null;
-    } catch {
-      savedActive = null;
+    if (serverSnapshot !== undefined) {
+      savedActive = serverSnapshot.activeTabId;
+    } else {
+      try {
+        savedActive =
+          globalThis.localStorage?.getItem(STORAGE_ACTIVE_TAB_KEY) ?? null;
+      } catch {
+        savedActive = null;
+      }
     }
 
-    const validIds = parsed.filter(
+    const validIds = rawOpen.filter(
       (item): item is string =>
         typeof item === 'string' &&
-        (item.startsWith(DRAFT_TAB_PREFIX) || knownIds.has(item)),
+        (item.startsWith(DRAFT_TAB_PREFIX) ||
+          knownIds.has(item) ||
+          validPromptTabIds.has(item)),
     );
     const deduped = [...new Set(validIds)];
     const keepDrafts: Record<string, DraftTabMeta> = {};

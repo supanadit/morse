@@ -1,0 +1,84 @@
+:host {
+  display: flex;
+  flex-shrink: 0;
+  height: 100%;
+}
+
+.activity-rail {
+  width: 44px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 0;
+  background: var(--surface-chrome);
+  border-right: 1px solid var(--border-subtle);
+  box-sizing: border-box;
+  user-select: none;
+}
+
+.rail-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+}
+
+.rail-btn {
+  position: relative;
+  width: 44px;
+  height: 42px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.rail-btn::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.rail-btn:hover {
+  color: var(--text-primary);
+}
+
+.rail-btn.active {
+  color: var(--text-primary);
+}
+
+.rail-btn.active::before {
+  background: var(--accent, #5b9dff);
+}
+
+.rail-badge {
+  position: absolute;
+  right: 5px;
+  bottom: 6px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--accent, #5b9dff);
+  color: #fff;
+  font-family: var(--morse-font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}

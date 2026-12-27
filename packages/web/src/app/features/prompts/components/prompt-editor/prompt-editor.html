@@ -1,0 +1,215 @@
+<div class="pe-shell">
+  <header class="pe-head morse-header-bar">
+    <div class="pe-path-wrap">
+      <span class="pe-slash" aria-hidden="true">/</span>
+      <span class="pe-path" [class.dirty]="draft().dirty" [title]="draft().name || 'New template'">
+        {{ draft().name || 'new-template' }}
+      </span>
+      <span class="pe-pill">{{ draft().editingScope }}</span>
+      @if (draft().source !== 'morse') {
+        <span class="pe-pill source">{{ draft().source }}</span>
+      }
+    </div>
+
+    <div class="pe-meta">
+      @if (effectiveMode() !== 'import') {
+        <div class="pe-modes" role="group" aria-label="Editor mode">
+          <button
+            type="button"
+            [class.on]="effectiveMode() === 'edit'"
+            (click)="setMode('edit')"
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            [class.on]="effectiveMode() === 'preview'"
+            (click)="setMode('preview')"
+          >
+            Preview
+          </button>
+        </div>
+
+        <button
+          type="button"
+          class="pe-btn"
+          title="Import / normalize external Markdown template"
+          (click)="setMode('import')"
+        >
+          Import
+        </button>
+      } @else {
+        <button
+          type="button"
+          class="pe-btn"
+          (click)="setMode('edit')"
+        >
+          Back to Edit
+        </button>
+      }
+
+      @if (effectiveMode() === 'edit') {
+        <button
+          type="button"
+          class="pe-btn"
+          title="Detect placeholders from template body"
+          (click)="syncArgsFromBody()"
+        >
+          Sync args
+        </button>
+      }
+
+      @if (currentTemplate() && effectiveMode() !== 'import') {
+        <button
+          type="button"
+          class="pe-btn"
+          title="Use template in chat"
+          (click)="onUseCurrent()"
+        >
+          Use
+        </button>
+      }
+
+      <button
+        type="button"
+        class="pe-btn"
+        [class.active]="inspectorOpen()"
+        [attr.aria-pressed]="inspectorOpen()"
+        title="Toggle Template Inspector (right sidebar)"
+        (click)="toggleInspector.emit()"
+      >
+        Inspector
+      </button>
+
+      @if (effectiveMode() === 'import') {
+        <button
+          type="button"
+          class="pe-btn primary"
+          [disabled]="normalizing() || !draft().importRaw.trim()"
+          (click)="runNormalizeImport()"
+        >
+          {{ normalizing() ? 'Normalizing…' : 'Normalize' }}
+        </button>
+      } @else {
+        <button
+          type="button"
+          class="pe-btn primary"
+          [disabled]="!canSave()"
+          title="Save template (Ctrl+S)"
+          (click)="save()"
+        >
+          {{ saving() ? 'Saving…' : isExisting() ? 'Save' : 'Create' }}
+        </button>
+      }
+    </div>
+  </header>
+
+  @if (formError(); as err) {
+    <div class="pe-banner error" role="alert">
+      <span class="pe-banner-text">{{ err }}</span>
+      <button
+        type="button"
+        class="pe-banner-close"
+        aria-label="Dismiss message"
+        (click)="dismissBanner()"
+      >
+        ×
+      </button>
+    </div>
+  } @else if (statusMessage(); as msg) {
+    <div class="pe-banner info" role="status">
+      <span class="pe-banner-text">{{ msg }}</span>
+      <button
+        type="button"
+        class="pe-banner-close"
+        aria-label="Dismiss message"
+        (click)="dismissBanner()"
+      >
+        ×
+      </button>
+    </div>
+  }
+
+  <div class="pe-surface">
+    @if (effectiveMode() === 'preview') {
+      <app-code-editor-surface
+        [code]="activeText()"
+        language="markdown"
+        [wrap]="wordWrap()"
+        [readOnly]="true"
+        [autoFocus]="false"
+        placeholderText="(empty prompt output)"
+        (cursorChange)="cursor.set($event)"
+      />
+    } @else {
+      <app-code-editor-surface
+        [code]="activeText()"
+        language="markdown"
+        [wrap]="wordWrap()"
+        [highlightTemplateVars]="true"
+        [placeholderText]="effectiveMode() === 'import' ? importPlaceholder : bodyPlaceholder"
+        (codeChange)="onCodeChange($event)"
+        (cursorChange)="cursor.set($event)"
+        (applyShortcut)="onSaveShortcut($any($event))"
+      />
+    }
+  </div>
+
+  <footer class="pe-foot">
+    <div class="pe-foot-left">
+      <span class="pe-stat">Ln {{ cursor().line }}, Col {{ cursor().col }}</span>
+      <span class="pe-sep">·</span>
+      <span class="pe-stat">{{ lineCount() }} lines</span>
+      <span class="pe-sep">·</span>
+      <span class="pe-stat">{{ byteLabel() }}</span>
+      <span class="pe-sep">·</span>
+      <span class="pe-stat">{{ draft().args.length }} args</span>
+      @if (derivedHint()) {
+        <span class="pe-sep">·</span>
+        <span class="pe-stat pe-hint-text" [title]="'/' + (draft().name || 'command') + ' ' + (draft().argumentHint || derivedHint())">
+          /{{ draft().name || 'command' }} {{ draft().argumentHint || derivedHint() }}
+        </span>
+      }
+    </div>
+
+    <div class="pe-foot-right">
+      <span class="pe-lang">markdown</span>
+      <button
+        type="button"
+        class="pe-foot-btn"
+        [class.on]="wordWrap()"
+        title="Toggle word wrap"
+        (click)="wordWrap.set(!wordWrap())"
+      >
+        Wrap
+      </button>
+      @if (currentTemplate()) {
+        @if (confirmDelete()) {
+          <button
+            type="button"
+            class="pe-foot-btn danger"
+            [disabled]="deleting()"
+            (click)="deleteCurrent()"
+          >
+            Confirm delete
+          </button>
+          <button
+            type="button"
+            class="pe-foot-btn"
+            (click)="confirmDelete.set(false)"
+          >
+            Cancel
+          </button>
+        } @else {
+          <button
+            type="button"
+            class="pe-foot-btn danger-hover"
+            (click)="confirmDelete.set(true)"
+          >
+            Delete
+          </button>
+        }
+      }
+    </div>
+  </footer>
+</div>

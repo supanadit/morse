@@ -57,6 +57,7 @@ export interface BuildPaletteItemsInput {
   gitLogOpen: boolean;
   toggleGitLog: () => void;
   openGitWorktrees: () => void;
+  openPromptManager: () => void;
   reconciling: boolean;
   reconcileSessions: () => void;
   notificationsEnabled: boolean;
@@ -194,6 +195,16 @@ export function buildPaletteItems(input: BuildPaletteItemsInput): PaletteItem[] 
       run: input.openGitWorktrees,
     });
   }
+  items.push({
+    id: 'command:prompts.manage',
+    kind: 'command',
+    label: 'Manage prompt templates',
+    description: 'Create, edit, or normalize reusable /slash prompt templates',
+    badge: 'prompts',
+    icon: '/',
+    keywords: 'prompt templates slash command pi opencode manage',
+    run: () => input.openPromptManager(),
+  });
   if (!input.reconciling) {
     items.push({
       id: 'command:sessions.reconcile',

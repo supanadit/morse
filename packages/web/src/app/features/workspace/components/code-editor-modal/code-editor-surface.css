@@ -78,6 +78,40 @@ app-code-editor-surface .ce-host .cv-caret-row {
   background: rgb(255 255 255 / 4%);
 }
 
+/* Prompt template placeholder pills — clearly separates arguments from prose */
+app-code-editor-surface .ce-host .cm-tpl-var {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(168, 85, 247, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(168, 85, 247, 0.38);
+  color: #e9d5ff;
+  font-weight: 500;
+}
+
+app-code-editor-surface .ce-host .cm-tpl-brace {
+  color: #a855f7;
+  opacity: 0.85;
+}
+
+app-code-editor-surface .ce-host .cm-tpl-name {
+  color: #e9d5ff;
+  font-weight: 600;
+}
+
+app-code-editor-surface .ce-host .cm-tpl-default {
+  color: #6ee7b7;
+  font-weight: 400;
+}
+
+app-code-editor-surface .ce-host .cm-tpl-var-ext {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.38);
+  color: #fde68a;
+  font-weight: 600;
+}
+
 app-code-editor-surface .ce-host .cm-cursor {
   border-left-color: var(--text-primary);
 }
