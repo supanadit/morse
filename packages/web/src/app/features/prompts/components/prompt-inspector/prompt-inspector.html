@@ -182,8 +182,28 @@
 
     <section class="pi-section">
       <div class="pi-section-head">
-        <span class="pi-section-title">ARGUMENTS ({{ draft().args.length }})</span>
+        <span class="pi-section-title">
+          ARGUMENTS ({{ draft().args.length }})
+          @if (unusedArgs().length > 0) {
+            <span
+              class="pi-pill unused"
+              [title]="'Not referenced in the template body: ' + unusedArgs().map((a) => placeholderToken(a)).join(', ')"
+            >
+              {{ unusedArgs().length }} unused
+            </span>
+          }
+        </span>
         <div class="pi-section-actions">
+          @if (unusedArgs().length > 0) {
+            <button
+              type="button"
+              class="pi-mini-btn warn"
+              title="Remove arguments not referenced in the template body"
+              (click)="removeUnusedArgs()"
+            >
+              Remove unused
+            </button>
+          }
           <button
             type="button"
             class="pi-mini-btn"
@@ -210,7 +230,7 @@
       } @else {
         <div class="pi-arg-list">
           @for (arg of draft().args; track arg.key; let i = $index; let last = $last) {
-            <div class="pi-arg-card">
+            <div class="pi-arg-card" [class.unused]="unusedArgKeys().has(arg.key)">
               <div class="pi-arg-top">
                 <input
                   type="text"
@@ -316,6 +336,21 @@
                   <span>Variadic</span>
                 </label>
               </div>
+              @if (unusedArgKeys().has(arg.key)) {
+                <div class="pi-arg-unused">
+                  <span>
+                    Unused — <code>{{ placeholderToken(arg) }}</code> not in body. Recommended to delete.
+                  </span>
+                  <button
+                    type="button"
+                    class="pi-mini-btn warn"
+                    title="Delete this unused argument"
+                    (click)="removeArg(arg.key)"
+                  >
+                    Delete
+                  </button>
+                </div>
+              }
             </div>
           }
         </div>

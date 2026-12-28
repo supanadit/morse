@@ -8,6 +8,7 @@ import {
   output,
   signal,
 } from '@angular/core';
+import { DomSanitizer, type SafeHtml } from '@angular/platform-browser';
 import {
   deriveArgumentHint,
   isValidPromptTemplateName,
@@ -15,6 +16,7 @@ import {
   renderPromptTemplate,
   type PromptTemplate,
 } from '@morse/protocol';
+import { renderMarkdown } from '@shared/utils/markdown';
 import { PromptTemplatesService } from '@features/prompts/services/prompt-templates.service';
 import {
   PromptTabsService,
@@ -23,6 +25,7 @@ import {
   type PromptTabState,
 } from '@features/prompts/services/prompt-tabs.service';
 import {
+  findUnusedArgs,
   syncEditableArgsFromBody,
   toProtocolArgs,
 } from '@features/prompts/utils/prompt-draft.util';
@@ -54,6 +57,7 @@ type PromptViewMode = 'edit' | 'preview' | 'import';
 export class PromptEditor {
   private readonly store = inject(PromptTemplatesService);
   private readonly promptTabs = inject(PromptTabsService);
+  private readonly sanitizer = inject(DomSanitizer);
 
   readonly tab = input.required<PromptTabState>();
   readonly workspaceCwd = input<string | undefined>(undefined);
@@ -118,15 +122,21 @@ export class PromptEditor {
   protected readonly currentTemplate = computed(() => this.tab().template);
   protected readonly isExisting = computed(() => Boolean(this.tab().template));
 
+  protected readonly previewSource = computed(() =>
+    renderPromptTemplate(
+      { body: this.draft().body, args: this.protocolArgs() },
+      this.draft().testValues,
+    ),
+  );
+
+  protected readonly previewHtml = computed<SafeHtml>(() =>
+    this.sanitizer.bypassSecurityTrustHtml(renderMarkdown(this.previewSource())),
+  );
+
   protected readonly activeText = computed(() => {
     const mode = this.effectiveMode();
     if (mode === 'import') return this.draft().importRaw;
-    if (mode === 'preview') {
-      return renderPromptTemplate(
-        { body: this.draft().body, args: this.protocolArgs() },
-        this.draft().testValues,
-      );
-    }
+    if (mode === 'preview') return this.previewSource();
     return this.draft().body;
   });
 
@@ -152,6 +162,9 @@ export class PromptEditor {
 
   protected setMode(next: PromptViewMode): void {
     this.dismissBanner();
+    if (next === 'preview') {
+      this.cursor.set({ line: 1, col: 1 });
+    }
     if (next === 'import') {
       this.viewMode.set('import');
       this.promptTabs.updateDraft(this.tab().id, {
@@ -167,9 +180,7 @@ export class PromptEditor {
   }
 
   protected onCodeChange(next: string): void {
-    const mode = this.effectiveMode();
-    if (mode === 'preview') return;
-    if (mode === 'import') {
+    if (this.effectiveMode() === 'import') {
       this.promptTabs.updateDraft(this.tab().id, {
         importRaw: next,
         dirty: true,
@@ -179,6 +190,22 @@ export class PromptEditor {
     this.promptTabs.updateDraft(this.tab().id, {
       body: next,
       dirty: true,
+    });
+  }
+
+  protected onPreviewClick(event: MouseEvent): void {
+    const target = event.target as HTMLElement | null;
+    const copyBtn = target?.closest('.md-copy-btn') as HTMLElement | null;
+    if (!copyBtn) return;
+    const codeText =
+      copyBtn.closest('.md-code-block')?.querySelector('code')?.textContent ??
+      '';
+    if (!codeText) return;
+    void navigator.clipboard?.writeText(codeText).then(() => {
+      copyBtn.textContent = 'Copied';
+      setTimeout(() => {
+        copyBtn.textContent = 'Copy';
+      }, 1500);
     });
   }
 
@@ -201,8 +228,11 @@ export class PromptEditor {
       this.draft().args,
     );
     if (result.found === 0) {
+      const unused = findUnusedArgs(this.draft().body, this.draft().args);
       this.setStatusMessage(
-        'No {{placeholders}} found. Switch to Import for Pi $1 / $ARGUMENTS syntax.',
+        unused.length > 0
+          ? `No {{placeholders}} found. Unused argument${unused.length === 1 ? '' : 's'} recommended to delete: ${unused.map((a) => a.name || '(unnamed)').join(', ')}.`
+          : 'No {{placeholders}} found. Switch to Import for Pi $1 / $ARGUMENTS syntax.',
       );
       return;
     }
@@ -211,8 +241,12 @@ export class PromptEditor {
       args: result.args,
       dirty: true,
     });
+    const removedNotice =
+      result.removed.length > 0
+        ? ` Removed ${result.removed.length} unused: ${result.removed.map((a) => a.name || '(unnamed)').join(', ')}.`
+        : '';
     this.setStatusMessage(
-      `Synced ${result.found} argument${result.found === 1 ? '' : 's'} from body.`,
+      `Synced ${result.found} argument${result.found === 1 ? '' : 's'} from body.${removedNotice}`,
     );
   }
 

@@ -229,6 +229,26 @@
   height: 100%;
 }
 
+.pe-preview-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 20px 24px;
+  background: var(--surface-main);
+}
+
+.pe-preview {
+  max-width: 920px;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.pe-preview-empty {
+  color: var(--text-muted);
+  font-family: var(--morse-font-mono);
+  font-size: 12px;
+}
+
 .pe-foot {
   flex-shrink: 0;
   display: flex;

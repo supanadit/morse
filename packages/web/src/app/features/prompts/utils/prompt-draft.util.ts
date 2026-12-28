@@ -26,10 +26,32 @@ export function toProtocolArgs(
   }));
 }
 
+export function findPlaceholderNames(body: string): Set<string> {
+  const names = new Set<string>();
+  const re = new RegExp(PROMPT_TEMPLATE_PLACEHOLDER_RE.source, 'g');
+  for (const match of body.matchAll(re)) {
+    if (match[1]) names.add(match[1]);
+  }
+  return names;
+}
+
+export function findUnusedArgs(
+  body: string,
+  args: readonly EditablePromptArg[],
+): EditablePromptArg[] {
+  const used = findPlaceholderNames(body);
+  return args.filter((arg) => !used.has(arg.name.trim()));
+}
+
 export function syncEditableArgsFromBody(
   rawBody: string,
   existingArgs: readonly EditablePromptArg[],
-): { body: string; args: EditablePromptArg[]; found: number } {
+): {
+  body: string;
+  args: EditablePromptArg[];
+  found: number;
+  removed: EditablePromptArg[];
+} {
   const byName = new Map(existingArgs.map((a) => [a.name, a]));
   const discovered: EditablePromptArg[] = [];
   const seen = new Set<string>();
@@ -72,9 +94,14 @@ export function syncEditableArgsFromBody(
   }
 
   if (discovered.length === 0) {
-    return { body: rawBody, args: [...existingArgs], found: 0 };
+    return { body: rawBody, args: [...existingArgs], found: 0, removed: [] };
   }
 
+  const discoveredNames = new Set(discovered.map((arg) => arg.name.trim()));
+  const removed = existingArgs.filter(
+    (arg) => !discoveredNames.has(arg.name.trim()),
+  );
+
   const body = rawBody.replace(re, (_full, argName: string) => `{{${argName}}}`);
-  return { body, args: discovered, found: discovered.length };
+  return { body, args: discovered, found: discovered.length, removed };
 }

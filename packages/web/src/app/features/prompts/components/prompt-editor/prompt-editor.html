@@ -132,15 +132,17 @@
 
   <div class="pe-surface">
     @if (effectiveMode() === 'preview') {
-      <app-code-editor-surface
-        [code]="activeText()"
-        language="markdown"
-        [wrap]="wordWrap()"
-        [readOnly]="true"
-        [autoFocus]="false"
-        placeholderText="(empty prompt output)"
-        (cursorChange)="cursor.set($event)"
-      />
+      <div class="pe-preview-scroll">
+        @if (previewSource().trim()) {
+          <div
+            class="pe-preview md-content"
+            [innerHTML]="previewHtml()"
+            (click)="onPreviewClick($event)"
+          ></div>
+        } @else {
+          <div class="pe-preview-empty">(empty prompt output)</div>
+        }
+      </div>
     } @else {
       <app-code-editor-surface
         [code]="activeText()"

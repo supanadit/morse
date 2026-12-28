@@ -152,8 +152,10 @@ export class CodeEditorSurface {
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
               const next = update.state.doc.toString();
-              this.lastEmittedCode = next;
-              this.codeChange.emit(next);
+              if (next !== this.lastEmittedCode) {
+                this.lastEmittedCode = next;
+                this.codeChange.emit(next);
+              }
             }
             if (update.docChanged || update.selectionSet) {
               this.emitCursor(update.state);

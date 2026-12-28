@@ -28,6 +28,7 @@ import {
   type PromptTabState,
 } from '@features/prompts/services/prompt-tabs.service';
 import {
+  findUnusedArgs,
   syncEditableArgsFromBody,
   toProtocolArgs,
 } from '@features/prompts/utils/prompt-draft.util';
@@ -137,6 +138,16 @@ export class PromptInspector {
       this.draft().testValues,
     ),
   );
+  protected readonly unusedArgs = computed(() =>
+    findUnusedArgs(this.draft().body, this.draft().args),
+  );
+  protected readonly unusedArgKeys = computed(
+    () => new Set(this.unusedArgs().map((arg) => arg.key)),
+  );
+
+  protected placeholderToken(arg: EditablePromptArg): string {
+    return `{{${arg.name.trim() || 'name'}}}`;
+  }
 
   protected patchDraft(patch: Partial<PromptTabDraft>): void {
     this.promptTabs.updateDraft(this.tab().id, patch);
@@ -207,6 +218,18 @@ export class PromptInspector {
     });
   }
 
+  protected removeUnusedArgs(): void {
+    const unused = this.unusedArgs();
+    if (unused.length === 0) return;
+    this.patchField({
+      args: this.draft().args.filter((arg) => !this.unusedArgKeys().has(arg.key)),
+    });
+    this.error.set(null);
+    this.notice.set(
+      `Removed ${unused.length} unused argument${unused.length === 1 ? '' : 's'}: ${unused.map((a) => a.name || '(unnamed)').join(', ')}.`,
+    );
+  }
+
   protected syncArgs(): void {
     this.error.set(null);
     const result = syncEditableArgsFromBody(
@@ -214,12 +237,21 @@ export class PromptInspector {
       this.draft().args,
     );
     if (result.found === 0) {
-      this.notice.set('No {{placeholders}} found in template body.');
+      const unused = this.unusedArgs();
+      this.notice.set(
+        unused.length > 0
+          ? `No {{placeholders}} found in body. Unused argument${unused.length === 1 ? '' : 's'} recommended to delete: ${unused.map((a) => a.name || '(unnamed)').join(', ')}.`
+          : 'No {{placeholders}} found in template body.',
+      );
       return;
     }
     this.patchField({ body: result.body, args: result.args });
+    const removedNotice =
+      result.removed.length > 0
+        ? ` Removed ${result.removed.length} unused: ${result.removed.map((a) => a.name || '(unnamed)').join(', ')}.`
+        : '';
     this.notice.set(
-      `Synced ${result.found} argument${result.found === 1 ? '' : 's'} from body.`,
+      `Synced ${result.found} argument${result.found === 1 ? '' : 's'} from body.${removedNotice}`,
     );
   }
 
