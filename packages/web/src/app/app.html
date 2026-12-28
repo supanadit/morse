@@ -282,7 +282,7 @@
 
   <div class="workbench-body">
   <div class="shell">
-    @if (showWebChrome() && !isEmbeddedTab()) {
+    @if (showWebChrome() && !isEmbeddedTab() && !useSidebarDrawer()) {
       <app-activity-rail
         [items]="railItems()"
         [activeId]="activeRailView()"
@@ -306,50 +306,60 @@
         [class.resizing]="resizingSidebar()"
         [style.width.px]="useSidebarDrawer() ? null : sidebarWidth()"
       >
-        @if (useSidebarDrawer() && !showWebChrome()) {
-          <div class="drawer-rail-tabs" role="tablist" aria-label="Sidebar view">
-            @for (item of railItems(); track item.id) {
-              <button
-                type="button"
-                role="tab"
-                class="drawer-rail-tab"
-                [class.active]="activeRailView() === item.id"
-                [attr.aria-selected]="activeRailView() === item.id"
-                (click)="onSelectRailView(item.id)"
-              >
-                {{ item.label }}
-              </button>
-            }
-          </div>
-        }
-        @if (activeRailView() === 'prompts') {
-          <app-prompt-sidebar
-            [activeTemplateId]="activePromptTemplateId()"
-            [workspaceCwd]="activeWorkspaceCwd()"
-            (openTemplate)="openPromptTemplateTab($event)"
-            (createNew)="openNewPromptTab()"
-            (openImport)="openImportPromptTab()"
-            (useTemplate)="onUsePromptTemplate($event)"
-            (templateDeleted)="onPromptTemplateDeletedFromSidebar($event)"
-          />
-        } @else {
-          <app-session-sidebar
-            [sessions]="sessions()"
-            [activeSessionId]="activeSession()?.id ?? null"
-            [openTabIds]="isVsCode ? [] : openTabIds()"
-            [allowProjectFilter]="!isVsCode"
-            [reconciling]="reconciling()"
-            [deletingSessionIds]="deletingSessionIds()"
-            [deletingProjectCwds]="deletingProjectCwds()"
-            (newSession)="onSidebarNewSession($event)"
-            (selectSession)="onSelectSession($event)"
-            (closeSession)="onCloseTab($event)"
-            (deleteSession)="onDeleteSession($event)"
-            (deleteProject)="onDeleteProject($event)"
-            (renameSession)="onRenameSession($event)"
-            (reconcile)="onReconcileSessions()"
+        @if (useSidebarDrawer() && showWebChrome()) {
+          <app-activity-rail
+            [items]="railItems()"
+            [activeId]="activeRailView()"
+            [sidebarOpen]="sidebarOpen()"
+            (selectItem)="onSelectRailView($event)"
           />
         }
+        <div class="sidebar-pane-body">
+          @if (useSidebarDrawer() && !showWebChrome()) {
+            <div class="drawer-rail-tabs" role="tablist" aria-label="Sidebar view">
+              @for (item of railItems(); track item.id) {
+                <button
+                  type="button"
+                  role="tab"
+                  class="drawer-rail-tab"
+                  [class.active]="activeRailView() === item.id"
+                  [attr.aria-selected]="activeRailView() === item.id"
+                  (click)="onSelectRailView(item.id)"
+                >
+                  {{ item.label }}
+                </button>
+              }
+            </div>
+          }
+          @if (activeRailView() === 'prompts') {
+            <app-prompt-sidebar
+              [activeTemplateId]="activePromptTemplateId()"
+              [workspaceCwd]="activeWorkspaceCwd()"
+              (openTemplate)="openPromptTemplateTab($event)"
+              (createNew)="openNewPromptTab()"
+              (openImport)="openImportPromptTab()"
+              (useTemplate)="onUsePromptTemplate($event)"
+              (templateDeleted)="onPromptTemplateDeletedFromSidebar($event)"
+            />
+          } @else {
+            <app-session-sidebar
+              [sessions]="sessions()"
+              [activeSessionId]="activeSession()?.id ?? null"
+              [openTabIds]="isVsCode ? [] : openTabIds()"
+              [allowProjectFilter]="!isVsCode"
+              [reconciling]="reconciling()"
+              [deletingSessionIds]="deletingSessionIds()"
+              [deletingProjectCwds]="deletingProjectCwds()"
+              (newSession)="onSidebarNewSession($event)"
+              (selectSession)="onSelectSession($event)"
+              (closeSession)="onCloseTab($event)"
+              (deleteSession)="onDeleteSession($event)"
+              (deleteProject)="onDeleteProject($event)"
+              (renameSession)="onRenameSession($event)"
+              (reconcile)="onReconcileSessions()"
+            />
+          }
+        </div>
         @if (!useSidebarDrawer()) {
           <div
             class="sidebar-resize-handle"
