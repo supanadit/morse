@@ -67,6 +67,13 @@ export {
   parseOmpUsageOutput,
 } from './native/omp.js';
 export {
+  OpenClawNative,
+  normalizeOpenClawSessionKey,
+  parseOpenClawModelsOutput,
+  resolveOpenClawStateDir,
+  type OpenClawModelsCatalog,
+} from './native/openclaw.js';
+export {
   OpenCodeNative,
   fetchOpenCodeQuota,
   listOpenCodeSessions,
@@ -89,6 +96,7 @@ export { EngineCommandCode } from './acp/command-code.js';
 export { EngineCopilot } from './acp/copilot.js';
 export { EngineHermes } from './acp/hermes.js';
 export { EngineOmp } from './acp/omp.js';
+export { EngineOpenClaw } from './acp/openclaw.js';
 export { EngineOpenCode } from './acp/opencode.js';
 export { EnginePi } from './acp/pi.js';
 

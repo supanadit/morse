@@ -28,6 +28,7 @@ const ENGINE_ID_ALIASES: Record<string, string> = {
   'github-copilot': 'copilot',
   'hermes-agent': 'hermes',
   'hermes-acp': 'hermes',
+  clawbot: 'openclaw',
 };
 
 export interface EnginesRuntimeOptions {

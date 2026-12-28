@@ -20,6 +20,7 @@ import {
   EngineCopilot,
   EngineHermes,
   EngineOmp,
+  EngineOpenClaw,
   EngineOpenCode,
   EnginePi,
 } from '../index.js';
@@ -186,6 +187,7 @@ describe('CliEngineDiscoveryBatch', () => {
       ['claude', false],
       ['copilot', false],
       ['hermes', false],
+      ['openclaw', false],
     ]);
     expect(all[0]?.executablePath).toBe(opencodePath);
 
@@ -199,6 +201,7 @@ describe('CliEngineDiscoveryBatch', () => {
       'claude',
       'copilot',
       'hermes',
+      'openclaw',
     ]);
 
     const available = await discovery.availables();
@@ -215,6 +218,7 @@ describe('CliEngineDiscoveryBatch', () => {
       'claude',
       'copilot',
       'hermes',
+      'openclaw',
     ]);
   });
 
@@ -244,6 +248,7 @@ describe('CliEngineDiscoveryBatch', () => {
     const customClaude = await createExecutable(dir, 'custom-claude-agent-acp');
     const customCopilot = await createExecutable(dir, 'custom-copilot');
     const customHermes = await createExecutable(dir, 'custom-hermes');
+    const customOpenClaw = await createExecutable(dir, 'custom-openclaw');
 
     const discovery = new CliEngineDiscoveryBatch({
       env: {
@@ -257,6 +262,7 @@ describe('CliEngineDiscoveryBatch', () => {
         BINARY_PATH_ACP_CLAUDE: customClaude,
         BINARY_PATH_ACP_COPILOT: customCopilot,
         BINARY_PATH_ACP_HERMES: customHermes,
+        BINARY_PATH_ACP_OPENCLAW: customOpenClaw,
       },
       includeCommonDirs: false,
     });
@@ -272,6 +278,7 @@ describe('CliEngineDiscoveryBatch', () => {
       ['claude', customClaude],
       ['copilot', customCopilot],
       ['hermes', customHermes],
+      ['openclaw', customOpenClaw],
     ]);
   });
 
@@ -316,7 +323,7 @@ describe('CliEngineDiscoveryBatch', () => {
   });
 
   it('uses Engine subclasses for default engines and registry', () => {
-    expect(DEFAULT_CLI_ENGINES).toHaveLength(9);
+    expect(DEFAULT_CLI_ENGINES).toHaveLength(10);
     for (const engine of DEFAULT_CLI_ENGINES) {
       expect(engine).toBeInstanceOf(Engine);
     }
@@ -330,6 +337,7 @@ describe('CliEngineDiscoveryBatch', () => {
       'claude',
       'copilot',
       'hermes',
+      'openclaw',
     ]);
 
     const registry = createDefaultEngines();
@@ -342,6 +350,7 @@ describe('CliEngineDiscoveryBatch', () => {
     const claude = registry.create('claude');
     const copilot = registry.create('copilot');
     const hermes = registry.create('hermes');
+    const openclaw = registry.create('openclaw');
 
     expect(opencode).toBeInstanceOf(EngineOpenCode);
     expect(agy).toBeInstanceOf(EngineAntigravity);
@@ -352,6 +361,7 @@ describe('CliEngineDiscoveryBatch', () => {
     expect(claude).toBeInstanceOf(EngineClaude);
     expect(copilot).toBeInstanceOf(EngineCopilot);
     expect(hermes).toBeInstanceOf(EngineHermes);
+    expect(openclaw).toBeInstanceOf(EngineOpenClaw);
 
     expect(omp.command).toBe('omp');
     expect(omp.args).toEqual(['acp']);
@@ -363,6 +373,8 @@ describe('CliEngineDiscoveryBatch', () => {
     expect(copilot.args).toEqual(['--acp']);
     expect(hermes.command).toBe('hermes');
     expect(hermes.args).toEqual(['acp']);
+    expect(openclaw.command).toBe('openclaw');
+    expect(openclaw.args).toEqual(['acp']);
 
     expect(opencode.capabilities.messageFork).toBe(true);
     expect(opencode.capabilities.messageEdit).toBe(true);
@@ -446,6 +458,23 @@ describe('CliEngineDiscoveryBatch', () => {
       ['auth', 'hermes'],
       ['model', 'hermes'],
       ['mcp', 'hermes'],
+    ]);
+    expect(openclaw.capabilities.modes).toBe(false);
+    expect(openclaw.capabilities.models).toBe(true);
+    expect(openclaw.capabilities.resume).toBe(true);
+    expect(openclaw.capabilities.messageFork).toBe(false);
+    expect(openclaw.capabilities.messageEdit).toBe(false);
+    expect(openclaw.capabilities.tui).toBe(true);
+    expect(openclaw.capabilities.promptMedia).toEqual({
+      image: true,
+      audio: false,
+      video: false,
+    });
+    expect(openclaw.getTuiActions?.().map((a) => [a.id, a.command])).toEqual([
+      ['interactive', 'openclaw'],
+      ['onboard', 'openclaw'],
+      ['auth', 'openclaw'],
+      ['mcp', 'openclaw'],
     ]);
   });
 });

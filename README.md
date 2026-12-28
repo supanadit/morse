@@ -93,6 +93,7 @@ Currently supported engines:
 | Claude Code | `claude` | `claude-agent-acp` | Requires `@agentclientprotocol/claude-agent-acp` + `claude` CLI |
 | GitHub Copilot | `copilot` | `copilot --acp` | Built into the `copilot` CLI |
 | Hermes Agent | `hermes` | `hermes acp` | Built into the `hermes` CLI (Python, install with `hermes-agent[acp]`) |
+| OpenClaw | `openclaw` | `openclaw acp` | Built into the `openclaw` CLI (requires running Gateway) |
 
 ### Extra Setup for Engines That Need an ACP Bridge
 
@@ -122,6 +123,7 @@ If a binary lives outside your `PATH` (Morse also probes common locations such a
 - `BINARY_PATH_ACP_CLAUDE`
 - `BINARY_PATH_ACP_COPILOT`
 - `BINARY_PATH_ACP_HERMES`
+- `BINARY_PATH_ACP_OPENCLAW`
 
 ## Highlights
 
@@ -211,7 +213,7 @@ Extension commands:
 
 Configuration:
 
-- `morse.engine` — preferred default coding engine (`""`, `"opencode"`, `"agy"`, `"pi"`, `"omp"`, `"command-code"`, `"codex"`, `"claude"`, `"copilot"`, `"hermes"`). Leave empty to auto-select the first available engine.
+- `morse.engine` — preferred default coding engine (`""`, `"opencode"`, `"agy"`, `"pi"`, `"omp"`, `"command-code"`, `"codex"`, `"claude"`, `"copilot"`, `"hermes"`, `"openclaw"`). Leave empty to auto-select the first available engine.
 
 ## Engineering Workflow
 
