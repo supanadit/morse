@@ -10,6 +10,7 @@ import { EngineOpenClaw } from './acp/openclaw.js';
 import { EngineOpenCode } from './acp/opencode.js';
 import { EnginePi } from './acp/pi.js';
 import type { BaseEngineOptions } from './engine.js';
+import { extractOpenClawSessionIdentity } from './native/openclaw.js';
 import { extractLegacyPiUuid } from './native/pi/index.js';
 
 export interface EngineManifestEntry {
@@ -42,4 +43,5 @@ export const DEFAULT_ENGINE_IDENTITY_NORMALIZERS: Readonly<
   Record<string, SessionIdentityNormalizer>
 > = {
   pi: extractLegacyPiUuid,
+  openclaw: extractOpenClawSessionIdentity,
 };

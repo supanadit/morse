@@ -686,4 +686,57 @@ describe('reconcileSessions', () => {
       'legacy:/tmp/session-abc123.log',
     );
   });
+
+  it('deduplicates stored alias records sharing a normalized identity (e.g. OpenClaw bare UUID vs agent:main:acp-bridge:<uuid>)', () => {
+    const bareId = '5f4860ef-be86-417a-8cbe-3a2c1c11be23';
+    const bridgeKey = `agent:main:acp-bridge:${bareId}`;
+    const canonicalRecord: MorseSessionRecord = {
+      version: 2,
+      id: deriveSessionId({ engine: 'openclaw', sessionId: bareId }),
+      title: 'Research the difference between Hermes and OpenClaw',
+      cwd: '/home/dev',
+      engineRef: { engine: 'openclaw', sessionId: bareId },
+      createdAt: 1000,
+      updatedAt: 2000,
+      messageCount: 6,
+    };
+    const duplicateRecord: MorseSessionRecord = {
+      version: 2,
+      id: deriveSessionId({ engine: 'openclaw', sessionId: bridgeKey }),
+      title: bridgeKey,
+      cwd: '/home/dev',
+      engineRef: { engine: 'openclaw', sessionId: bridgeKey },
+      createdAt: 2000,
+      updatedAt: 2500,
+      messageCount: 0,
+    };
+
+    const plan = planReconcile(
+      'openclaw',
+      [
+        {
+          sessionId: bareId,
+          cwd: '/home/dev',
+          updatedAt: new Date(3000).toISOString(),
+        },
+      ],
+      // Put duplicate first to verify order-independence
+      [duplicateRecord, canonicalRecord],
+      new Map(),
+      {
+        identityNormalizers: {
+          openclaw: (raw) =>
+            /^(?:agent:[^:\s]+:)?acp-bridge:(.+)$/i.exec(raw)?.[1] ?? raw,
+        },
+      },
+    );
+
+    expect(plan.removals).toEqual([duplicateRecord.id]);
+    expect(plan.upserts).toHaveLength(1);
+    expect(plan.upserts[0]!.id).toBe(canonicalRecord.id);
+    expect(plan.upserts[0]!.title).toBe(
+      'Research the difference between Hermes and OpenClaw',
+    );
+    expect(plan.upserts[0]!.engineRef.sessionId).toBe(bareId);
+  });
 });

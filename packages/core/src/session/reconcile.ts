@@ -58,6 +58,7 @@ interface StoredSessionIndex {
   legacyByNormalizedKey: Map<string, MorseSessionRecord>;
   ownedSegmentById: Map<string, OwnedSegmentEntry>;
   ownedSegmentByNormalizedKey: Map<string, OwnedSegmentEntry>;
+  shadowedDuplicateIds: Set<string>;
 }
 
 type IncomingResolution =
@@ -85,7 +86,7 @@ export function planReconcile(
 ): ReconcilePlan {
   const nowMs = options.nowMs ?? Date.now();
   const normalizers = options.identityNormalizers ?? EMPTY_NORMALIZERS;
-  const index = buildStoredSessionIndex(records, normalizers);
+  const index = buildStoredSessionIndex(records, normalizers, options.running);
 
   const present = new Set<string>();
   const upserts: MorseSessionRecord[] = [];
@@ -198,14 +199,51 @@ function normalizeEngineKey(
   return raw ? raw.toLowerCase() : undefined;
 }
 
+function isMultiSegmentRoot(record: MorseSessionRecord): boolean {
+  return record.segments !== undefined && record.segments.length > 1;
+}
+
+function preferCanonicalRecord(
+  candidate: MorseSessionRecord,
+  current: MorseSessionRecord,
+  normalizedKey: string,
+  running?: ReadonlySet<string>,
+): boolean {
+  const candMulti = isMultiSegmentRoot(candidate);
+  const currMulti = isMultiSegmentRoot(current);
+  if (candMulti !== currMulti) return candMulti;
+
+  const candRunning = running?.has(candidate.id) === true;
+  const currRunning = running?.has(current.id) === true;
+  if (candRunning !== currRunning) return candRunning;
+
+  const candPinned = candidate.titlePinned === true;
+  const currPinned = current.titlePinned === true;
+  if (candPinned !== currPinned) return candPinned;
+
+  const candCanonical =
+    candidate.engineRef.sessionId.toLowerCase() === normalizedKey;
+  const currCanonical =
+    current.engineRef.sessionId.toLowerCase() === normalizedKey;
+  if (candCanonical !== currCanonical) return candCanonical;
+
+  if (candidate.messageCount !== current.messageCount) {
+    return candidate.messageCount > current.messageCount;
+  }
+
+  return candidate.updatedAt > current.updatedAt;
+}
+
 function buildStoredSessionIndex(
   records: readonly MorseSessionRecord[],
   normalizers: Readonly<Record<string, SessionIdentityNormalizer>>,
+  running?: ReadonlySet<string>,
 ): StoredSessionIndex {
   const storedById = new Map<string, MorseSessionRecord>();
   const legacyByNormalizedKey = new Map<string, MorseSessionRecord>();
   const ownedSegmentById = new Map<string, OwnedSegmentEntry>();
   const ownedSegmentByNormalizedKey = new Map<string, OwnedSegmentEntry>();
+  const shadowedDuplicateIds = new Set<string>();
 
   for (const record of records) {
     storedById.set(record.id, record);
@@ -216,12 +254,31 @@ function buildStoredSessionIndex(
       record.engineRef.file,
     );
     if (normalizedRecordKey) {
-      legacyByNormalizedKey.set(
-        `${record.engineRef.engine}\u0000${normalizedRecordKey}`,
-        record,
-      );
+      const compositeKey = `${record.engineRef.engine}\u0000${normalizedRecordKey}`;
+      const prev = legacyByNormalizedKey.get(compositeKey);
+      if (!prev) {
+        legacyByNormalizedKey.set(compositeKey, record);
+      } else if (prev.id !== record.id) {
+        const candidateWins = preferCanonicalRecord(
+          record,
+          prev,
+          normalizedRecordKey,
+          running,
+        );
+        const winner = candidateWins ? record : prev;
+        const loser = candidateWins ? prev : record;
+        legacyByNormalizedKey.set(compositeKey, winner);
+        if (!isMultiSegmentRoot(loser) && running?.has(loser.id) !== true) {
+          shadowedDuplicateIds.add(loser.id);
+        }
+      }
     }
+  }
 
+  for (const record of records) {
+    if (shadowedDuplicateIds.has(record.id)) {
+      continue;
+    }
     const segments = recordSegments(record);
     for (let i = 0; i < segments.length; i += 1) {
       const seg = segments[i]!;
@@ -250,6 +307,7 @@ function buildStoredSessionIndex(
     legacyByNormalizedKey,
     ownedSegmentById,
     ownedSegmentByNormalizedKey,
+    shadowedDuplicateIds,
   };
 }
 
@@ -314,9 +372,12 @@ function resolveIncomingSession(
     return { kind: 'archived', recordId: owned.record.id };
   }
 
+  const directExisting = index.shadowedDuplicateIds.has(directId)
+    ? undefined
+    : index.storedById.get(directId);
   const existing =
     owned?.record ??
-    index.storedById.get(directId) ??
+    directExisting ??
     (normalizedCompositeKey
       ? index.legacyByNormalizedKey.get(normalizedCompositeKey)
       : undefined);
@@ -360,6 +421,8 @@ function collectSessionRemovals(
     if (
       (continuationParent && continuationParent !== record.id) ||
       (ownedByOther && ownedByOther.record.id !== record.id) ||
+      (record.engineRef.engine === engineId &&
+        index.shadowedDuplicateIds.has(record.id)) ||
       isInternalHandoffTitle(record.title)
     ) {
       removalSet.add(record.id);

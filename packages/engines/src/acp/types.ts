@@ -120,6 +120,7 @@ export interface AcpSessionLoadParams {
   sessionId: string;
   cwd: string;
   mcpServers?: unknown[];
+  _meta?: Record<string, unknown>;
 }
 
 export interface AcpSessionLoadResult {

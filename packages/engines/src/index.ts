@@ -68,9 +68,13 @@ export {
 } from './native/omp.js';
 export {
   OpenClawNative,
+  extractOpenClawSessionIdentity,
   normalizeOpenClawSessionKey,
   parseOpenClawModelsOutput,
   resolveOpenClawStateDir,
+  sanitizeOpenClawReplayEvents,
+  sanitizeOpenClawSessionTitle,
+  stripOpenClawWorkingDirPrefix,
   type OpenClawModelsCatalog,
 } from './native/openclaw.js';
 export {

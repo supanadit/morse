@@ -28,6 +28,9 @@ const ATTACHED_FILE_BLOCK_RE =
   /<attached_file\s+([^>]*?)(?:\/>|>([\s\S]*?)<\/attached_file>)/gi;
 const ATTACHED_PIN_OPEN_RE = /<attached_pin\b([^>]*?)(\/?)>/gi;
 const ATTACHED_PIN_CLOSE_TAG = '</attached_pin>';
+const WORKING_DIR_PREFIX_RE =
+  /^\s*\[Working directory:[^\]]*\](?:(?:\r?\n)+|[ \t]*$)/i;
+const WORKING_DIR_INLINE_PREFIX_RE = /^\s*\[Working directory:[^\]]*\]\s*/i;
 
 function unescapeXmlAttr(value: string): string {
   return value
@@ -236,7 +239,9 @@ export function parseUserMessage(message: SessionMessage): ParsedUserMessage {
     withoutFiles,
     message.id,
   );
-  const cleaned = withoutPins.replace(/^\s+|\s+$/g, '');
+  const cleaned = withoutPins
+    .replace(WORKING_DIR_PREFIX_RE, '')
+    .replace(/^\s+|\s+$/g, '');
 
   const parsed: ParsedUserMessage = { text: cleaned, images, files, pins };
   parsedUserMessageCache.set(message, parsed);
@@ -318,7 +323,10 @@ export function formatTurnPreview(
     cleaned = trimmedStart.slice(leadingBadges[0].length);
   }
 
-  cleaned = cleaned.replace(/\s+/g, ' ').trim();
+  cleaned = cleaned
+    .replace(WORKING_DIR_INLINE_PREFIX_RE, '')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (cleaned) {
     return cleaned.slice(0, 160);
   }

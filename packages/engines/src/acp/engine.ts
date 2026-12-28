@@ -114,6 +114,12 @@ export abstract class AcpEngine extends BaseEngine {
     return this.trackSession(result.sessionId, options.cwd, client, result);
   }
 
+  protected loadSessionMeta(
+    _sessionId: string,
+  ): Record<string, unknown> | undefined {
+    return undefined;
+  }
+
   override async loadSession(
     sessionId: string,
     cwd: string,
@@ -122,7 +128,12 @@ export abstract class AcpEngine extends BaseEngine {
     const replayBuffer: EngineEvent[] = [];
     this.loadingReplays.set(sessionId, replayBuffer);
     try {
-      const result = await client.loadSession({ sessionId, cwd });
+      const meta = this.loadSessionMeta(sessionId);
+      const result = await client.loadSession({
+        sessionId,
+        cwd,
+        ...(meta ? { _meta: meta } : {}),
+      });
       return this.trackSession(
         sessionId,
         cwd,

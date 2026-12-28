@@ -2,9 +2,13 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   OpenClawNative,
+  extractOpenClawSessionIdentity,
   normalizeOpenClawSessionKey,
   parseOpenClawModelsOutput,
   resolveOpenClawStateDir,
+  sanitizeOpenClawReplayEvents,
+  sanitizeOpenClawSessionTitle,
+  stripOpenClawWorkingDirPrefix,
 } from './openclaw.js';
 
 describe('OpenClawNative', () => {
@@ -130,5 +134,77 @@ describe('OpenClawNative', () => {
     expect(normalizeOpenClawSessionKey('agent:work:main')).toBe(
       'agent:work:main',
     );
+  });
+
+  it('extracts canonical bare session identity from acp-bridge keys', () => {
+    const uuid = '5f4860ef-be86-417a-8cbe-3a2c1c11be23';
+    expect(extractOpenClawSessionIdentity(uuid)).toBe(uuid);
+    expect(extractOpenClawSessionIdentity(`acp-bridge:${uuid}`)).toBe(uuid);
+    expect(
+      extractOpenClawSessionIdentity(`agent:main:acp-bridge:${uuid}`),
+    ).toBe(uuid);
+    expect(
+      extractOpenClawSessionIdentity(`agent:work:acp-bridge:${uuid}`),
+    ).toBe(uuid);
+    expect(extractOpenClawSessionIdentity('agent:main:main')).toBe(
+      'agent:main:main',
+    );
+    expect(extractOpenClawSessionIdentity('   ')).toBeUndefined();
+  });
+
+  it('sanitizes OpenClaw fallback key titles and [Working directory: ...] prefixes', () => {
+    const key = 'agent:main:acp-bridge:5f4860ef-be86-417a-8cbe-3a2c1c11be23';
+    expect(sanitizeOpenClawSessionTitle(key, key)).toBeUndefined();
+    expect(
+      sanitizeOpenClawSessionTitle('acp-bridge:5f4860ef-be86-417a-8cbe-3a2c1c11be23', key),
+    ).toBeUndefined();
+    expect(
+      sanitizeOpenClawSessionTitle('[Working directory: ~] Did you know i write morse ?', key),
+    ).toBe('Did you know i write morse ?');
+    expect(
+      stripOpenClawWorkingDirPrefix('[Working directory: ~]\n\nDid you know i write morse ?'),
+    ).toBe('Did you know i write morse ?');
+    expect(stripOpenClawWorkingDirPrefix('[Working directory: ~]')).toBe('');
+  });
+
+  it('strips [Working directory: ...] prefixes from replayed user_message_chunk events only at turn start', () => {
+    const events = [
+      {
+        type: 'session/update',
+        payload: {
+          sessionUpdate: 'user_message_chunk',
+          content: {
+            type: 'text',
+            text: '[Working directory: ~]\n\nDid you know i write morse ?',
+          },
+        },
+      },
+      {
+        type: 'session/update',
+        payload: {
+          sessionUpdate: 'agent_message_chunk',
+          content: {
+            type: 'text',
+            text: 'Yes!',
+          },
+        },
+      },
+      {
+        type: 'session/update',
+        payload: {
+          sessionUpdate: 'user_message_chunk',
+          text: '[Working directory: ~/Workspaces/morse]\n\nSecond turn',
+        },
+      },
+    ];
+
+    const sanitized = sanitizeOpenClawReplayEvents(events);
+    expect(
+      (sanitized[0]?.payload as { content: { text: string } }).content.text,
+    ).toBe('Did you know i write morse ?');
+    expect(
+      (sanitized[1]?.payload as { content: { text: string } }).content.text,
+    ).toBe('Yes!');
+    expect((sanitized[2]?.payload as { text: string }).text).toBe('Second turn');
   });
 });

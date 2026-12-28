@@ -1,9 +1,17 @@
 import type {
   EngineCapabilities,
   EngineSession,
+  EngineSessionListOptions,
   EngineSessionOptions,
+  EngineSessionSummary,
 } from '@morse/core';
-import { OpenClawNative } from '../native/openclaw.js';
+import {
+  OpenClawNative,
+  extractOpenClawSessionIdentity,
+  normalizeOpenClawSessionKey,
+  sanitizeOpenClawReplayEvents,
+  sanitizeOpenClawSessionTitle,
+} from '../native/openclaw.js';
 import { AcpEngine, type AcpEngineOptions } from './engine.js';
 
 /**
@@ -34,11 +42,21 @@ export class EngineOpenClaw extends AcpEngine {
     promptMedia: { image: true, audio: false, video: false },
   };
   private readonly openClawNative: OpenClawNative;
+  private readonly sessionKeyById = new Map<string, string>();
 
   constructor(options: AcpEngineOptions = {}) {
     const native = new OpenClawNative();
     super(options, native);
     this.openClawNative = native;
+  }
+
+  protected override loadSessionMeta(
+    sessionId: string,
+  ): Record<string, unknown> | undefined {
+    const key =
+      this.sessionKeyById.get(sessionId) ??
+      normalizeOpenClawSessionKey(sessionId);
+    return key && key !== sessionId ? { sessionKey: key } : undefined;
   }
 
   override async createSession(
@@ -54,8 +72,44 @@ export class EngineOpenClaw extends AcpEngine {
     cwd: string,
   ): Promise<EngineSession> {
     const session = await super.loadSession(sessionId, cwd);
+    if (session.replayEvents.length > 0) {
+      const sanitized = sanitizeOpenClawReplayEvents(session.replayEvents);
+      session.replayEvents.splice(0, session.replayEvents.length, ...sanitized);
+    }
     await this.attachNativeModels(session);
     return session;
+  }
+
+  override async listSessions(
+    options?: EngineSessionListOptions,
+  ): Promise<EngineSessionSummary[]> {
+    const sessions = await super.listSessions(options);
+    const byId = new Map<string, EngineSessionSummary>();
+    for (const session of sessions) {
+      const normalizedId =
+        extractOpenClawSessionIdentity(session.sessionId) ?? session.sessionId;
+      if (normalizedId !== session.sessionId) {
+        this.sessionKeyById.set(normalizedId, session.sessionId);
+      }
+      const cleanedTitle = sanitizeOpenClawSessionTitle(
+        session.title,
+        session.sessionId,
+      );
+      const normalized: EngineSessionSummary = {
+        ...session,
+        sessionId: normalizedId,
+      };
+      if (cleanedTitle !== undefined) {
+        normalized.title = cleanedTitle;
+      } else {
+        delete normalized.title;
+      }
+      const existing = byId.get(normalizedId);
+      if (!existing || (!existing.title && normalized.title)) {
+        byId.set(normalizedId, normalized);
+      }
+    }
+    return [...byId.values()];
   }
 
   private async attachNativeModels(session: EngineSession): Promise<void> {
@@ -80,7 +134,7 @@ export class EngineOpenClaw extends AcpEngine {
     session.setModel = async (modelId: string) => {
       await this.openClawNative.setSessionModel(
         this.nativeContext(),
-        session.id,
+        this.sessionKeyById.get(session.id) ?? session.id,
         modelId,
       );
       session.currentModelId = modelId;

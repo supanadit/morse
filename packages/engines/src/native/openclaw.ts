@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import type { EngineModelOption } from '@morse/core';
+import type { EngineEvent, EngineModelOption } from '@morse/core';
 import type { EngineTuiAction } from '@morse/protocol';
 import { execCliFile } from '../transport/spawn-cli.js';
 import {
@@ -83,6 +83,11 @@ export function parseOpenClawModelsOutput(
   };
 }
 
+const OPENCLAW_ACP_BRIDGE_KEY_RE = /^(?:agent:[^:\s]+:)?acp-bridge:(.+)$/i;
+const OPENCLAW_CWD_PREFIX_RE =
+  /^\[Working directory:[^\]]*\](?:(?:\r?\n){1,2}|[ \t]*$)/i;
+const OPENCLAW_CWD_TITLE_PREFIX_RE = /^\[Working directory:[^\]]*\]\s*/i;
+
 export function normalizeOpenClawSessionKey(sessionId: string): string {
   const trimmed = sessionId.trim();
   if (
@@ -93,6 +98,111 @@ export function normalizeOpenClawSessionKey(sessionId: string): string {
     return trimmed;
   }
   return `acp-bridge:${trimmed}`;
+}
+
+/**
+ * Normalizes OpenClaw ACP bridge session keys (`agent:<agent>:acp-bridge:<id>`
+ * and `acp-bridge:<id>`) to their bare session id so `session/new` UUIDs and
+ * `session/list` Gateway keys resolve to the same Morse session.
+ */
+export function extractOpenClawSessionIdentity(
+  sessionId: string,
+): string | undefined {
+  const trimmed = sessionId.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const match = OPENCLAW_ACP_BRIDGE_KEY_RE.exec(trimmed);
+  if (match?.[1]) {
+    const bare = match[1].trim();
+    return bare || undefined;
+  }
+  return trimmed;
+}
+
+/**
+ * Strips the leading `[Working directory: ...]` header that `openclaw acp`
+ * prepends to user prompts before forwarding to the Gateway.
+ */
+export function stripOpenClawWorkingDirPrefix(text: string): string {
+  return text.replace(OPENCLAW_CWD_PREFIX_RE, '');
+}
+
+/**
+ * Cleans OpenClaw session titles reported by `session/list`: drops fallback
+ * titles that merely echo the raw Gateway session key and strips any leading
+ * `[Working directory: ...]` prefix.
+ */
+export function sanitizeOpenClawSessionTitle(
+  title: string | undefined,
+  rawSessionId: string,
+): string | undefined {
+  const trimmed = title?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (
+    trimmed === rawSessionId.trim() ||
+    OPENCLAW_ACP_BRIDGE_KEY_RE.test(trimmed)
+  ) {
+    return undefined;
+  }
+  const stripped = trimmed.replace(OPENCLAW_CWD_TITLE_PREFIX_RE, '').trim();
+  return stripped || undefined;
+}
+
+/**
+ * Strips `openclaw acp`'s injected `[Working directory: ...]` prefix from the
+ * start of each replayed user turn in `session/load` replay events.
+ */
+export function sanitizeOpenClawReplayEvents(
+  events: readonly EngineEvent[],
+): EngineEvent[] {
+  let atUserTurnStart = true;
+  return events.map((event) => {
+    const payload = asObject(event.payload);
+    if (!payload) {
+      return event;
+    }
+    const kind = asString(payload['sessionUpdate']) ?? asString(payload['type']);
+    if (kind !== 'user_message_chunk') {
+      atUserTurnStart = true;
+      return event;
+    }
+    if (!atUserTurnStart) {
+      return event;
+    }
+
+    if (typeof payload['text'] === 'string') {
+      const cleaned = stripOpenClawWorkingDirPrefix(payload['text']);
+      atUserTurnStart = cleaned.length === 0;
+      if (cleaned === payload['text']) {
+        return event;
+      }
+      return {
+        ...event,
+        payload: { ...payload, text: cleaned },
+      };
+    }
+
+    const content = asObject(payload['content']);
+    if (content && typeof content['text'] === 'string') {
+      const cleaned = stripOpenClawWorkingDirPrefix(content['text']);
+      atUserTurnStart = cleaned.length === 0;
+      if (cleaned === content['text']) {
+        return event;
+      }
+      return {
+        ...event,
+        payload: {
+          ...payload,
+          content: { ...content, text: cleaned },
+        },
+      };
+    }
+
+    return event;
+  });
 }
 
 export function resolveOpenClawStateDir(

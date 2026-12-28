@@ -229,4 +229,26 @@ describe('parseUserMessage', () => {
     expect(parsed.pins[1]?.range).toBeUndefined();
     expect(parsed.pins[1]?.note).toBeUndefined();
   });
+
+  it('strips leading [Working directory: ...] prefixes injected by OpenClaw ACP', () => {
+    const parsed = parseUserMessage({
+      id: 'm4',
+      role: 'user',
+      text: '[Working directory: ~]\n\nDid you know i write morse ?',
+      createdAt: '2026-12-28T01:42:00.000Z',
+    });
+    expect(parsed.text).toBe('Did you know i write morse ?');
+    expect(
+      formatTurnPreview('[Working directory: ~]\n\nDid you know i write morse ?'),
+    ).toBe('Did you know i write morse ?');
+
+    const withAttachment = parseUserMessage({
+      id: 'm5',
+      role: 'user',
+      text: '[Working directory: ~/Workspaces/morse]\n\n<attached_file name="README.md" mime="text/plain" size="0" />',
+      createdAt: '2026-12-28T01:42:00.000Z',
+    });
+    expect(withAttachment.text).toBe('');
+    expect(withAttachment.files).toHaveLength(1);
+  });
 });
