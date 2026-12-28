@@ -132,6 +132,17 @@ export abstract class EngineNative {
   ): Promise<EngineCompactResult | void>;
 
   /**
+   * Reads the latest persisted compaction summary from engine-native storage
+   * when the transport's compaction command only reports status statistics
+   * (e.g. Hermes `/compress`).
+   */
+  readCompactionSummary?(
+    context: EngineNativeContext,
+    sessionId: string,
+    replyText?: string,
+  ): Promise<EngineCompactResult | undefined>;
+
+  /**
    * Performs native in-place message revert (e.g. OpenCode REST API).
    */
   revertSession?(

@@ -14,34 +14,35 @@ import {
   type MorseSessionRecord,
   type SessionStore,
 } from '@morse/core';
-import type {
-  CreateSessionRequest,
-  EditMessageRequest,
-  EditMessageResponse,
-  EnqueuePromptRequest,
-  FinalizedStepUpdate,
-  ForkMessageRequest,
-  ForkMessageResponse,
-  PrepareSwitchEngineRequest,
-  PrepareSwitchEngineResponse,
-  ReconcileSessionsResponse,
-  RenameSessionRequest,
-  ResolveInteractionRequest,
-  SendPromptRequest,
-  SessionActivity,
-  SessionDetail,
-  SessionMessage,
-  SessionMessageDelta,
-  SessionMessagesPage,
-  SessionQueueState,
-  SessionSummary,
-  SessionUsage,
-  SetSessionModeRequest,
-  SetSessionModelRequest,
-  SetSessionThinkingRequest,
-  SwitchEngineRequest,
-  SwitchEngineResponse,
-  TraceStepStatus,
+import {
+  resolveAcpCompactCommand,
+  type CreateSessionRequest,
+  type EditMessageRequest,
+  type EditMessageResponse,
+  type EnqueuePromptRequest,
+  type FinalizedStepUpdate,
+  type ForkMessageRequest,
+  type ForkMessageResponse,
+  type PrepareSwitchEngineRequest,
+  type PrepareSwitchEngineResponse,
+  type ReconcileSessionsResponse,
+  type RenameSessionRequest,
+  type ResolveInteractionRequest,
+  type SendPromptRequest,
+  type SessionActivity,
+  type SessionDetail,
+  type SessionMessage,
+  type SessionMessageDelta,
+  type SessionMessagesPage,
+  type SessionQueueState,
+  type SessionSummary,
+  type SessionUsage,
+  type SetSessionModeRequest,
+  type SetSessionModelRequest,
+  type SetSessionThinkingRequest,
+  type SwitchEngineRequest,
+  type SwitchEngineResponse,
+  type TraceStepStatus,
 } from '@morse/protocol';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -718,6 +719,7 @@ export class SessionsRuntime {
         if (managed.turnSeq !== myTurn) {
           return;
         }
+        const pendingAssistantId = managed.activeAssistantMessageId;
         managed.activeAssistantMessageId = undefined;
         managed.streaming = false;
         this.recordTurnSpeed(managed);
@@ -756,7 +758,18 @@ export class SessionsRuntime {
           }
         }
         managed.record.updatedAt = Date.now();
-        if (rawText.trimStart().startsWith('/compact')) {
+        const compactPromptName =
+          /^\/([\w.-]+)(?:\s|$)/.exec(rawText.trimStart())?.[1];
+        const engineCompactCommand = resolveAcpCompactCommand(
+          managed.record.engineRef.engine,
+          managed.engineSession?.commands ?? [],
+        );
+        if (
+          compactPromptName === 'compact' ||
+          (engineCompactCommand !== undefined &&
+            compactPromptName === engineCompactCommand)
+        ) {
+          let emittedCompaction = false;
           const local = await this.enginesService.readSessionHistory?.(
             managed.record.engineRef.engine,
             managed.record.engineRef.sessionId,
@@ -771,10 +784,44 @@ export class SessionsRuntime {
                   type: 'session/message',
                   data: compactMessageForWire(msg),
                 });
+                emittedCompaction = true;
               }
             }
             if (local.usage) {
               managed.usage = { ...managed.usage, ...local.usage };
+            }
+          }
+          if (!emittedCompaction && pendingAssistantId) {
+            const existing = managed.messages.find(
+              (m) => m.id === pendingAssistantId,
+            );
+            const resolved =
+              await engineSession.engine.readCompactionSummary?.(
+                managed.record.engineRef.sessionId,
+                existing?.text,
+              );
+            if (resolved && existing) {
+              const idx = managed.messages.findIndex(
+                (m) => m.id === pendingAssistantId,
+              );
+              if (idx !== -1) {
+                const compacted: SessionMessage = {
+                  id: existing.id,
+                  role: 'compaction',
+                  text: resolved.summary?.trim() || existing.text,
+                  engineId: managed.record.engineRef.engine,
+                  segmentIndex: computeActiveSegmentIndex(managed.record),
+                  ...(resolved.tokensBefore !== undefined
+                    ? { tokensBefore: resolved.tokensBefore }
+                    : {}),
+                  createdAt: existing.createdAt,
+                };
+                managed.messages[idx] = compacted;
+                managed.events$.next({
+                  type: 'session/message',
+                  data: compactMessageForWire(compacted),
+                });
+              }
             }
           }
         }

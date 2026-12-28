@@ -149,6 +149,14 @@ export abstract class BaseEngine extends Engine {
       this.compactSession = (sessionId, cwd, options) =>
         native.compactSession!(this.nativeContext(), sessionId, cwd, options);
     }
+    if (native.readCompactionSummary && !this.readCompactionSummary) {
+      this.readCompactionSummary = (sessionId, replyText) =>
+        native.readCompactionSummary!(
+          this.nativeContext(),
+          sessionId,
+          replyText,
+        );
+    }
     if (native.revertSession && !this.revertSession) {
       this.revertSession = (sessionId, messageId, cwd) =>
         native.revertSession!(

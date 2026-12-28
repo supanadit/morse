@@ -12,13 +12,14 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import type {
-  DiffViewMode,
-  EditorSelectionPayload,
-  EngineQuota,
-  EngineTuiAction,
-  HostSurface,
-  SessionMessage,
+import {
+  resolveAcpCompactCommand,
+  type DiffViewMode,
+  type EditorSelectionPayload,
+  type EngineQuota,
+  type EngineTuiAction,
+  type HostSurface,
+  type SessionMessage,
 } from '@morse/protocol';
 import { ChatComposer } from '@features/composer/components/chat-composer/chat-composer';
 import type {
@@ -1377,9 +1378,8 @@ export class App implements OnInit, OnDestroy {
       return;
     }
     const acpSupported =
-      active.engineId !== 'pi' &&
-      (active.engineId === 'opencode' ||
-        this.composerCommands().some((cmd) => cmd.name === 'compact'));
+      resolveAcpCompactCommand(active.engineId, this.composerCommands()) !==
+      undefined;
     const nativeSupported =
       this.activeEngineCapabilities()?.nativeCompact === true;
     const method: 'acp' | 'native' | 'relay' = acpSupported

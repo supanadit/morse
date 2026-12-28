@@ -1474,6 +1474,123 @@ describe('SessionsService', () => {
     expect(await coldService.listSessions()).toEqual([]);
   });
 
+  it('compacts Hermes through its ACP-native /compress alias instead of falling back to relay', async () => {
+    const prompts: string[] = [];
+
+    class HermesSession extends EngineSession {
+      constructor(id: string, cwd: string, engine: Engine) {
+        super(id, cwd, engine);
+        this.commands.push({
+          name: 'compress',
+          description: 'Compress conversation context',
+        });
+      }
+
+      async prompt(text: string): Promise<void> {
+        prompts.push(text);
+        this.emit({
+          type: 'session/update',
+          sessionId: this.id,
+          payload: {
+            sessionUpdate: 'agent_message_chunk',
+            text: 'Compressed: 105 → 102 messages\nApprox request size: ~66,157 → ~37,180 tokens',
+          },
+        });
+      }
+
+      async abort(): Promise<void> {}
+
+      async close(): Promise<void> {
+        this.clearListeners();
+      }
+    }
+
+    class HermesLikeEngine extends Engine {
+      readonly id = 'hermes';
+      readonly name = 'Hermes Agent';
+      readonly transport = 'acp';
+      readonly command = 'hermes';
+      readonly capabilities: EngineCapabilities = {
+        streaming: true,
+        modes: true,
+        models: true,
+        resume: true,
+        messageEdit: false,
+        messageFork: false,
+      };
+
+      private seq = 0;
+
+      async start(): Promise<void> {}
+      async stop(): Promise<void> {}
+
+      async createSession(options: EngineSessionOptions): Promise<EngineSession> {
+        return new HermesSession(`hermes-${++this.seq}`, options.cwd, this);
+      }
+
+      async loadSession(sessionId: string, cwd: string): Promise<EngineSession> {
+        return new HermesSession(sessionId, cwd, this);
+      }
+
+      async listSessions(): Promise<EngineSessionSummary[]> {
+        return [];
+      }
+
+      onEvent(): () => void {
+        return () => {};
+      }
+
+      override async readCompactionSummary(
+        _sessionId: string,
+        replyText?: string,
+      ) {
+        expect(replyText).toContain('Approx request size');
+        return {
+          summary: '## Goal\nVerify Hermes TLS',
+          tokensBefore: 66_157,
+        };
+      }
+    }
+
+    const engine = new HermesLikeEngine();
+    const store = new InMemorySessionStore();
+    const service = new SessionsService(
+      createFakeEnginesService(engine as unknown as FakeEngine),
+      store,
+    );
+
+    const created = await service.createSession({
+      engineId: 'hermes',
+      cwd: '/tmp/hermes-ws',
+    });
+    await service.sendPrompt(created.id, { text: 'Initial task' });
+    await new Promise((r) => setTimeout(r, 20));
+    prompts.length = 0;
+
+    await service.compactSession(created.id, 'keep API details');
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(prompts).toEqual(['/compress keep API details']);
+    const detail = await service.getSession(created.id);
+    expect(detail.engineId).toBe('hermes');
+    expect(detail.messages.some((m) => m.role === 'handoff')).toBe(false);
+    const compaction = detail.messages.at(-1);
+    expect(compaction?.role).toBe('compaction');
+    expect(compaction?.text).toBe('## Goal\nVerify Hermes TLS');
+    expect(compaction?.tokensBefore).toBe(66_157);
+
+    // Raw `/compress` prompts also become a compaction marker using the
+    // persisted summary instead of the stats feedback message.
+    await service.sendPrompt(created.id, { text: '/compress' });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(prompts.at(-1)).toBe('/compress');
+    const afterRaw = await service.getSession(created.id);
+    const rawCompaction = afterRaw.messages.at(-1);
+    expect(rawCompaction?.role).toBe('compaction');
+    expect(rawCompaction?.text).toBe('## Goal\nVerify Hermes TLS');
+    expect(rawCompaction?.tokensBefore).toBe(66_157);
+  });
+
   it('compacts via Tier 2 native non-ACP hook and falls back to Tier 3 same-engine fresh relay when native fails', async () => {
     const eventsLog: string[] = [];
     let sessionSeq = 0;

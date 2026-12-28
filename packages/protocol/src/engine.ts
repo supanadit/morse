@@ -43,6 +43,38 @@ export interface SlashCommandOption {
   inputHint?: string;
 }
 
+/**
+ * Engine-specific names for the ACP in-place context compaction command
+ * (Hermes calls it `/compress`; most agents call it `/compact`).
+ */
+const ACP_COMPACT_COMMAND_ALIASES: Readonly<Record<string, string>> = {
+  hermes: 'compress',
+};
+
+/**
+ * Resolves the slash command that performs in-place compaction for an engine
+ * given the slash commands it advertised over ACP. Returns `undefined` when
+ * the engine has no usable ACP compaction command.
+ */
+export function resolveAcpCompactCommand(
+  engineId: string,
+  commands: readonly Pick<SlashCommandOption, 'name'>[],
+): string | undefined {
+  if (engineId === 'pi') {
+    return undefined;
+  }
+  if (engineId === 'opencode') {
+    return 'compact';
+  }
+  const alias = ACP_COMPACT_COMMAND_ALIASES[engineId];
+  if (alias && commands.some((command) => command.name === alias)) {
+    return alias;
+  }
+  return commands.some((command) => command.name === 'compact')
+    ? 'compact'
+    : undefined;
+}
+
 export interface EngineModelsResponse {
   models: ModelOption[];
   currentModelId?: string;

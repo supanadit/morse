@@ -129,6 +129,16 @@ export abstract class Engine implements EngineDescriptor {
     options?: EngineCompactOptions,
   ): Promise<EngineCompactResult | void>;
 
+  /**
+   * Optional hook that resolves the latest persisted compaction summary and
+   * before-token count when the transport's compaction command only returns
+   * status feedback (e.g. Hermes `/compress`).
+   */
+  readCompactionSummary?(
+    sessionId: string,
+    replyText?: string,
+  ): Promise<EngineCompactResult | undefined>;
+
   deleteSession?(sessionId: string): Promise<void>;
 
   /**

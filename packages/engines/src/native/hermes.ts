@@ -1,22 +1,26 @@
-import { join } from 'node:path';
+import type { EngineCompactResult } from '@morse/core';
 import type { EngineTuiAction } from '@morse/protocol';
 import {
   EngineNative,
-  resolveHomeDir,
   resolveNativeCliCommand,
   type EngineConfigLocations,
   type EngineNativeContext,
 } from './adapter.js';
+import { readHermesCompactionSummary } from './hermes-compaction.js';
+import { resolveHermesHome } from './hermes-home.js';
 
-export function resolveHermesHome(
-  env: NodeJS.ProcessEnv = process.env,
-): string {
-  const custom = env['HERMES_HOME']?.trim();
-  return custom || join(resolveHomeDir(env), '.hermes');
-}
+export { resolveHermesHome };
 
 export class HermesNative extends EngineNative {
   readonly engineId = 'hermes';
+
+  override async readCompactionSummary(
+    context: EngineNativeContext,
+    sessionId: string,
+    replyText?: string,
+  ): Promise<EngineCompactResult | undefined> {
+    return readHermesCompactionSummary(sessionId, replyText, context.env);
+  }
 
   override resolveConfigDirs(
     env: NodeJS.ProcessEnv = process.env,

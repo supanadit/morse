@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Engine, EngineSession, MorseSessionRecord } from '@morse/core';
-import type {
-  SessionActivity,
-  SessionHandoffTier,
-  SessionMessage,
-  SessionUsage,
-  SwitchEngineRequest,
+import {
+  resolveAcpCompactCommand,
+  type SessionActivity,
+  type SessionHandoffTier,
+  type SessionMessage,
+  type SessionUsage,
+  type SwitchEngineRequest,
 } from '@morse/protocol';
 import type { EnginesRuntime } from '../engines/engines-runtime.js';
 import type { RuntimeEvent, RuntimeLogger } from '../errors.js';
@@ -58,7 +59,8 @@ export interface CompactionDeps {
 
 /**
  * 3-Tier Compaction Pipeline:
- * - Tier 1: ACP native `/compact` when the engine exposes it over ACP.
+ * - Tier 1: ACP native compaction (`/compact`, or an engine alias such as
+ *   Hermes `/compress`) when the engine exposes it over ACP.
  * - Tier 2: Engine-native non-ACP CLI hook (`engine.compactSession`) after
  *   detaching the live ACP session to avoid file locks / stale state.
  * - Tier 3: Universal Morse same-engine fresh session relay (summarizes
@@ -80,22 +82,30 @@ export async function runTieredCompactionPipeline(
     managed.engineSession && managed.engineSession.commands.length > 0
       ? managed.engineSession.commands
       : (deps.enginesService.getCachedCommands?.(engineId) ?? []);
-  const acpSupportsCompact =
-    engineId !== 'pi' &&
-    (engineId === 'opencode' ||
-      activeCommands.some((cmd) => cmd.name === 'compact'));
+  const acpCompactCommand = resolveAcpCompactCommand(engineId, activeCommands);
 
   let lastFailureReason: string | undefined;
 
-  // Tier 1: ACP native `/compact`
-  if (acpSupportsCompact) {
+  // Tier 1: ACP native `/compact` (or engine alias such as Hermes `/compress`)
+  if (acpCompactCommand) {
     try {
       const engineSession = await deps.ensureLiveEngineSession(managed);
       if (managed.turnSeq !== myTurn) return;
-      const promptText = trimmed ? `/compact ${trimmed}` : '/compact';
+      const promptText = trimmed
+        ? `/${acpCompactCommand} ${trimmed}`
+        : `/${acpCompactCommand}`;
       await engineSession.prompt(promptText);
       if (managed.turnSeq !== myTurn) return;
+      const resolved = await engine.readCompactionSummary?.(
+        managed.record.engineRef.sessionId,
+        activeAssistantText(managed),
+      );
+      if (managed.turnSeq !== myTurn) return;
       await finalizeInPlaceCompaction(deps, managed, {
+        ...(resolved?.summary ? { summary: resolved.summary } : {}),
+        ...(resolved?.tokensBefore !== undefined
+          ? { tokensBefore: resolved.tokensBefore }
+          : {}),
         fallbackText: `Context compacted via ACP (${engine.name}).`,
       });
       return;
@@ -236,6 +246,14 @@ export async function runTieredCompactionPipeline(
   });
 }
 
+function activeAssistantText(
+  managed: CompactionSessionState,
+): string | undefined {
+  const id = managed.activeAssistantMessageId;
+  if (!id) return undefined;
+  return managed.messages.find((m) => m.id === id)?.text;
+}
+
 async function finalizeInPlaceCompaction(
   deps: CompactionDeps,
   managed: CompactionSessionState,
@@ -283,12 +301,16 @@ async function finalizeInPlaceCompaction(
     if (idx !== -1) {
       const existing = managed.messages[idx];
       if (existing) {
+        const resolvedSummary = nativeResult?.summary?.trim();
         const compacted: SessionMessage = {
           id: existing.id,
           role: 'compaction',
-          text: existing.text,
+          text: resolvedSummary || existing.text,
           engineId,
           segmentIndex: activeSegIdx,
+          ...(nativeResult?.tokensBefore !== undefined
+            ? { tokensBefore: nativeResult.tokensBefore }
+            : {}),
           createdAt: existing.createdAt,
         };
         managed.messages[idx] = compacted;
