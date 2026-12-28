@@ -154,4 +154,141 @@ describe('renderMarkdown', () => {
     );
     expect(svgHtml).toContain('data-diagram-kind="svg"');
   });
+
+  it('renders <details> and <summary> blocks with nested markdown content', () => {
+    const md = [
+      'Intro paragraph.',
+      '<details>',
+      '<summary>Verification notes</summary>',
+      '- Repo metadata via GitHub API (`fork: false`).',
+      '- Inferred, not documented.',
+      '</details>',
+    ].join('\n');
+
+    const html = renderMarkdown(md);
+    expect(html).toContain('<p class="md-p">Intro paragraph.</p>');
+    expect(html).toContain('<details class="md-details">');
+    expect(html).not.toContain('<details class="md-details" open>');
+    expect(html).toContain(
+      '<summary class="md-details-summary">Verification notes</summary>',
+    );
+    expect(html).toContain('<div class="md-details-body">');
+    expect(html).toContain('<ul class="md-list">');
+    expect(html).toContain('<code class="md-inline-code">fork: false</code>');
+    expect(html).not.toContain('&lt;details&gt;');
+    expect(html).not.toContain('&lt;/details&gt;');
+  });
+
+  it('supports <details open>, inline markdown in <summary>, single-line, and fallback summary', () => {
+    const opened = renderMarkdown(
+      '<details open>\n<summary>Check `app.ts` **now**</summary>\nBody line\n</details>',
+    );
+    expect(opened).toContain('<details class="md-details" open>');
+    expect(opened).toContain(
+      '<summary class="md-details-summary">Check <code class="md-inline-code">app.ts</code> <strong>now</strong></summary>',
+    );
+    expect(opened).toContain('<p class="md-p">Body line</p>');
+
+    const singleLine = renderMarkdown(
+      '<details><summary>Quick note</summary>Some **bold** text</details>',
+    );
+    expect(singleLine).toContain(
+      '<details class="md-details"><summary class="md-details-summary">Quick note</summary><div class="md-details-body"><p class="md-p">Some <strong>bold</strong> text</p></div></details>',
+    );
+
+    const noSummary = renderMarkdown('<details>\nOnly body\n</details>');
+    expect(noSummary).toContain(
+      '<summary class="md-details-summary">Details</summary>',
+    );
+    expect(noSummary).toContain('<p class="md-p">Only body</p>');
+  });
+
+  it('handles nested <details>, fenced code blocks, and inline code mentioning </details>', () => {
+    const md = [
+      '<details>',
+      '<summary>Outer</summary>',
+      'Inline mention of `</details>` stays safe.',
+      '',
+      '```html',
+      '<details><summary>Code sample</summary></details>',
+      '```',
+      '',
+      '<details>',
+      '<summary>Inner</summary>',
+      'Inner content',
+      '</details>',
+      '</details>',
+    ].join('\n');
+
+    const html = renderMarkdown(md);
+    expect(html.match(/<details class="md-details">/g)?.length).toBe(2);
+    expect(html).toContain(
+      '<summary class="md-details-summary">Outer</summary>',
+    );
+    expect(html).toContain(
+      '<summary class="md-details-summary">Inner</summary>',
+    );
+    expect(html).toContain('<p class="md-p">Inner content</p>');
+    expect(html).toContain('<code class="md-inline-code">&lt;/details&gt;</code>');
+    expect(html).toContain('class="md-code-block"');
+  });
+
+  it('sanitizes unsafe attributes on <details>/<summary> and ignores unclosed or prose tags', () => {
+    const xss = renderMarkdown(
+      '<details open ontoggle="alert(1)"><summary onclick="alert(2)">Safe</summary>\nContent\n</details>',
+    );
+    expect(xss).toContain('<details class="md-details" open>');
+    expect(xss).toContain('<summary class="md-details-summary">Safe</summary>');
+    expect(xss).not.toContain('ontoggle');
+    expect(xss).not.toContain('onclick');
+    expect(xss).not.toContain('alert(');
+
+    const unclosed = renderMarkdown('<details>\n<summary>Unclosed</summary>\nBody');
+    expect(unclosed).toContain('&lt;details&gt;');
+
+    const prose = renderMarkdown('<details> is an HTML disclosure element.');
+    expect(prose).toBe(
+      '<p class="md-p">&lt;details&gt; is an HTML disclosure element.</p>',
+    );
+  });
+
+  it('does not close outer <details> early when same line contains a complete nested <details>', () => {
+    const md = [
+      '<details>',
+      '<summary>Outer</summary><details><summary>Inner</summary>x</details>',
+      'After inner',
+      '</details>',
+    ].join('\n');
+
+    const html = renderMarkdown(md);
+    expect(html.match(/<details class="md-details">/g)?.length).toBe(2);
+    expect(html).toContain('After inner');
+  });
+
+  it('renders trailing text appended directly after </details> on the same line', () => {
+    const md = [
+      '<details>',
+      '<summary>Verification notes</summary>',
+      '- Live port state from `ss -ltnp`.',
+      '</details>💾 Learned: created `agent-tool-overlap-review`.',
+    ].join('\n');
+
+    const html = renderMarkdown(md);
+    expect(html).toContain('<details class="md-details">');
+    expect(html).toContain(
+      '<summary class="md-details-summary">Verification notes</summary>',
+    );
+    expect(html).toContain('<ul class="md-list">');
+    expect(html).toContain(
+      '</details><p class="md-p">💾 Learned: created <code class="md-inline-code">agent-tool-overlap-review</code>.</p>',
+    );
+    expect(html).not.toContain('&lt;/details&gt;');
+
+    const sameLineTrailing = renderMarkdown(
+      '<details><summary>A</summary>Body</details>Trailing **note**',
+    );
+    expect(sameLineTrailing).toContain(
+      '</details><p class="md-p">Trailing <strong>note</strong></p>',
+    );
+  });
 });

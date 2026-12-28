@@ -449,6 +449,80 @@ body {
   color: var(--text-secondary);
 }
 
+.md-details {
+  margin: 8px 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--surface-elevated);
+  overflow: hidden;
+}
+
+.md-details-summary {
+  position: relative;
+  display: block;
+  padding: 6px 10px 6px 24px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.md-details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.md-details-summary::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  top: 14px;
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid var(--text-muted);
+  border-bottom: 1.5px solid var(--text-muted);
+  transform: translateY(-50%) rotate(-45deg);
+  transition: transform 140ms ease, border-color 120ms ease;
+}
+
+.md-details[open] > .md-details-summary::before {
+  transform: translateY(-65%) rotate(45deg);
+}
+
+.md-details-summary:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.md-details-summary:hover::before {
+  border-color: var(--text-secondary);
+}
+
+.md-details-summary:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1.5px;
+}
+
+.md-details[open] > .md-details-summary {
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.md-details-body {
+  padding: 8px 12px;
+}
+
+.md-details-body > :first-child {
+  margin-top: 0;
+}
+
+.md-details-body > :last-child {
+  margin-bottom: 0;
+}
+
 .md-hr {
   border: none;
   border-top: 1px solid var(--border-subtle);

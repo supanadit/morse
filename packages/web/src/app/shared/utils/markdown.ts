@@ -70,6 +70,14 @@ function renderMarkdownUncached(source: string): string {
       continue;
     }
 
+    // Collapsible <details> / <summary> block
+    const details = tryParseDetailsBlock(lines, i);
+    if (details) {
+      out.push(details.html);
+      i = details.nextIndex;
+      continue;
+    }
+
     // Blank line
     if (line.trim() === '') {
       i += 1;
@@ -191,6 +199,7 @@ function renderMarkdownUncached(source: string): string {
       i < lines.length &&
       lines[i]!.trim() !== '' &&
       !parseFenceOpen(lines[i]!) &&
+      !(paraLines.length > 0 && parseDetailsOpen(lines[i]!)) &&
       !/^(#{1,4})\s+/.test(lines[i]!) &&
       !/^\s*[-*+]\s+/.test(lines[i]!) &&
       !/^\s*\d+\.\s+/.test(lines[i]!) &&
@@ -470,6 +479,213 @@ function getDiagramKind(lang: string): 'mermaid' | 'svg' | undefined {
     return 'svg';
   }
   return undefined;
+}
+
+interface DetailsOpen {
+  isOpen: boolean;
+  rest: string;
+}
+
+function parseDetailsOpen(line: string): DetailsOpen | null {
+  const match = /^[ \t]*<details(?:\s+([^>]*))?>[ \t]*(.*)$/i.exec(line);
+  if (!match) {
+    return null;
+  }
+  const attrs = match[1] ?? '';
+  const rest = match[2] ?? '';
+  // Only match standalone <details>, <details><summary>..., or <details></details>
+  // so prose starting with "<details> is..." stays a normal paragraph.
+  if (
+    rest !== '' &&
+    !/^<summary(?:\s|>)/i.test(rest) &&
+    !/^<\/details[ \t]*>/i.test(rest)
+  ) {
+    return null;
+  }
+  const isOpen =
+    /(?:^|\s)open(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?(?=\s|$)/i.test(attrs);
+  return { isOpen, rest };
+}
+
+interface DetailsTagToken {
+  kind: 'open' | 'close';
+  start: number;
+  end: number;
+}
+
+function scanDetailsTagsInLine(line: string): DetailsTagToken[] {
+  const tokens: DetailsTagToken[] = [];
+  let i = 0;
+  while (i < line.length) {
+    // Skip CommonMark inline code spans so `<details>` / `</details>` in backticks are ignored.
+    if (line[i] === '`') {
+      let openEnd = i;
+      while (openEnd < line.length && line[openEnd] === '`') {
+        openEnd += 1;
+      }
+      const tickCount = openEnd - i;
+      let closeStart = -1;
+      let j = openEnd;
+      while (j < line.length) {
+        if (line[j] !== '`') {
+          j += 1;
+          continue;
+        }
+        let runEnd = j;
+        while (runEnd < line.length && line[runEnd] === '`') {
+          runEnd += 1;
+        }
+        if (runEnd - j === tickCount) {
+          closeStart = j;
+          break;
+        }
+        j = runEnd;
+      }
+      i = closeStart === -1 ? openEnd : closeStart + tickCount;
+      continue;
+    }
+
+    if (line[i] === '<') {
+      const slice = line.slice(i);
+      const closeMatch = /^<\/details[ \t]*>/i.exec(slice);
+      if (closeMatch) {
+        tokens.push({
+          kind: 'close',
+          start: i,
+          end: i + closeMatch[0].length,
+        });
+        i += closeMatch[0].length;
+        continue;
+      }
+      const openMatch = /^<details(?:\s+[^>]*)?>/i.exec(slice);
+      if (openMatch) {
+        const after = line.slice(i + openMatch[0].length);
+        if (
+          after.trim() === '' ||
+          /^\s*<(?:summary|\/details)(?:\s|>)/i.test(after)
+        ) {
+          tokens.push({
+            kind: 'open',
+            start: i,
+            end: i + openMatch[0].length,
+          });
+        }
+        i += openMatch[0].length;
+        continue;
+      }
+    }
+
+    i += 1;
+  }
+  return tokens;
+}
+
+function tryParseDetailsBlock(
+  lines: string[],
+  startIndex: number,
+): { html: string; nextIndex: number } | null {
+  const open = parseDetailsOpen(lines[startIndex]!);
+  if (!open) {
+    return null;
+  }
+
+  let depth = 1;
+  let innerSource: string | null = null;
+  let nextIndex = startIndex + 1;
+
+  if (open.rest !== '') {
+    for (const token of scanDetailsTagsInLine(open.rest)) {
+      depth += token.kind === 'open' ? 1 : -1;
+      if (depth === 0) {
+        innerSource = open.rest.slice(0, token.start);
+        const trailing = open.rest.slice(token.end).trimStart();
+        if (trailing.length > 0) {
+          lines[startIndex] = trailing;
+          nextIndex = startIndex;
+        }
+        break;
+      }
+    }
+  }
+
+  if (innerSource === null) {
+    const innerLines: string[] = open.rest !== '' ? [open.rest] : [];
+    let activeFence: FenceOpen | null = null;
+    let closeIndex = -1;
+
+    for (let j = startIndex + 1; j < lines.length; j += 1) {
+      const line = lines[j]!;
+      if (activeFence) {
+        if (isFenceClose(line, activeFence)) {
+          activeFence = null;
+        }
+        innerLines.push(line);
+        continue;
+      }
+      const fence = parseFenceOpen(line);
+      if (fence) {
+        activeFence = fence;
+        innerLines.push(line);
+        continue;
+      }
+
+      let closed = false;
+      for (const token of scanDetailsTagsInLine(line)) {
+        depth += token.kind === 'open' ? 1 : -1;
+        if (depth === 0) {
+          const before = line.slice(0, token.start);
+          if (before.length > 0) {
+            innerLines.push(before);
+          }
+          const trailing = line.slice(token.end).trimStart();
+          if (trailing.length > 0) {
+            lines[j] = trailing;
+            nextIndex = j;
+          } else {
+            nextIndex = j + 1;
+          }
+          closeIndex = j;
+          closed = true;
+          break;
+        }
+      }
+      if (closed) {
+        break;
+      }
+
+      innerLines.push(line);
+    }
+
+    if (closeIndex === -1) {
+      return null;
+    }
+    innerSource = innerLines.join('\n');
+  }
+
+  let summaryText = 'Details';
+  let bodySource = innerSource;
+  const summaryMatch =
+    /^\s*<summary(?:\s[^>]*)?>([\s\S]*?)<\/summary>[ \t]*\n?/i.exec(
+      innerSource,
+    );
+  if (summaryMatch) {
+    const extracted = summaryMatch[1]!.trim().replace(/\s*\n\s*/g, ' ');
+    if (extracted) {
+      summaryText = extracted;
+    }
+    bodySource = innerSource.slice(summaryMatch[0].length);
+  }
+
+  const openAttr = open.isOpen ? ' open' : '';
+  const summaryHtml = renderInline(summaryText);
+  const bodyHtml = bodySource.trim() ? renderMarkdownUncached(bodySource) : '';
+  const bodySection = bodyHtml
+    ? `<div class="md-details-body">${bodyHtml}</div>`
+    : '';
+  return {
+    html: `<details class="md-details"${openAttr}><summary class="md-details-summary">${summaryHtml}</summary>${bodySection}</details>`,
+    nextIndex,
+  };
 }
 
 function escapeHtml(value: string): string {
