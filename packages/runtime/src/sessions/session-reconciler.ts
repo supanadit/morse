@@ -11,6 +11,7 @@ import type {
   ReconcileEngineSummary,
   ReconcileSessionsResponse,
   SessionActivity,
+  SessionBackgroundTask,
   SessionMessage,
   SessionUsage,
 } from '@morse/protocol';
@@ -19,7 +20,9 @@ import type { EventChannel, RuntimeEvent, RuntimeLogger } from '../errors.js';
 import type { SessionAttachmentStore } from './session-attachment-store.js';
 import {
   applyDiskHistorySnapshot,
-  hasActiveSegmentChanged,
+  diffActiveSegmentUpdate,
+  hasBackgroundTasksChanged,
+  hasDiskUsageChanged,
 } from './session-disk-sync.js';
 import { registerSegmentContinuation } from './session-engine-switch.js';
 import {
@@ -29,6 +32,10 @@ import {
 import { decorateSegmentMessages } from './session-handoff.js';
 import { computeActiveSegmentIndex } from './session-projection.js';
 import type { SessionQueueManager } from './session-queue-manager.js';
+import {
+  isAcpExternalActive,
+  type ExternalStreamSource,
+} from './session-stream-handler.js';
 
 export interface ReconcileSessionState {
   record: MorseSessionRecord;
@@ -40,6 +47,11 @@ export interface ReconcileSessionState {
   events$: EventChannel<RuntimeEvent>;
   streaming: boolean;
   externalStreaming?: boolean;
+  externalSource?: ExternalStreamSource;
+  lastExternalEventAt?: number;
+  backgroundActive?: boolean;
+  activeSubagents?: number;
+  backgroundTasks?: SessionBackgroundTask[];
   diskSyncInFlight?: boolean;
   currentModelId?: string;
   currentModeId?: string;
@@ -183,8 +195,9 @@ export async function refreshHotSessionFromDisk(
     'enginesService' | 'attachments' | 'store' | 'syncRecordMessageCounts'
   >,
   managed: ReconcileSessionState,
+  options?: { onlyAppends?: boolean },
 ): Promise<void> {
-  if (managed.streaming) {
+  if (managed.streaming || isAcpExternalActive(managed)) {
     return;
   }
   const local = await deps.enginesService.readSessionHistory?.(
@@ -201,23 +214,48 @@ export async function refreshHotSessionFromDisk(
     activeIdx,
     managed.record.engineRef.engine,
   );
+  managed.backgroundActive = local.backgroundActive ? true : undefined;
+  managed.activeSubagents =
+    local.activeSubagents !== undefined && local.activeSubagents > 0
+      ? local.activeSubagents
+      : undefined;
+  managed.backgroundTasks =
+    local.backgroundTasks && local.backgroundTasks.length > 0
+      ? local.backgroundTasks.map((t) => ({ ...t }))
+      : undefined;
   if (nextActiveMessages.length === 0) {
     managed.externalStreaming = Boolean(local.streaming);
+    managed.externalSource = local.streaming ? 'disk' : undefined;
     return;
   }
   managed.externalStreaming = Boolean(local.streaming);
-  if (
-    !hasActiveSegmentChanged(
-      managed.messages,
-      managed.activeSegmentStartIndex,
-      nextActiveMessages,
-    )
-  ) {
+  managed.externalSource = local.streaming ? 'disk' : undefined;
+  const diff = diffActiveSegmentUpdate(
+    managed.messages,
+    managed.activeSegmentStartIndex,
+    nextActiveMessages,
+  );
+  if (diff.kind === 'none') {
+    if (local.usage) {
+      managed.usage = { ...(managed.usage ?? {}), ...local.usage };
+    }
+    return;
+  }
+  if (options?.onlyAppends && diff.kind !== 'append') {
     return;
   }
 
   applyDiskHistorySnapshot(managed, local, nextActiveMessages);
   await deps.attachments.hydrate(managed.record.id, managed.messages);
+
+  if (options?.onlyAppends && diff.kind === 'append') {
+    for (const appended of diff.messages) {
+      managed.events$.next({
+        type: 'session/message',
+        data: compactMessageForWire(appended),
+      });
+    }
+  }
 
   const prevCount = managed.record.messageCount;
   deps.syncRecordMessageCounts(managed);
@@ -226,9 +264,20 @@ export async function refreshHotSessionFromDisk(
   }
 }
 
+export interface SyncHotSessionOptions {
+  /**
+   * When true, reconciles against disk even if the session was previously
+   * receiving unsolicited ACP events (used when the ACP quiescence timer fires).
+   */
+  allowDuringAcpSettle?: boolean;
+}
+
 /**
  * Polls disk history for a watched hot session, emitting live activity,
  * message, usage, and turn/done events when external CLI activity changes.
+ *
+ * Returns `true` when local disk history was read, or `false` when unavailable
+ * or skipped.
  */
 export async function syncHotSessionFromDisk(
   deps: Pick<
@@ -245,13 +294,17 @@ export async function syncHotSessionFromDisk(
     | 'emitSessionUpsert'
   >,
   managed: ReconcileSessionState,
-): Promise<void> {
+  options?: SyncHotSessionOptions,
+): Promise<boolean> {
   if (
     managed.streaming ||
     managed.diskSyncInFlight ||
     deps.isShuttingDown()
   ) {
-    return;
+    return false;
+  }
+  if (!options?.allowDuringAcpSettle && isAcpExternalActive(managed)) {
+    return false;
   }
   managed.diskSyncInFlight = true;
   try {
@@ -261,12 +314,23 @@ export async function syncHotSessionFromDisk(
       { file: managed.record.engineRef.file, cwd: managed.record.cwd },
     );
     if (!local) {
-      return;
+      return false;
     }
 
     const id = managed.record.id;
     const prevExternal = Boolean(managed.externalStreaming);
     const nextExternal = Boolean(local.streaming);
+    const prevBackground = Boolean(managed.backgroundActive);
+    const nextBackground = Boolean(local.backgroundActive);
+    const prevSubagents = managed.activeSubagents;
+    const nextSubagents =
+      local.activeSubagents !== undefined && local.activeSubagents > 0
+        ? local.activeSubagents
+        : undefined;
+    const nextTasks =
+      local.backgroundTasks && local.backgroundTasks.length > 0
+        ? local.backgroundTasks.map((t) => ({ ...t }))
+        : undefined;
 
     const activeIdx = computeActiveSegmentIndex(managed.record);
     const nextActiveMessages = decorateSegmentMessages(
@@ -274,43 +338,66 @@ export async function syncHotSessionFromDisk(
       activeIdx,
       managed.record.engineRef.engine,
     );
-    const activePrevLen =
-      managed.messages.length - managed.activeSegmentStartIndex;
-    const prevLast = activePrevLen > 0 ? managed.messages.at(-1) : undefined;
     const nextLast = nextActiveMessages.at(-1);
-    const messagesChanged =
-      nextActiveMessages.length > 0 &&
-      hasActiveSegmentChanged(
-        managed.messages,
-        managed.activeSegmentStartIndex,
-        nextActiveMessages,
-      );
+    const diff =
+      nextActiveMessages.length > 0
+        ? diffActiveSegmentUpdate(
+            managed.messages,
+            managed.activeSegmentStartIndex,
+            nextActiveMessages,
+          )
+        : ({ kind: 'none' } as const);
+    const messagesChanged = diff.kind !== 'none';
+    const backgroundChanged =
+      prevBackground !== nextBackground ||
+      prevSubagents !== nextSubagents ||
+      hasBackgroundTasksChanged(managed.backgroundTasks, nextTasks);
+    const usageChanged = hasDiskUsageChanged(managed.usage, local.usage);
 
-    if (!messagesChanged && prevExternal === nextExternal) {
-      return;
+    if (
+      !messagesChanged &&
+      prevExternal === nextExternal &&
+      !backgroundChanged &&
+      !usageChanged
+    ) {
+      if (nextExternal && options?.allowDuringAcpSettle) {
+        managed.externalSource = 'disk';
+      }
+      return true;
     }
+
+    managed.backgroundActive = nextBackground ? true : undefined;
+    managed.activeSubagents = nextSubagents;
+    managed.backgroundTasks = nextTasks;
 
     if (nextExternal && !prevExternal) {
       managed.externalStreaming = true;
+      managed.externalSource = 'disk';
       deps.emitSessionUpsert(managed);
       deps.emitActivity(managed, deriveExternalActivity(id, nextLast));
+    } else if (nextExternal && prevExternal && options?.allowDuringAcpSettle) {
+      managed.externalSource = 'disk';
     }
 
     if (messagesChanged) {
-      const sameLastId =
-        activePrevLen === nextActiveMessages.length &&
-        prevLast?.id === nextLast?.id;
       applyDiskHistorySnapshot(managed, local, nextActiveMessages);
       await deps.attachments.hydrate(managed.record.id, managed.messages);
       managed.record.updatedAt = Date.now();
       deps.syncRecordMessageCounts(managed);
       await deps.store.write(managed.record);
 
-      if (sameLastId && nextLast) {
+      if (diff.kind === 'update_last') {
         managed.events$.next({
           type: 'session/message',
-          data: compactMessageForWire(nextLast),
+          data: compactMessageForWire(diff.message),
         });
+      } else if (diff.kind === 'append') {
+        for (const appended of diff.messages) {
+          managed.events$.next({
+            type: 'session/message',
+            data: compactMessageForWire(appended),
+          });
+        }
       } else {
         managed.events$.next({
           type: 'session/sync',
@@ -322,10 +409,42 @@ export async function syncHotSessionFromDisk(
         deps.emitActivity(managed, deriveExternalActivity(id, nextLast));
       }
       deps.emitSessionUpsert(managed);
+
+      // If an entire autonomous wake turn completed between two polls (never
+      // observed as streaming=true), emit turn/done only when real assistant
+      // output arrived — never for silent system/delivery-mirror notices.
+      if (
+        !prevExternal &&
+        !nextExternal &&
+        diff.kind === 'append' &&
+        diff.messages.some((m) => m.role === 'assistant')
+      ) {
+        managed.events$.next({
+          type: 'turn/done',
+          data: { sessionId: id },
+        });
+        deps.globalEvents$.next({
+          type: 'turn/done',
+          data: { sessionId: id },
+        });
+        if (!deps.queueManager.peekRaw(id)?.paused) {
+          void deps.queueManager.drain(id);
+        }
+      }
+    } else {
+      if (usageChanged && local.usage) {
+        managed.usage = { ...(managed.usage ?? {}), ...local.usage };
+        deps.emitUsage(managed);
+      }
+      if (backgroundChanged) {
+        deps.emitSessionUpsert(managed);
+      }
     }
 
     if (!nextExternal && prevExternal) {
       managed.externalStreaming = false;
+      managed.externalSource = undefined;
+      managed.lastExternalEventAt = undefined;
       deps.emitActivity(managed, { sessionId: id, status: 'idle' });
       deps.emitSessionUpsert(managed);
       managed.events$.next({
@@ -340,6 +459,8 @@ export async function syncHotSessionFromDisk(
         void deps.queueManager.drain(id);
       }
     }
+
+    return true;
   } finally {
     managed.diskSyncInFlight = false;
   }
@@ -389,6 +510,16 @@ export async function resumeColdSession(
     managed.currentThinkingLevel = local.currentThinkingLevel;
     managed.usage = local.usage;
     managed.externalStreaming = Boolean(local.streaming);
+    managed.externalSource = local.streaming ? 'disk' : undefined;
+    managed.backgroundActive = local.backgroundActive ? true : undefined;
+    managed.activeSubagents =
+      local.activeSubagents !== undefined && local.activeSubagents > 0
+        ? local.activeSubagents
+        : undefined;
+    managed.backgroundTasks =
+      local.backgroundTasks && local.backgroundTasks.length > 0
+        ? local.backgroundTasks.map((t) => ({ ...t }))
+        : undefined;
     return managed;
   }
 

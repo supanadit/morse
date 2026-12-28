@@ -1,13 +1,18 @@
 import {
   appendAssistantStepSegment,
   appendAssistantTextSegment,
+  deriveSessionId,
   type EngineReadHistoryOptions,
   type EngineSessionHistory,
   type EngineSessionListOptions,
   type EngineSessionSummary,
 } from '@morse/core';
-import type { SessionMessage, SessionTraceStep } from '@morse/protocol';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import type {
+  SessionBackgroundTask,
+  SessionMessage,
+  SessionTraceStep,
+} from '@morse/protocol';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { resolveHomeDir } from './adapter.js';
 import { JsonlSummaryCache, readJsonlHead } from './jsonl-head.js';
@@ -20,6 +25,7 @@ import {
 const codexSummaryCache = new JsonlSummaryCache<EngineSessionSummary | undefined>();
 
 const MAX_TOOL_OUTPUT_CHARS = 16_000;
+const CODEX_ACTIVE_TOOL_WINDOW_MS = 10 * 60_000;
 const ROLLOUT_UUID_RE =
   /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 const SYSTEM_USER_PREFIXES = [
@@ -112,8 +118,10 @@ export function readCodexSessionHistory(
   }
 
   let raw: string;
+  let mtimeMs = 0;
   try {
     raw = readFileSync(filePath, 'utf8');
+    mtimeMs = statSync(filePath).mtimeMs;
   } catch {
     return undefined;
   }
@@ -123,6 +131,9 @@ export function readCodexSessionHistory(
   let currentModelId: string | undefined;
   let currentThinkingLevel: string | undefined;
   const toolStepByCallId = new Map<string, SessionTraceStep>();
+  const unmatchedCallIds = new Set<string>();
+  const bgTasksByKey = new Map<string, SessionBackgroundTask>();
+  const spawnCallToKey = new Map<string, string>();
   let totalInput = 0;
   let totalOutput = 0;
   let totalCacheRead = 0;
@@ -237,6 +248,43 @@ export function readCodexSessionHistory(
       if (!text) continue;
 
       if (role === 'user') {
+        const subagentNotice = parseCodexSubagentNotification(text);
+        if (subagentNotice) {
+          const target =
+            (subagentNotice.agentId
+              ? bgTasksByKey.get(subagentNotice.agentId)
+              : undefined) ??
+            (subagentNotice.agentName
+              ? [...bgTasksByKey.values()].find(
+                  (t) =>
+                    t.status === 'running' &&
+                    t.title.toLowerCase() ===
+                      subagentNotice.agentName!.toLowerCase(),
+                )
+              : undefined) ??
+            [...bgTasksByKey.values()].find((t) => t.status === 'running');
+          if (target) {
+            const st = subagentNotice.status?.toLowerCase() ?? '';
+            target.status =
+              st === 'failed' || st === 'errored' || st === 'error'
+                ? 'failed'
+                : st === 'killed' || st === 'cancelled'
+                  ? 'killed'
+                  : 'completed';
+            target.completedAt = timestamp;
+            target.currentActivity = undefined;
+          }
+          sawResponseItemMessages = true;
+          currentAssistant = undefined;
+          messages.push({
+            id: `codex-wake-${i}`,
+            role: 'system',
+            systemKind: 'wake',
+            text: subagentNotice.text,
+            createdAt: timestamp,
+          });
+          continue;
+        }
         if (isCodexSystemWrapper(text)) continue;
         sawResponseItemMessages = true;
         currentAssistant = undefined;
@@ -295,10 +343,30 @@ export function readCodexSessionHistory(
         title: name,
         ...(preview ? { preview } : {}),
         ...(input ? { input } : {}),
-        status: 'completed',
+        status: 'running',
       };
       toolStepByCallId.set(callId, step);
+      unmatchedCallIds.add(callId);
       appendAssistantStepSegment(assistant, step);
+      if (name === 'spawn_agent') {
+        const argsRec = asRecord(parsedArgs);
+        const nickname =
+          asString(argsRec?.['nickname']) ??
+          asString(argsRec?.['agent_type']) ??
+          'Codex Subagent';
+        const prompt = asString(argsRec?.['message']);
+        bgTasksByKey.set(callId, {
+          id: `codex-sub-${callId}`,
+          kind: 'subagent',
+          title: nickname,
+          ...(prompt ? { detail: summarize(prompt) } : {}),
+          status: 'running',
+          startedAt: timestamp,
+          engineTaskId: callId,
+          currentActivity: 'Running subagent…',
+        });
+        spawnCallToKey.set(callId, callId);
+      }
       continue;
     }
 
@@ -308,6 +376,7 @@ export function readCodexSessionHistory(
     ) {
       const callId = asString(payload['call_id']);
       if (!callId) continue;
+      unmatchedCallIds.delete(callId);
       const step = toolStepByCallId.get(callId);
       if (!step) continue;
       const out = extractCodexToolOutput(payload['output']);
@@ -317,8 +386,30 @@ export function readCodexSessionHistory(
             ? `${out.text.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n…`
             : out.text;
       }
-      if (out.failed) {
-        step.status = 'failed';
+      step.status = out.failed ? 'failed' : 'completed';
+      const spawnKey = spawnCallToKey.get(callId);
+      if (spawnKey) {
+        const task = bgTasksByKey.get(spawnKey);
+        if (task) {
+          if (out.failed) {
+            task.status = 'failed';
+            task.completedAt = timestamp;
+            task.currentActivity = undefined;
+          } else if (out.text) {
+            const parsedOut = asRecord(parseMaybeJson(out.text));
+            const agentId = asString(parsedOut?.['agent_id']);
+            const nickname = asString(parsedOut?.['nickname']);
+            if (nickname) task.title = nickname;
+            if (agentId) {
+              task.engineTaskId = agentId;
+              task.childSessionId = deriveSessionId({
+                engine: 'codex',
+                sessionId: agentId,
+              });
+              bgTasksByKey.set(agentId, task);
+            }
+          }
+        }
       }
     }
   }
@@ -338,14 +429,38 @@ export function readCodexSessionHistory(
     return currentAssistant;
   }
 
+  const streaming =
+    unmatchedCallIds.size > 0 &&
+    mtimeMs > 0 &&
+    Date.now() - mtimeMs <= CODEX_ACTIVE_TOOL_WINDOW_MS;
+
+  if (!streaming) {
+    for (const callId of unmatchedCallIds) {
+      const step = toolStepByCallId.get(callId);
+      if (step && step.status === 'running') {
+        step.status = 'completed';
+      }
+    }
+  }
+
   if (messages.length === 0) {
     return undefined;
   }
+
+  const uniqueBgTasks = [...new Set(bgTasksByKey.values())];
+  const runningBgCount = uniqueBgTasks.filter(
+    (t) => t.status === 'running',
+  ).length;
 
   return {
     messages,
     ...(currentModelId ? { currentModelId } : {}),
     ...(currentThinkingLevel ? { currentThinkingLevel } : {}),
+    ...(streaming ? { streaming: true } : {}),
+    ...(runningBgCount > 0
+      ? { backgroundActive: true, activeSubagents: runningBgCount }
+      : {}),
+    ...(uniqueBgTasks.length > 0 ? { backgroundTasks: uniqueBgTasks } : {}),
     ...(hasUsage
       ? {
           usage: {
@@ -556,6 +671,46 @@ function extractCodexToolOutput(rawOutput: unknown): {
   }
 
   return { text: text?.trim() || undefined, failed };
+}
+
+function parseCodexSubagentNotification(text: string):
+  | { text: string; agentId?: string; agentName?: string; status?: string }
+  | undefined {
+  const match =
+    /<subagent_notification>\s*([\s\S]*?)\s*<\/subagent_notification>/i.exec(
+      text,
+    );
+  if (!match) {
+    return undefined;
+  }
+  const inner = match[1]?.trim() ?? '';
+  if (!inner) {
+    return { text: 'Subagent completed' };
+  }
+  const parsed = asRecord(parseMaybeJson(inner));
+  if (parsed) {
+    const agentId = asString(parsed['agent_id']);
+    const agentName =
+      asString(parsed['agent_nickname']) ?? asString(parsed['agent_role']);
+    const agent = agentName ?? agentId;
+    const status = asRecord(parsed['status']);
+    const statusKind =
+      asString(parsed['status']) ??
+      (status ? Object.keys(status)[0] : undefined);
+    const formatted =
+      agent && statusKind
+        ? `Subagent ${agent}: ${statusKind}`
+        : agent
+          ? `Subagent ${agent} update`
+          : summarize(inner) || 'Subagent completed';
+    return {
+      text: formatted,
+      ...(agentId ? { agentId } : {}),
+      ...(agentName ? { agentName } : {}),
+      ...(statusKind ? { status: statusKind } : {}),
+    };
+  }
+  return { text: summarize(inner) || 'Subagent completed' };
 }
 
 function isCodexSystemWrapper(text: string): boolean {

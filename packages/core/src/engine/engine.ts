@@ -6,6 +6,7 @@ import type {
   PermissionOption,
   PromptMediaCapabilities,
   ResolveInteractionRequest,
+  SessionBackgroundTask,
   SessionMessage,
   SessionUsage,
 } from '@morse/protocol';
@@ -29,6 +30,8 @@ export interface EngineCapabilities {
   tui?: boolean;
   /** True when the engine implements a native non-ACP `compactSession(...)` hook. */
   nativeCompact?: boolean;
+  /** True when the engine may push unsolicited live session updates outside a Morse prompt turn. */
+  unsolicitedUpdates?: boolean;
   promptMedia?: PromptMediaCapabilities;
 }
 
@@ -73,6 +76,12 @@ export interface EngineSessionHistory {
   currentThinkingLevel?: string;
   usage?: Partial<SessionUsage>;
   streaming?: boolean;
+  /** True when background workers or child subagents are active while the main turn is idle. */
+  backgroundActive?: boolean;
+  /** Number of currently running child subagent sessions or background workers, when known. */
+  activeSubagents?: number;
+  /** Tracked background processes, timers, workflows, and subagents for this session. */
+  backgroundTasks?: SessionBackgroundTask[];
 }
 
 export interface EngineReadHistoryOptions {

@@ -1,9 +1,14 @@
 import {
   appendAssistantStepSegment,
   appendAssistantTextSegment,
+  deriveSessionId,
   type EngineSessionHistory,
 } from '@morse/core';
-import type { SessionMessage, TraceStepStatus } from '@morse/protocol';
+import type {
+  SessionBackgroundTask,
+  SessionMessage,
+  TraceStepStatus,
+} from '@morse/protocol';
 import type { DatabaseSync } from 'node:sqlite';
 import { asFiniteNumber as asNumber, asString } from '../shared/json.js';
 import {
@@ -381,6 +386,8 @@ export function readOpenCodeSessionHistoryFromDb(
       : undefined;
 
   let streaming = false;
+  let activeSubagents = 0;
+  const backgroundTasks: SessionBackgroundTask[] = [];
   try {
     const statusRow = db
       .prepare(
@@ -403,6 +410,88 @@ export function readOpenCodeSessionHistoryFromDb(
         streaming = true;
       }
     }
+    const v2Cols = new Set(
+      (
+        db.prepare(`PRAGMA table_info(session_v2)`).all() as Array<{
+          name: string;
+        }>
+      ).map((c) => c.name),
+    );
+    const col = (name: string): string =>
+      v2Cols.has(name) ? name : `NULL AS ${name}`;
+    const orderBy = v2Cols.has('time_updated')
+      ? 'COALESCE(time_updated, time_busy, 0) DESC'
+      : 'COALESCE(time_busy, 0) DESC';
+    const subRows = db
+      .prepare(
+        `SELECT id,
+                ${col('title')},
+                ${col('time_busy')},
+                ${col('time_idle')},
+                ${col('time_compacting')},
+                ${col('time_created')},
+                ${col('time_updated')}
+         FROM session_v2
+         WHERE parent_id = ?
+         ORDER BY ${orderBy}
+         LIMIT 30`,
+      )
+      .all(sessionId) as Array<{
+      id: string;
+      title: string | null;
+      time_busy: number | null;
+      time_idle: number | null;
+      time_compacting: number | null;
+      time_created: number | null;
+      time_updated: number | null;
+    }>;
+
+    for (const child of subRows) {
+      const cBusy = child.time_busy ?? 0;
+      const cIdle = child.time_idle ?? 0;
+      const cCompacting = child.time_compacting ?? 0;
+      const isRunning =
+        (cBusy > 0 && cBusy > cIdle) ||
+        (cCompacting > 0 && cCompacting > cIdle);
+      if (isRunning) {
+        activeSubagents += 1;
+      }
+      const startedMs = child.time_created ?? child.time_busy;
+      const completedMs = !isRunning
+        ? (child.time_idle ?? child.time_updated)
+        : null;
+      backgroundTasks.push({
+        id: `opencode-sub-${child.id}`,
+        kind: 'subagent',
+        title: child.title?.trim() || 'OpenCode Subagent',
+        status: isRunning ? 'running' : 'completed',
+        ...(startedMs && startedMs > 0
+          ? {
+              startedAt: new Date(
+                startedMs < 1e12 ? startedMs * 1000 : startedMs,
+              ).toISOString(),
+            }
+          : {}),
+        ...(completedMs && completedMs > 0
+          ? {
+              completedAt: new Date(
+                completedMs < 1e12 ? completedMs * 1000 : completedMs,
+              ).toISOString(),
+            }
+          : {}),
+        childSessionId: deriveSessionId({
+          engine: 'opencode',
+          sessionId: child.id,
+        }),
+        engineTaskId: child.id,
+        ...(isRunning
+          ? {
+              currentActivity:
+                cCompacting > cIdle ? 'Compacting context…' : 'Working…',
+            }
+          : {}),
+      });
+    }
   } catch {
     // Older/in-memory DBs may not have session_v2
   }
@@ -422,6 +511,10 @@ export function readOpenCodeSessionHistoryFromDb(
     currentModeId,
     currentThinkingLevel,
     ...(streaming ? { streaming: true } : {}),
+    ...(activeSubagents > 0
+      ? { backgroundActive: true, activeSubagents }
+      : {}),
+    ...(backgroundTasks.length > 0 ? { backgroundTasks } : {}),
     ...(hasUsage || limits || speed
       ? {
           usage: {

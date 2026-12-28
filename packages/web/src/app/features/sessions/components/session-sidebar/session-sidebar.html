@@ -158,7 +158,11 @@
             (click)="selectSession.emit(session.id)"
             (contextmenu)="onSessionContextMenu($event, session)"
           >
-            <span class="session-spinner" aria-label="Running"></span>
+            @if (session.streaming) {
+              <span class="session-spinner" aria-label="Running"></span>
+            } @else {
+              <span class="session-bg-dot" aria-label="Background task running" title="Background task running"></span>
+            }
             <span class="session-title" [title]="session.title">{{ session.title }}</span>
             <span class="time-pill">{{ formatRelativeTime(session.updatedAt) }}</span>
           </div>
@@ -237,6 +241,8 @@
                 <span class="session-icon-wrap">
                   @if (row.session.streaming || isDeletingSession(row.session.id)) {
                     <span class="session-spinner" [attr.aria-label]="isDeletingSession(row.session.id) ? 'Deleting' : 'Running'"></span>
+                  } @else if (row.session.backgroundActive) {
+                    <span class="session-bg-dot" aria-label="Background task running" title="Background task running"></span>
                   } @else if (row.kind === 'subagent') {
                     <svg
                       class="session-icon subagent-icon"

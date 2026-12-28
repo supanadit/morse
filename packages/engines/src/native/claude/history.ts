@@ -6,8 +6,12 @@ import {
   type EngineSessionListOptions,
   type EngineSessionSummary,
 } from '@morse/core';
-import type { SessionMessage, SessionTraceStep } from '@morse/protocol';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import type {
+  SessionBackgroundTask,
+  SessionMessage,
+  SessionTraceStep,
+} from '@morse/protocol';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveHomeDir } from '../adapter.js';
 import {
@@ -27,6 +31,7 @@ import {
 } from '../shared/transcript.js';
 
 const claudeSummaryCache = new JsonlSummaryCache<EngineSessionSummary | undefined>();
+const CLAUDE_ACTIVE_TOOL_WINDOW_MS = 10 * 60_000;
 
 export function resolveClaudeConfigDir(
   env: NodeJS.ProcessEnv = process.env,
@@ -84,11 +89,21 @@ export function readClaudeSessionHistory(
     return undefined;
   }
 
-  const raw = readFileSync(filePath, 'utf8');
+  let raw: string;
+  let mtimeMs = 0;
+  try {
+    raw = readFileSync(filePath, 'utf8');
+    mtimeMs = statSync(filePath).mtimeMs;
+  } catch {
+    return undefined;
+  }
   const messages: SessionMessage[] = [];
   let currentAssistant: SessionMessage | undefined;
   let currentModelId: string | undefined;
   const toolStepById = new Map<string, SessionTraceStep>();
+  const unmatchedToolIds = new Set<string>();
+  const bgTasksById = new Map<string, SessionBackgroundTask>();
+  const bgToolCallIds = new Map<string, string>();
   let totalInput = 0;
   let totalOutput = 0;
   let totalCacheRead = 0;
@@ -118,15 +133,69 @@ export function readClaudeSessionHistory(
     if (type === 'user') {
       const toolResults = extractToolResults(content);
       for (const tr of toolResults) {
+        unmatchedToolIds.delete(tr.toolUseId);
         const step = toolStepById.get(tr.toolUseId);
         if (step) {
           step.status = tr.isError ? 'failed' : 'completed';
           if (tr.output) step.output = tr.output;
         }
+        const bgKey = bgToolCallIds.get(tr.toolUseId);
+        if (bgKey) {
+          const task = bgTasksById.get(bgKey);
+          if (task) {
+            if (tr.isError) {
+              task.status = 'failed';
+              task.completedAt = createdAt;
+              task.currentActivity = undefined;
+            } else if (tr.output) {
+              const taskIdMatch =
+                /(?:task_id|agentId|id)["':\s=]+([a-zA-Z0-9_-]+)/i.exec(
+                  tr.output,
+                );
+              if (taskIdMatch?.[1]) {
+                task.engineTaskId = taskIdMatch[1];
+                bgTasksById.set(taskIdMatch[1], task);
+              }
+              const logMatch =
+                /(?:output_file|output file|log)[:\s]+([^\s\n]+)/i.exec(
+                  tr.output,
+                );
+              if (logMatch?.[1]) {
+                task.logPath = logMatch[1];
+              }
+            }
+          }
+        }
       }
 
       const text = extractTextContent(content);
       if (text) {
+        const taskNotice = parseClaudeTaskNotification(text);
+        if (taskNotice) {
+          const target =
+            (taskNotice.taskId ? bgTasksById.get(taskNotice.taskId) : undefined) ??
+            [...bgTasksById.values()].find((t) => t.status === 'running');
+          if (target) {
+            const lowerStatus = taskNotice.status?.toLowerCase() ?? '';
+            target.status =
+              lowerStatus === 'failed' || lowerStatus === 'error'
+                ? 'failed'
+                : lowerStatus === 'killed' || lowerStatus === 'stopped'
+                  ? 'killed'
+                  : 'completed';
+            target.completedAt = createdAt;
+            target.currentActivity = undefined;
+          }
+          currentAssistant = undefined;
+          messages.push({
+            id,
+            role: 'system',
+            systemKind: 'wake',
+            text: taskNotice.text,
+            createdAt,
+          });
+          continue;
+        }
         currentAssistant = undefined;
         messages.push({
           id,
@@ -209,10 +278,47 @@ export function readClaudeSessionHistory(
           title: name,
           ...(summarizeInput(input) ? { preview: summarizeInput(input) } : {}),
           ...(formatInput(input) ? { input: formatInput(input) } : {}),
-          status: 'completed',
+          status: 'running',
         };
         toolStepById.set(toolId, step);
+        unmatchedToolIds.add(toolId);
         appendAssistantStepSegment(currentAssistant, step);
+
+        const inputRec = asRecord(input);
+        if (inputRec?.['run_in_background'] === true) {
+          const isAgent =
+            name.toLowerCase() === 'agent' || name.toLowerCase() === 'task';
+          const desc = asString(inputRec['description'])?.trim();
+          const cmd =
+            asString(inputRec['command'])?.trim() ??
+            asString(inputRec['prompt'])?.trim();
+          const task: SessionBackgroundTask = {
+            id: `claude-bg-${toolId}`,
+            kind: isAgent ? 'subagent' : 'process',
+            title: desc || (cmd ? summarize(cmd) : name),
+            ...(cmd && cmd !== desc ? { detail: summarize(cmd) } : {}),
+            status: 'running',
+            startedAt: createdAt,
+            engineTaskId: toolId,
+            currentActivity: isAgent ? 'Running subagent…' : 'Running in background…',
+          };
+          bgTasksById.set(toolId, task);
+          bgToolCallIds.set(toolId, toolId);
+        }
+      }
+    }
+  }
+
+  const streaming =
+    unmatchedToolIds.size > 0 &&
+    mtimeMs > 0 &&
+    Date.now() - mtimeMs <= CLAUDE_ACTIVE_TOOL_WINDOW_MS;
+
+  if (!streaming) {
+    for (const toolId of unmatchedToolIds) {
+      const step = toolStepById.get(toolId);
+      if (step && step.status === 'running') {
+        step.status = 'completed';
       }
     }
   }
@@ -221,9 +327,19 @@ export function readClaudeSessionHistory(
     return undefined;
   }
 
+  const uniqueBgTasks = [...new Set(bgTasksById.values())];
+  const runningBgCount = uniqueBgTasks.filter(
+    (t) => t.status === 'running',
+  ).length;
+
   return {
     messages,
     ...(currentModelId ? { currentModelId } : {}),
+    ...(streaming ? { streaming: true } : {}),
+    ...(runningBgCount > 0
+      ? { backgroundActive: true, activeSubagents: runningBgCount }
+      : {}),
+    ...(uniqueBgTasks.length > 0 ? { backgroundTasks: uniqueBgTasks } : {}),
     ...(hasUsage
       ? {
           usage: {
@@ -378,6 +494,31 @@ function extractToolResults(
     });
   }
   return results;
+}
+
+function parseClaudeTaskNotification(
+  text: string,
+): { text: string; taskId?: string; status?: string } | undefined {
+  if (!text.includes('<task-notification>')) {
+    return undefined;
+  }
+  const summary = /<summary>\s*([\s\S]*?)\s*<\/summary>/i.exec(text)?.[1]?.trim();
+  const status = /<status>\s*([\s\S]*?)\s*<\/status>/i.exec(text)?.[1]?.trim();
+  const taskId = /<task-id>\s*([\s\S]*?)\s*<\/task-id>/i.exec(text)?.[1]?.trim();
+  const formatted = summary
+    ? status
+      ? `${summary} (${status})`
+      : summary
+    : taskId && status
+      ? `Background task ${taskId}: ${status}`
+      : status
+        ? `Background task ${status}`
+        : 'Background task notification';
+  return {
+    text: formatted,
+    ...(taskId ? { taskId } : {}),
+    ...(status ? { status } : {}),
+  };
 }
 
 function summarizeInput(input: unknown): string | undefined {

@@ -29,6 +29,7 @@ export class EngineHermes extends AcpEngine {
     messageEdit: false,
     messageFork: false,
     tui: true,
+    unsolicitedUpdates: true,
     promptMedia: { image: true, audio: false, video: false },
   };
 

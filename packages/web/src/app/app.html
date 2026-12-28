@@ -88,6 +88,33 @@
         }
         <button
           type="button"
+          class="chrome-btn chrome-activity-btn"
+          [class.active]="activityPanelOpen()"
+          [class.has-running]="totalRunningBackgroundCount() > 0"
+          [attr.aria-pressed]="activityPanelOpen()"
+          title="Toggle Activity sidebar (subagents & background processes)"
+          aria-label="Toggle Activity sidebar"
+          (click)="layoutController.toggleActivityPanel()"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.35"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M1.5 8h2.6l1.7-4.2 2.4 8.4 1.8-4.2h4.5" />
+          </svg>
+          @if (totalRunningBackgroundCount() > 0) {
+            <span class="chrome-activity-badge">{{ totalRunningBackgroundCount() }}</span>
+          }
+        </button>
+        <button
+          type="button"
           class="chrome-btn"
           [class.active]="usagePanelOpen()"
           [attr.aria-pressed]="usagePanelOpen()"
@@ -194,6 +221,32 @@
         {{ activeSession()?.title || 'New chat' }}
       </span>
       <div class="vscode-bar-actions">
+        <button
+          type="button"
+          class="vscode-bar-btn"
+          [class.active]="activityPanelOpen()"
+          [attr.aria-pressed]="activityPanelOpen()"
+          title="Background processes & subagents"
+          aria-label="Toggle Activity sidebar"
+          (click)="layoutController.toggleActivityPanel()"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M1.5 8h2.6l1.7-4.2 2.4 8.4 1.8-4.2h4.5" />
+          </svg>
+          @if (totalRunningBackgroundCount() > 0) {
+            <span class="vscode-bar-count">{{ totalRunningBackgroundCount() }}</span>
+          }
+        </button>
         <button
           type="button"
           class="vscode-bar-btn"
@@ -562,6 +615,9 @@
               [baselineChars]="activeBaselineChars()"
               [disabled]="composerDisabled()"
               [streaming]="streaming()"
+              [backgroundActive]="activeSession()?.backgroundActive ?? false"
+              [activeSubagents]="activeSession()?.activeSubagents ?? 0"
+              [backgroundTasks]="activeSession()?.backgroundTasks ?? []"
               [queue]="activeQueue()"
               [queuePaused]="activeQueuePaused()"
               [liveSelection]="liveSelection()"
@@ -593,6 +649,7 @@
               (promptTemplateInvoke)="onPromptTemplateInvoke($event)"
               (requestQuota)="engineController.onRequestQuota($event)"
               (tuiActionRequest)="engineController.openTuiAction($event)"
+              (openActivityPanel)="layoutController.openActivityPanel()"
             />
           }
         </div>
@@ -610,7 +667,9 @@
               ? 'Close Git drawer'
               : panel === 'usage'
                 ? 'Close Usage drawer'
-                : 'Close Files drawer'
+                : panel === 'activity'
+                  ? 'Close Activity drawer'
+                  : 'Close Files drawer'
           "
           (click)="layoutController.closeRightPanel()"
         ></button>
@@ -631,7 +690,9 @@
               ? 'Drag to resize Git sidebar · Double-click to reset'
               : panel === 'usage'
                 ? 'Drag to resize Usage sidebar · Double-click to reset'
-                : 'Drag to resize Files sidebar · Double-click to reset'
+                : panel === 'activity'
+                  ? 'Drag to resize Activity sidebar · Double-click to reset'
+                  : 'Drag to resize Files sidebar · Double-click to reset'
           "
           appPaneResize
           (resizeStart)="layoutController.onRightPanelResizeStart($event)"
@@ -649,6 +710,13 @@
           } @placeholder {
             <div class="bottom-drawer-loading">Loading inspector…</div>
           }
+        } @else if (panel === 'activity') {
+          <app-activity-panel
+            [activeSession]="activeSession()"
+            [sessions]="sessions()"
+            (selectSession)="onSelectSession($event)"
+            (closePanel)="layoutController.closeRightPanel()"
+          />
         } @else if (panel === 'usage') {
           <app-usage-panel
             [engines]="engines()"

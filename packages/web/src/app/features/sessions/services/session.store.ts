@@ -1087,14 +1087,23 @@ export class SessionStore {
       const active = this.activeSession();
       if (active && active.id === incoming.id) {
         const isStreaming = Boolean(incoming.streaming);
+        const nextBg = Boolean(incoming.backgroundActive);
+        const nextSubagents = incoming.activeSubagents;
+        const nextTasks = incoming.backgroundTasks;
         if (
           Boolean(active.streaming) !== isStreaming ||
+          Boolean(active.backgroundActive) !== nextBg ||
+          active.activeSubagents !== nextSubagents ||
+          active.backgroundTasks !== nextTasks ||
           active.title !== incoming.title
         ) {
           this.activeSession.set({
             ...active,
             title: incoming.title,
             streaming: isStreaming,
+            backgroundActive: nextBg ? true : undefined,
+            activeSubagents: nextSubagents,
+            backgroundTasks: nextTasks,
           });
         }
         if (isStreaming && !this.streaming()) {
@@ -1152,6 +1161,10 @@ export class SessionStore {
   }
 
   handleSessionStreamEvent(id: string, event: SessionStreamEvent): void {
+    if (event.type === 'session/snapshot') {
+      this.applySessionSnapshot(id, event.detail);
+      return;
+    }
     if (event.type === 'session/message') {
       this.upsertMessage(event.message);
       if (
@@ -1179,7 +1192,8 @@ export class SessionStore {
       }
       if (
         !this.streaming() &&
-        (event.delta.kind === 'thought_delta' ||
+        (event.delta.kind === 'text_delta' ||
+          event.delta.kind === 'thought_delta' ||
           (event.delta.kind === 'step_upsert' &&
             event.delta.step.status === 'running'))
       ) {
@@ -1246,6 +1260,45 @@ export class SessionStore {
     }
   }
 
+  private applySessionSnapshot(id: string, detail: SessionDetail): void {
+    const current = this.activeSession();
+    if (!current || current.id !== id) {
+      return;
+    }
+    const prevCount = current.messages.length;
+    const prevLastText = current.messages.at(-1)?.text;
+    const prevEngineId = current.engineId;
+    this.activeSession.set(detail);
+    if (detail.engineId && detail.engineId !== prevEngineId) {
+      this.engineCatalog.selectedEngineId.set(detail.engineId);
+      this.selectedModel.set(detail.currentModelId ?? 'default');
+      this.selectedMode.set(detail.currentModeId);
+      this.selectedThinking.set(detail.currentThinkingLevel);
+      void this.loadEngineModels(detail.engineId);
+    }
+    this.applyQueueState({
+      sessionId: detail.id,
+      queue: detail.queue ?? [],
+      ...(detail.queuePaused ? { paused: detail.queuePaused } : {}),
+    });
+    const isStreaming = Boolean(detail.streaming);
+    this.streaming.set(isStreaming);
+    this.setSessionStreaming(id, isStreaming);
+    if (isStreaming) {
+      this.activity.set(detail.activity ?? this.activity());
+      this.runClock.start(id, detail.messages);
+    } else {
+      this.activity.set(null);
+      this.runClock.stop(id);
+    }
+    if (
+      detail.messages.length !== prevCount ||
+      detail.messages.at(-1)?.text !== prevLastText
+    ) {
+      this.requestAutoScroll();
+    }
+  }
+
   async refreshActiveSessionQuietly(id: string): Promise<void> {
     try {
       const detail = await this.api.getSession(id, {
@@ -1254,44 +1307,13 @@ export class SessionStore {
       if (this.activeSession()?.id !== id) {
         return;
       }
-      const prevCount = this.activeSession()?.messages.length ?? 0;
-      const prevLastText = this.activeSession()?.messages.at(-1)?.text;
-      const prevEngineId = this.activeSession()?.engineId;
-      this.activeSession.set(detail);
-      if (detail.engineId && detail.engineId !== prevEngineId) {
-        this.engineCatalog.selectedEngineId.set(detail.engineId);
-        this.selectedModel.set(detail.currentModelId ?? 'default');
-        this.selectedMode.set(detail.currentModeId);
-        this.selectedThinking.set(detail.currentThinkingLevel);
-        void this.loadEngineModels(detail.engineId);
-      }
-      this.applyQueueState({
-        sessionId: detail.id,
-        queue: detail.queue ?? [],
-        ...(detail.queuePaused ? { paused: detail.queuePaused } : {}),
-      });
-      const isStreaming = Boolean(detail.streaming);
-      this.streaming.set(isStreaming);
-      this.setSessionStreaming(id, isStreaming);
-      if (isStreaming) {
-        this.activity.set(detail.activity ?? this.activity());
-        this.runClock.start(id, detail.messages);
-      } else {
-        this.activity.set(null);
-        this.runClock.stop(id);
-      }
+      this.applySessionSnapshot(id, detail);
       if (
         !this.vscode.isVsCode &&
         (this.sessionStream.isSessionStreamDisconnected ||
           this.sessionStream.currentStreamSessionId !== id)
       ) {
         void this.sessionStream.connectSession(id);
-      }
-      if (
-        detail.messages.length !== prevCount ||
-        detail.messages.at(-1)?.text !== prevLastText
-      ) {
-        this.requestAutoScroll();
       }
     } catch {
       // Best-effort quiet refresh

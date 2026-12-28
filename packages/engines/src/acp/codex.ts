@@ -22,6 +22,7 @@ export class EngineCodex extends AcpEngine {
     messageFork: true,
     quota: true,
     tui: true,
+    unsolicitedUpdates: true,
     promptMedia: { image: true, audio: false, video: false },
   };
 

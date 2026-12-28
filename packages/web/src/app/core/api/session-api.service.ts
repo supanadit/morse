@@ -36,6 +36,7 @@ import { HostTransportService, safeParseSse } from '@core/host/host-transport.se
 import { VsCodeBridgeService } from '@core/host/vscode-bridge.service';
 
 export type SessionStreamEvent =
+  | { type: 'session/snapshot'; detail: SessionDetail }
   | { type: 'session/message'; message: SessionMessage }
   | { type: 'session/message-delta'; delta: SessionMessageDelta }
   | { type: 'session/sync' }
@@ -539,6 +540,12 @@ export class SessionApiService {
             case 'ping':
               onPing?.();
               break;
+            case 'session/snapshot':
+              onEvent({
+                type: 'session/snapshot',
+                detail: raw.data as SessionDetail,
+              });
+              break;
             case 'session/message':
               onEvent({
                 type: 'session/message',
@@ -630,6 +637,11 @@ export class SessionApiService {
         onError(source.readyState === EventSource.CLOSED);
       });
     }
+
+    source.addEventListener('session/snapshot', (ev) => {
+      const detail = safeParseSse<SessionDetail>(ev);
+      if (detail) onEvent({ type: 'session/snapshot', detail });
+    });
 
     source.addEventListener('session/message', (ev) => {
       const message = safeParseSse<SessionMessage>(ev);

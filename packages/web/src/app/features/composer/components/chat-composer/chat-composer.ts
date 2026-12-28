@@ -22,6 +22,7 @@ import type {
   PromptTemplate,
   QueuePauseReason,
   QueuedPromptItem,
+  SessionBackgroundTask,
   SessionUsage,
   SlashCommandOption,
 } from '@morse/protocol';
@@ -169,12 +170,16 @@ export class ChatComposer {
   readonly baselineChars = input<number>(0);
   readonly disabled = input<boolean>(false);
   readonly streaming = input<boolean>(false);
+  readonly backgroundActive = input<boolean>(false);
+  readonly activeSubagents = input<number>(0);
+  readonly backgroundTasks = input<readonly SessionBackgroundTask[]>([]);
   readonly queue = input<QueuedPromptItem[]>([]);
   readonly queuePaused = input<QueuePauseReason | null>(null);
   readonly liveSelection = input<EditorSelectionPayload | null>(null);
   readonly pinnedCodes = input<readonly CodePin[]>([]);
 
   private readonly tick = signal(0);
+  private readonly bgTick = signal(0);
   protected readonly tokensPerSecond = signal<number | undefined>(undefined);
   private readonly throughputSamples: ThroughputSample[] = [];
 
@@ -185,6 +190,46 @@ export class ChatComposer {
   protected readonly workingElapsedLabel = computed(() => {
     this.tick();
     return formatWorkingElapsed(this.workingStartedAt());
+  });
+
+  protected readonly runningBackgroundTasks = computed(() =>
+    this.backgroundTasks().filter((task) => task.status === 'running'),
+  );
+
+  protected readonly runningBackgroundCount = computed(() => {
+    const fromTasks = this.runningBackgroundTasks().length;
+    if (fromTasks > 0) return fromTasks;
+    const fromProp = this.activeSubagents();
+    if (fromProp > 0) return fromProp;
+    return this.backgroundActive() ? 1 : 0;
+  });
+
+  protected readonly isBackgroundWaiting = computed(
+    () => !this.streaming() && this.runningBackgroundCount() > 0,
+  );
+
+  protected readonly showBackgroundStrip = computed(
+    () => this.runningBackgroundCount() > 0,
+  );
+
+  protected readonly backgroundStripSummary = computed(() => {
+    this.bgTick();
+    const running = this.runningBackgroundTasks();
+    if (running.length === 0) {
+      const count = this.runningBackgroundCount();
+      return count > 1
+        ? `${count} background tasks running`
+        : 'Background task running';
+    }
+    const labels = running.slice(0, 2).map((task) => {
+      const startedMs = task.startedAt ? Date.parse(task.startedAt) : NaN;
+      const elapsed = Number.isFinite(startedMs)
+        ? formatWorkingElapsed(startedMs)
+        : '';
+      return elapsed ? `${task.title} (${elapsed})` : task.title;
+    });
+    const extra = running.length > 2 ? ` +${running.length - 2} more` : '';
+    return `${labels.join(' · ')}${extra}`;
   });
 
   readonly engineChange = output<string>();
@@ -214,6 +259,7 @@ export class ChatComposer {
   readonly requestQuota = output<boolean>();
   readonly tuiActionRequest = output<EngineTuiAction>();
   readonly switchEngineRequest = output<string | undefined>();
+  readonly openActivityPanel = output<void>();
 
   protected readonly draft = signal('');
   protected readonly attachments = signal<PromptAttachment[]>([]);
@@ -385,6 +431,18 @@ export class ChatComposer {
             void this.loadMentionIndex(cwd, false);
           }
         }
+      });
+    });
+
+    effect((onCleanup) => {
+      if (!this.showBackgroundStrip()) {
+        return;
+      }
+      const handle = setInterval(() => {
+        this.bgTick.update((v) => v + 1);
+      }, 1_000);
+      onCleanup(() => {
+        clearInterval(handle);
       });
     });
 

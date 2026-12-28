@@ -171,4 +171,58 @@ describe('OpenCode history reader', () => {
     const filtered = listOpenCodeSessionsFromDb(db, { cwd: '/tmp/a' });
     expect(filtered?.map((s) => s.sessionId)).toEqual(['ses_2', 'ses_1']);
   });
+
+  it('reports backgroundActive and activeSubagents when child subagent sessions are busy while parent is idle', () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec(`
+      CREATE TABLE session_v2 (
+        id TEXT PRIMARY KEY,
+        parent_id TEXT,
+        time_busy INTEGER,
+        time_idle INTEGER,
+        time_compacting INTEGER
+      );
+      CREATE TABLE session_message (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        type TEXT NOT NULL,
+        time_created INTEGER NOT NULL,
+        data TEXT NOT NULL
+      );
+      CREATE TABLE session_part (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        type TEXT NOT NULL,
+        call_id TEXT,
+        time_created INTEGER NOT NULL,
+        data TEXT NOT NULL
+      );
+    `);
+    db.prepare(
+      `INSERT INTO session_v2 (id, parent_id, time_busy, time_idle, time_compacting) VALUES
+        ('ses_parent', NULL, 1000, 2000, NULL),
+        ('ses_sub_1', 'ses_parent', 3000, 1000, NULL),
+        ('ses_sub_2', 'ses_parent', 4000, NULL, NULL),
+        ('ses_sub_done', 'ses_parent', 1000, 2000, NULL)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO session_message (id, session_id, seq, type, time_created, data)
+       VALUES ('u1', 'ses_parent', 1, 'user', 1000, ?)`,
+    ).run(JSON.stringify({ text: 'Spawn researchers' }));
+
+    const history = readOpenCodeSessionHistoryFromDb(db, 'ses_parent');
+    expect(history?.streaming).toBeUndefined();
+    expect(history?.backgroundActive).toBe(true);
+    expect(history?.activeSubagents).toBe(2);
+    expect(history?.backgroundTasks).toHaveLength(3);
+    expect(
+      history?.backgroundTasks?.filter((t) => t.status === 'running'),
+    ).toHaveLength(2);
+    expect(history?.backgroundTasks?.[0]?.kind).toBe('subagent');
+    expect(history?.backgroundTasks?.[0]?.childSessionId).toBeTruthy();
+    db.close();
+  });
 });

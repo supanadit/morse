@@ -137,6 +137,7 @@ import {
 } from '@features/prompts/services/prompt-tabs.service';
 import { PromptTemplatesService } from '@features/prompts/services/prompt-templates.service';
 import type { PromptTemplate, WorkbenchUiState } from '@morse/protocol';
+import { ActivityPanel } from '@features/sessions/components/activity-panel/activity-panel';
 import { UsagePanel } from '@features/sessions/components/usage-panel/usage-panel';
 import { SwitchEngineFlowService } from '@features/sessions/services/switch-engine-flow.service';
 import { TranscriptScrollService } from '@shared/services/transcript-scroll/transcript-scroll.service';
@@ -173,6 +174,7 @@ export type OpenTab = SessionTabItem;
     PromptEditor,
     PromptInspector,
     PromptSidebar,
+    ActivityPanel,
     UsagePanel,
     TranscriptView,
     CommandPalette,
@@ -477,6 +479,7 @@ export class App implements OnInit, OnDestroy {
   protected readonly gitPanelOpen = this.layout.gitPanelOpen;
   protected readonly filesPanelOpen = this.layout.filesPanelOpen;
   protected readonly usagePanelOpen = this.layout.usagePanelOpen;
+  protected readonly activityPanelOpen = this.layout.activityPanelOpen;
   protected readonly rightPanelWidth = this.layout.rightPanelWidth;
   private readonly activeSessionId = computed(
     () => this.activeSession()?.id ?? null,
@@ -493,8 +496,36 @@ export class App implements OnInit, OnDestroy {
     const panel = this.rightPanel();
     if (!panel) return false;
     if (panel === 'prompt') return this.activePromptTab() !== undefined;
-    if (panel === 'usage') return true;
+    if (panel === 'usage' || panel === 'activity') return true;
     return this.showWebChrome() && this.hasWorkspaceContext();
+  });
+  protected readonly totalRunningBackgroundCount = computed(() => {
+    const active = this.activeSession();
+    const byId = new Map(this.sessions().map((s) => [s.id, s]));
+    if (active) {
+      byId.set(active.id, active);
+    }
+    const seenChildIds = new Set<string>();
+    let count = 0;
+    for (const s of byId.values()) {
+      const runningTasks = (s.backgroundTasks ?? []).filter(
+        (t) => t.status === 'running',
+      );
+      if (runningTasks.length > 0) {
+        count += runningTasks.length;
+        for (const t of runningTasks) {
+          if (t.childSessionId) seenChildIds.add(t.childSessionId);
+        }
+      } else if (s.backgroundActive) {
+        count += s.activeSubagents && s.activeSubagents > 0 ? s.activeSubagents : 1;
+      }
+    }
+    for (const s of byId.values()) {
+      if (s.subagent === true && s.streaming === true && !seenChildIds.has(s.id)) {
+        count += 1;
+      }
+    }
+    return count;
   });
   protected readonly promptInspectorOpen = this.layout.promptInspectorOpen;
   protected readonly activeGitCwd = computed(

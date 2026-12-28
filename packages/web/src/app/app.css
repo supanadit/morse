@@ -138,17 +138,30 @@
   color: var(--accent);
 }
 
-.chrome-git-btn {
+.chrome-git-btn,
+.chrome-activity-btn {
   width: auto;
   min-width: 26px;
   gap: 4px;
   padding: 0 6px;
 }
 
-.chrome-git-badge {
+.chrome-git-badge,
+.chrome-activity-badge {
   font-family: var(--morse-font-mono);
   font-size: 10px;
   font-weight: 600;
+}
+
+.chrome-activity-btn.has-running {
+  color: #38bdf8;
+}
+
+.chrome-activity-badge {
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgb(56 189 248 / 16%);
+  color: #38bdf8;
 }
 
 .command-trigger {

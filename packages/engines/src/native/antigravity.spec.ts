@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -304,5 +304,182 @@ describe('readAntigravitySessionHistory', () => {
     });
     expect(history?.messages).toHaveLength(1);
     expect(history?.messages[0]?.text).toBe('Compact only');
+  });
+
+  it('keeps streaming true past 15s for active RUNNING steps and maps non-explicit reactive wakeups to system', () => {
+    const home = createTempHome();
+    const sessionId = 'conv-async-wake';
+    const logsDir = join(
+      home,
+      '.gemini',
+      'antigravity-cli',
+      'brain',
+      sessionId,
+      '.system_generated',
+      'logs',
+    );
+    mkdirSync(logsDir, { recursive: true });
+    const filePath = join(logsDir, 'transcript_full.jsonl');
+    const lines = [
+      {
+        step_index: 0,
+        source: 'SYSTEM',
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: '2026-12-25T06:00:00Z',
+        content: 'Background task finished with exit code 0',
+      },
+      {
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'RUNNING',
+        created_at: '2026-12-25T06:00:01Z',
+        thinking: 'Analyzing background task output...',
+      },
+    ];
+    writeFileSync(
+      filePath,
+      lines.map((l) => JSON.stringify(l)).join('\n') + '\n',
+      'utf8',
+    );
+    // Simulate a 45-second thinking/tool pause (> old 15s cliff, < 10m ceiling)
+    const past = new Date(Date.now() - 45_000);
+    utimesSync(filePath, past, past);
+
+    const history = readAntigravitySessionHistory(sessionId, {
+      env: { HOME: home },
+    });
+    expect(history?.streaming).toBe(true);
+    expect(history?.messages[0]).toMatchObject({
+      role: 'system',
+      systemKind: 'wake',
+      text: 'Background task finished with exit code 0',
+    });
+  });
+
+  it('extracts background run_command tasks with logPath, subagents, and timers', () => {
+    const home = createTempHome();
+    const sessionId = 'conv-bg-trace';
+    const logsDir = join(
+      home,
+      '.gemini',
+      'antigravity-cli',
+      'brain',
+      sessionId,
+      '.system_generated',
+      'logs',
+    );
+    mkdirSync(logsDir, { recursive: true });
+    const lines = [
+      {
+        step_index: 0,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-25T06:00:00Z',
+        tool_calls: [
+          {
+            name: 'run_command',
+            args: { CommandLine: '"npm run test"', toolSummary: '"Run test suite"' },
+          },
+          {
+            name: 'schedule',
+            args: { DurationSeconds: '300', Prompt: '"Check deploy"' },
+          },
+        ],
+      },
+      {
+        step_index: 1,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'DONE',
+        created_at: '2026-12-25T06:00:01Z',
+        content:
+          'Tool is running as a background task with task id: conv-bg-trace/task-9\nTask logs are available at: file:///tmp/task-9.log',
+      },
+      {
+        step_index: 2,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'DONE',
+        created_at: '2026-12-25T06:00:02Z',
+        content: 'Scheduled timer with task id: timer-1',
+      },
+    ];
+    writeFileSync(
+      join(logsDir, 'transcript_full.jsonl'),
+      lines.map((l) => JSON.stringify(l)).join('\n') + '\n',
+      'utf8',
+    );
+
+    const history = readAntigravitySessionHistory(sessionId, { env: { HOME: home } });
+    expect(history?.backgroundActive).toBe(true);
+    expect(history?.backgroundTasks).toHaveLength(2);
+    expect(history?.backgroundTasks?.[0]).toMatchObject({
+      kind: 'process',
+      title: 'Run test suite',
+      detail: 'npm run test',
+      status: 'running',
+      logPath: '/tmp/task-9.log',
+    });
+    expect(history?.backgroundTasks?.[1]).toMatchObject({
+      kind: 'timer',
+      title: 'Timer (300s)',
+      status: 'running',
+    });
+  });
+
+  it('treats canceled planner tool calls as failed instead of still streaming', () => {
+    const home = createTempHome();
+    const sessionId = 'conv-canceled-tools';
+    const logsDir = join(
+      home,
+      '.gemini',
+      'antigravity-cli',
+      'brain',
+      sessionId,
+      '.system_generated',
+      'logs',
+    );
+    mkdirSync(logsDir, { recursive: true });
+    const lines = [
+      {
+        step_index: 0,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: '2026-12-25T06:00:00Z',
+        content: '<USER_REQUEST>\nDo work\n</USER_REQUEST>',
+      },
+      {
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'CANCELED',
+        created_at: '2026-12-25T06:00:01Z',
+        thinking: 'Designing a fix...',
+        tool_calls: [
+          { name: 'write_file', args: { Path: '"/tmp/a.ts"', Content: '"x"' } },
+          { name: 'edit_file', args: { Path: '"/tmp/b.ts"' } },
+        ],
+      },
+    ];
+    const filePath = join(logsDir, 'transcript_full.jsonl');
+    writeFileSync(
+      filePath,
+      lines.map((l) => JSON.stringify(l)).join('\n') + '\n',
+      'utf8',
+    );
+
+    const history = readAntigravitySessionHistory(sessionId, { env: { HOME: home } });
+    expect(history?.streaming).toBeUndefined();
+    const assistant = history?.messages.find((m) => m.role === 'assistant');
+    const toolSteps =
+      assistant?.segments
+        ?.find((seg) => seg.kind === 'steps')
+        ?.steps.filter((step) => step.kind === 'tool') ?? [];
+    expect(toolSteps).toHaveLength(2);
+    expect(toolSteps.every((step) => step.status === 'failed')).toBe(true);
   });
 });

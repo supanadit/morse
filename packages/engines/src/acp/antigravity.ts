@@ -26,6 +26,7 @@ export class EngineAntigravity extends AcpEngine {
     quota: true,
     tui: true,
     nativeCompact: true,
+    unsolicitedUpdates: true,
     promptMedia: { image: true, audio: true, video: false },
   };
 

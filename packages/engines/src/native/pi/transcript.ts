@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import {
   appendAssistantStepSegment,
   appendAssistantTextSegment,
@@ -25,6 +25,8 @@ import {
 import { resolvePiModelLimits } from './models.js';
 import { resolvePiJsonlPath } from './paths.js';
 
+const PI_ACTIVE_TOOL_WINDOW_MS = 10 * 60_000;
+
 export function readPiSessionHistory(
   sessionId: string,
   options?: EngineReadHistoryOptions & {
@@ -42,13 +44,21 @@ export function readPiSessionHistory(
     return undefined;
   }
 
-  const raw = readFileSync(filePath, 'utf8');
+  let raw: string;
+  let mtimeMs = 0;
+  try {
+    raw = readFileSync(filePath, 'utf8');
+    mtimeMs = statSync(filePath).mtimeMs;
+  } catch {
+    return undefined;
+  }
   const messages: SessionMessage[] = [];
   let currentAssistant: SessionMessage | undefined;
   let lastTimelineMs: number | undefined;
   let currentModelId: string | undefined;
   let currentThinkingLevel: string | undefined;
   const toolStepById = new Map<string, SessionTraceStep>();
+  const unmatchedToolIds = new Set<string>();
   let totalInput = 0;
   let totalOutput = 0;
   let totalCacheRead = 0;
@@ -248,10 +258,11 @@ export function readPiSessionHistory(
               ...(preview ? { preview } : {}),
               ...(input ? { input } : {}),
               ...(startedAt !== undefined ? { startedAt } : {}),
-              status: 'completed',
+              status: 'running',
             };
             appendAssistantStepSegment(currentAssistant, step);
             toolStepById.set(toolId, step);
+            unmatchedToolIds.add(toolId);
           }
         }
       }
@@ -263,11 +274,12 @@ export function readPiSessionHistory(
 
     if (role === 'toolResult') {
       const toolId = asString(msg['toolCallId']);
+      if (toolId) {
+        unmatchedToolIds.delete(toolId);
+      }
       const step = toolId ? toolStepById.get(toolId) : undefined;
       if (step) {
-        if (msg['isError'] === true) {
-          step.status = 'failed';
-        }
+        step.status = msg['isError'] === true ? 'failed' : 'completed';
         const out = extractBlockText(msg['content']);
         const details = asObject(msg['details']);
         const diff = details ? asString(details['diff']) : undefined;
@@ -292,12 +304,27 @@ export function readPiSessionHistory(
     }
   }
 
+  const streaming =
+    unmatchedToolIds.size > 0 &&
+    mtimeMs > 0 &&
+    Date.now() - mtimeMs <= PI_ACTIVE_TOOL_WINDOW_MS;
+
+  if (!streaming) {
+    for (const toolId of unmatchedToolIds) {
+      const step = toolStepById.get(toolId);
+      if (step && step.status === 'running') {
+        step.status = 'completed';
+      }
+    }
+  }
+
   const limits = resolvePiModelLimits(currentModelId, options?.env);
 
   return {
     messages,
     currentModelId,
     currentThinkingLevel,
+    ...(streaming ? { streaming: true } : {}),
     ...(hasUsage || limits
       ? {
           usage: {

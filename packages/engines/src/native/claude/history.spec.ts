@@ -115,4 +115,83 @@ describe('Claude history reader', () => {
       status: 'completed',
     });
   });
+
+  it('maps <task-notification> wake rows to system notices and detects in-flight tool_use streaming', async () => {
+    const claudeDir = await mkdtemp(join(tmpdir(), 'morse-claude-wake-'));
+    tempDirs.push(claudeDir);
+    const projectDir = join(claudeDir, 'projects', '-tmp-repo');
+    await mkdir(projectDir, { recursive: true });
+
+    const sessionFile = join(projectDir, 'sess-claude-wake.jsonl');
+    await writeFile(
+      sessionFile,
+      [
+        JSON.stringify({
+          type: 'user',
+          uuid: 'u1',
+          sessionId: 'sess-claude-wake',
+          cwd: '/tmp/repo',
+          timestamp: '2026-12-25T10:00:00.000Z',
+          message: { role: 'user', content: 'Run tests in background' },
+        }),
+        JSON.stringify({
+          type: 'assistant',
+          uuid: 'a1',
+          sessionId: 'sess-claude-wake',
+          cwd: '/tmp/repo',
+          timestamp: '2026-12-25T10:00:01.000Z',
+          message: {
+            role: 'assistant',
+            content: [{ type: 'text', text: 'Started tests in background.' }],
+          },
+        }),
+        JSON.stringify({
+          type: 'user',
+          uuid: 'u-wake',
+          sessionId: 'sess-claude-wake',
+          cwd: '/tmp/repo',
+          timestamp: '2026-12-25T10:01:00.000Z',
+          message: {
+            role: 'user',
+            content:
+              '<task-notification><task-id>bg-1</task-id><status>completed</status><summary>vitest suite finished</summary></task-notification>',
+          },
+        }),
+        JSON.stringify({
+          type: 'assistant',
+          uuid: 'a2',
+          sessionId: 'sess-claude-wake',
+          cwd: '/tmp/repo',
+          timestamp: '2026-12-25T10:01:02.000Z',
+          message: {
+            role: 'assistant',
+            content: [
+              {
+                type: 'tool_use',
+                id: 'tu-live',
+                name: 'Bash',
+                input: { command: 'git status' },
+              },
+            ],
+          },
+        }),
+      ].join('\n'),
+    );
+
+    const history = readClaudeSessionHistory('sess-claude-wake', {
+      env: { CLAUDE_CONFIG_DIR: claudeDir },
+    });
+    expect(history?.streaming).toBe(true);
+    expect(history?.messages.map((m) => [m.role, m.systemKind])).toEqual([
+      ['user', undefined],
+      ['assistant', undefined],
+      ['system', 'wake'],
+      ['assistant', undefined],
+    ]);
+    expect(history?.messages[2]?.text).toBe('vitest suite finished (completed)');
+    expect(history?.messages[3]?.steps?.[0]).toMatchObject({
+      id: 'tu-live',
+      status: 'running',
+    });
+  });
 });

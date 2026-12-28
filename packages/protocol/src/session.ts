@@ -40,6 +40,29 @@ export interface SessionSegmentSummary {
   };
 }
 
+export type BackgroundTaskKind = 'subagent' | 'process' | 'timer' | 'workflow';
+
+export type BackgroundTaskStatus = 'running' | 'completed' | 'failed' | 'killed';
+
+export interface SessionBackgroundTask {
+  id: string;
+  kind: BackgroundTaskKind;
+  title: string;
+  detail?: string;
+  status: BackgroundTaskStatus;
+  startedAt?: string;
+  completedAt?: string;
+  exitCode?: number;
+  /** Linked Morse session ID when this task corresponds to a clickable child subagent session. */
+  childSessionId?: string;
+  /** Engine-native task, process, or child session identifier. */
+  engineTaskId?: string;
+  /** Optional local log/output file path for quick inspection. */
+  logPath?: string;
+  /** Live summary of what the subagent or process is currently doing. */
+  currentActivity?: string;
+}
+
 export interface SessionSummary {
   id: string;
   engineId: string;
@@ -55,6 +78,12 @@ export interface SessionSummary {
   origin?: 'fork' | 'edit' | 'subagent';
   active?: boolean;
   streaming?: boolean;
+  /** True when background workers or child subagents are running while the main turn is idle. */
+  backgroundActive?: boolean;
+  /** Count of currently active child subagents or background workers, when known. */
+  activeSubagents?: number;
+  /** Tracked background processes, timers, workflows, and subagents for this session. */
+  backgroundTasks?: SessionBackgroundTask[];
   createdAt: string;
   updatedAt: string;
 }
@@ -78,9 +107,13 @@ export type SessionMessageSegment =
   | { kind: 'steps'; steps: SessionTraceStep[] }
   | { kind: 'text'; text: string };
 
+export type SystemMessageKind = 'wake' | 'mirror' | 'error' | 'info';
+
 export interface SessionMessage {
   id: string;
   role: 'user' | 'assistant' | 'system' | 'compaction' | 'handoff';
+  /** Semantic category for `role: 'system'` notices (wake trigger, delivery mirror, interruption, info). */
+  systemKind?: SystemMessageKind;
   text: string;
   thinking?: string;
   attachments?: PromptAttachment[];

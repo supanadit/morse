@@ -1,5 +1,159 @@
 import type { EngineSessionHistory } from '@morse/core';
-import type { SessionMessage } from '@morse/protocol';
+import type {
+  SessionBackgroundTask,
+  SessionMessage,
+  SessionTraceStep,
+  SessionUsage,
+} from '@morse/protocol';
+
+export type ActiveSegmentDiff =
+  | { kind: 'none' }
+  | { kind: 'update_last'; message: SessionMessage }
+  | { kind: 'append'; messages: SessionMessage[] }
+  | { kind: 'replace' };
+
+const MAX_INCREMENTAL_APPEND = 5;
+
+function stepsSemanticallyEqual(
+  a: readonly SessionTraceStep[] | undefined,
+  b: readonly SessionTraceStep[] | undefined,
+): boolean {
+  const lenA = a?.length ?? 0;
+  const lenB = b?.length ?? 0;
+  if (lenA !== lenB) {
+    return false;
+  }
+  for (let i = 0; i < lenA; i += 1) {
+    const sa = a![i]!;
+    const sb = b![i]!;
+    if (
+      sa.kind !== sb.kind ||
+      sa.title !== sb.title ||
+      sa.status !== sb.status ||
+      (sa.preview ?? '') !== (sb.preview ?? '') ||
+      (sa.input ?? '') !== (sb.input ?? '') ||
+      (sa.output ?? '') !== (sb.output ?? '') ||
+      (sa.content ?? '') !== (sb.content ?? '')
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function messagesSemanticallyEqual(
+  a: SessionMessage,
+  b: SessionMessage,
+): boolean {
+  if (
+    a.role !== b.role ||
+    a.systemKind !== b.systemKind ||
+    a.text !== b.text ||
+    (a.thinking ?? '') !== (b.thinking ?? '') ||
+    (a.tokensBefore ?? 0) !== (b.tokensBefore ?? 0) ||
+    (a.attachments?.length ?? 0) !== (b.attachments?.length ?? 0)
+  ) {
+    return false;
+  }
+  if (!stepsSemanticallyEqual(a.steps, b.steps)) {
+    return false;
+  }
+  const segA = a.segments;
+  const segB = b.segments;
+  if ((segA?.length ?? 0) !== (segB?.length ?? 0)) {
+    return false;
+  }
+  if (segA && segB) {
+    for (let i = 0; i < segA.length; i += 1) {
+      const sa = segA[i]!;
+      const sb = segB[i]!;
+      if (sa.kind !== sb.kind) {
+        return false;
+      }
+      if (sa.kind === 'text' && sb.kind === 'text') {
+        if (sa.text !== sb.text) {
+          return false;
+        }
+      } else if (sa.kind === 'steps' && sb.kind === 'steps') {
+        if (!stepsSemanticallyEqual(sa.steps, sb.steps)) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * Classifies how a fresh disk history snapshot differs from the currently
+ * loaded active segment, comparing semantic content (ignoring volatile IDs
+ * so UUID-vs-DB-ID reconciliation after a turn does not trigger false reloads).
+ */
+export function diffActiveSegmentUpdate(
+  activeMessages: readonly SessionMessage[],
+  activeSegmentStartIndex: number,
+  nextActiveMessages: readonly SessionMessage[],
+): ActiveSegmentDiff {
+  const prevLen = Math.max(0, activeMessages.length - activeSegmentStartIndex);
+  const nextLen = nextActiveMessages.length;
+
+  if (prevLen === 0 && nextLen === 0) {
+    return { kind: 'none' };
+  }
+
+  if (nextLen === prevLen) {
+    let firstDiff = -1;
+    for (let i = 0; i < prevLen; i += 1) {
+      if (
+        !messagesSemanticallyEqual(
+          activeMessages[activeSegmentStartIndex + i]!,
+          nextActiveMessages[i]!,
+        )
+      ) {
+        firstDiff = i;
+        break;
+      }
+    }
+    if (firstDiff === -1) {
+      return { kind: 'none' };
+    }
+    if (firstDiff === prevLen - 1) {
+      const prevLast = activeMessages[activeSegmentStartIndex + prevLen - 1]!;
+      const nextLast = nextActiveMessages[nextLen - 1]!;
+      if (prevLast.id === nextLast.id) {
+        return { kind: 'update_last', message: nextLast };
+      }
+    }
+    return { kind: 'replace' };
+  }
+
+  if (nextLen > prevLen) {
+    const appendedCount = nextLen - prevLen;
+    if (appendedCount <= MAX_INCREMENTAL_APPEND) {
+      let prefixMatches = true;
+      for (let i = 0; i < prevLen; i += 1) {
+        if (
+          !messagesSemanticallyEqual(
+            activeMessages[activeSegmentStartIndex + i]!,
+            nextActiveMessages[i]!,
+          )
+        ) {
+          prefixMatches = false;
+          break;
+        }
+      }
+      if (prefixMatches) {
+        return {
+          kind: 'append',
+          messages: nextActiveMessages.slice(prevLen),
+        };
+      }
+    }
+    return { kind: 'replace' };
+  }
+
+  return { kind: 'replace' };
+}
 
 /**
  * Compares the currently loaded active segment messages against a fresh disk
@@ -10,18 +164,68 @@ export function hasActiveSegmentChanged(
   activeSegmentStartIndex: number,
   nextActiveMessages: readonly SessionMessage[],
 ): boolean {
-  const activePrevLen = activeMessages.length - activeSegmentStartIndex;
-  const prevLast = activePrevLen > 0 ? activeMessages.at(-1) : undefined;
-  const nextLast = nextActiveMessages.at(-1);
-  const prevLastStep = prevLast?.steps?.at(-1);
-  const nextLastStep = nextLast?.steps?.at(-1);
   return (
-    nextActiveMessages.length !== activePrevLen ||
-    prevLast?.text !== nextLast?.text ||
-    (prevLast?.steps?.length ?? 0) !== (nextLast?.steps?.length ?? 0) ||
-    prevLastStep?.status !== nextLastStep?.status ||
-    prevLastStep?.output !== nextLastStep?.output
+    diffActiveSegmentUpdate(
+      activeMessages,
+      activeSegmentStartIndex,
+      nextActiveMessages,
+    ).kind !== 'none'
   );
+}
+
+export function hasDiskUsageChanged(
+  prev: Partial<SessionUsage> | undefined,
+  next: Partial<SessionUsage> | undefined,
+): boolean {
+  if (!next) {
+    return false;
+  }
+  const keys: Array<keyof SessionUsage> = [
+    'contextTokens',
+    'contextWindow',
+    'outputLimit',
+    'inputTokens',
+    'outputTokens',
+    'reasoningTokens',
+    'cacheReadTokens',
+    'cacheWriteTokens',
+    'cost',
+  ];
+  for (const key of keys) {
+    if (next[key] !== undefined && prev?.[key] !== next[key]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function hasBackgroundTasksChanged(
+  prev: readonly SessionBackgroundTask[] | undefined,
+  next: readonly SessionBackgroundTask[] | undefined,
+): boolean {
+  const lenA = prev?.length ?? 0;
+  const lenB = next?.length ?? 0;
+  if (lenA !== lenB) {
+    return true;
+  }
+  for (let i = 0; i < lenA; i += 1) {
+    const a = prev![i]!;
+    const b = next![i]!;
+    if (
+      a.id !== b.id ||
+      a.kind !== b.kind ||
+      a.title !== b.title ||
+      a.status !== b.status ||
+      (a.detail ?? '') !== (b.detail ?? '') ||
+      (a.currentActivity ?? '') !== (b.currentActivity ?? '') ||
+      a.exitCode !== b.exitCode ||
+      a.childSessionId !== b.childSessionId ||
+      a.completedAt !== b.completedAt
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export interface DiskHistoryTarget {
@@ -31,6 +235,9 @@ export interface DiskHistoryTarget {
   currentModeId?: string;
   currentThinkingLevel?: string;
   usage?: EngineSessionHistory['usage'];
+  backgroundActive?: boolean;
+  activeSubagents?: number;
+  backgroundTasks?: SessionBackgroundTask[];
   activeAssistantMessageId?: string;
   activeUserMessageId?: string;
 }
@@ -43,7 +250,13 @@ export function applyDiskHistorySnapshot(
   target: DiskHistoryTarget,
   local: Pick<
     EngineSessionHistory,
-    'currentModelId' | 'currentModeId' | 'currentThinkingLevel' | 'usage'
+    | 'currentModelId'
+    | 'currentModeId'
+    | 'currentThinkingLevel'
+    | 'usage'
+    | 'backgroundActive'
+    | 'activeSubagents'
+    | 'backgroundTasks'
   >,
   nextActiveMessages: readonly SessionMessage[],
 ): void {
@@ -58,7 +271,18 @@ export function applyDiskHistorySnapshot(
   if (local.currentThinkingLevel) {
     target.currentThinkingLevel = local.currentThinkingLevel;
   }
-  if (local.usage) target.usage = local.usage;
+  if (local.usage) {
+    target.usage = { ...(target.usage ?? {}), ...local.usage };
+  }
+  target.backgroundActive = local.backgroundActive ? true : undefined;
+  target.activeSubagents =
+    local.activeSubagents !== undefined && local.activeSubagents > 0
+      ? local.activeSubagents
+      : undefined;
+  target.backgroundTasks =
+    local.backgroundTasks && local.backgroundTasks.length > 0
+      ? local.backgroundTasks.map((t) => ({ ...t }))
+      : undefined;
   target.activeAssistantMessageId = undefined;
   target.activeUserMessageId = undefined;
 }

@@ -6,6 +6,7 @@ import {
   cancelPendingInteractions,
   findHotSessionByEngineSessionId,
   handleEngineEvent,
+  isAcpExternalActive,
   type StreamSessionState,
 } from './session-stream-handler.js';
 
@@ -199,5 +200,57 @@ describe('session-stream-handler', () => {
       kind: 'text_delta',
       chunk: 'Done!',
     });
+  });
+
+  it('accepts unsolicited ACP wake updates when enabled without merging into previous turn', () => {
+    const managed = makeSession('a', false);
+    managed.allowUnsolicitedUpdates = true;
+    managed.messages.push({
+      id: 'prev-a',
+      role: 'assistant',
+      text: 'Earlier reply',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    });
+    managed.activeAssistantMessageId = 'prev-a';
+
+    const emitted: RuntimeEvent[] = [];
+    managed.events$.subscribe((ev) => emitted.push(ev));
+    const emitActivity = vi.fn();
+    const emitSessionUpsert = vi.fn();
+    const scheduleExternalSettle = vi.fn();
+
+    handleEngineEvent(
+      {
+        enginesService: {},
+        emitActivity,
+        emitUsage: vi.fn(),
+        emitSessionUpsert,
+        scheduleExternalSettle,
+      },
+      managed,
+      {
+        type: 'session/update',
+        sessionId: 'eng-a',
+        payload: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'Wake result' },
+        },
+      },
+    );
+
+    expect(managed.externalStreaming).toBe(true);
+    expect(managed.externalSource).toBe('acp');
+    expect(isAcpExternalActive(managed)).toBe(true);
+    expect(managed.messages).toHaveLength(2);
+    expect(managed.messages[0]?.text).toBe('Earlier reply');
+    expect(managed.messages[1]?.text).toBe('Wake result');
+    expect(emitSessionUpsert).toHaveBeenCalledTimes(1);
+    expect(emitActivity).toHaveBeenCalledWith(managed, {
+      sessionId: 'a',
+      status: 'typing',
+      detail: 'Writing...',
+    });
+    expect(scheduleExternalSettle).toHaveBeenCalledTimes(1);
+    expect(emitted.map((e) => e.type)).toEqual(['session/message']);
   });
 });

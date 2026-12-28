@@ -62,23 +62,33 @@ export {
 export { CopilotNative, resolveCopilotHome } from './native/copilot.js';
 export { HermesNative, resolveHermesHome } from './native/hermes.js';
 export {
+  readHermesSessionHistory,
+  readHermesSessionHistoryFromDb,
+} from './native/hermes-history.js';
+export { resolveHermesTranscriptTarget } from './native/hermes-compaction.js';
+export {
   OmpNative,
   parseOmpModelsOutput,
   parseOmpUsageOutput,
 } from './native/omp.js';
 export {
   OpenClawNative,
+  buildOpenClawSessionHistoryFromEvents,
+  decodeOpenClawTranscriptEvent,
   extractOpenClawSessionIdentity,
   normalizeOpenClawSessionKey,
   openClawGatewaySessionToSummary,
   parseOpenClawGatewaySessionsOutput,
   parseOpenClawModelsOutput,
+  readOpenClawSessionHistory,
+  readOpenClawSessionHistoryFromDb,
   resolveOpenClawStateDir,
   sanitizeOpenClawReplayEvents,
   sanitizeOpenClawSessionTitle,
   stripOpenClawWorkingDirPrefix,
   type OpenClawGatewaySession,
   type OpenClawModelsCatalog,
+  type OpenClawSessionHistoryOptions,
 } from './native/openclaw.js';
 export {
   OpenCodeNative,

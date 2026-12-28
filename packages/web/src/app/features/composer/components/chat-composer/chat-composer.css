@@ -123,6 +123,102 @@
   animation: composer-rgb-loop 4s linear infinite;
 }
 
+.composer-card.background-waiting {
+  border-color: #38bdf8;
+  animation: composer-bg-wait-loop 3.6s ease-in-out infinite;
+}
+
+@keyframes composer-bg-wait-loop {
+  0%, 100% {
+    border-color: color-mix(in srgb, #38bdf8 70%, var(--border-subtle));
+    box-shadow: 0 0 0 1px rgb(56 189 248 / 12%), 0 -6px 26px rgb(0 0 0 / 32%);
+  }
+  50% {
+    border-color: color-mix(in srgb, #818cf8 82%, var(--border-subtle));
+    box-shadow: 0 0 14px rgb(99 102 241 / 22%), 0 -6px 26px rgb(0 0 0 / 32%);
+  }
+}
+
+.bg-waiting-strip {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  max-width: 852px;
+  margin: 0 auto 6px;
+  padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, #38bdf8 40%, var(--border-subtle));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface-elevated) 84%, transparent);
+  backdrop-filter: blur(12px);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.bg-waiting-strip:hover {
+  border-color: color-mix(in srgb, #38bdf8 72%, var(--border-strong));
+  background: color-mix(in srgb, var(--surface-elevated) 96%, transparent);
+  color: var(--text-primary);
+}
+
+.bg-waiting-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #38bdf8;
+  flex-shrink: 0;
+  animation: bg-wait-dot-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes bg-wait-dot-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+.bg-waiting-state {
+  font-weight: 600;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.bg-waiting-count {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgb(56 189 248 / 16%);
+  color: #38bdf8;
+  font-family: var(--morse-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.bg-waiting-summary {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+
+.bg-waiting-action {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: #38bdf8;
+  font-weight: 500;
+}
+
 @keyframes composer-rgb-loop {
   0%, 100% {
     border-color: #ff3b30;

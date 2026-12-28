@@ -15,7 +15,7 @@ import {
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { firstValueFrom, take, toArray } from 'rxjs';
+import { filter, firstValueFrom, take, toArray } from 'rxjs';
 import { describe, expect, it } from 'vitest';
 import type { EnginesService } from '../engines/engines.service.js';
 import { SessionsService } from './sessions.service.js';
@@ -120,7 +120,7 @@ describe('SessionsService', () => {
     expect(await service.listSessions()).toHaveLength(1);
 
     const streamedPromise = firstValueFrom(
-      service.streamEvents(expectedId).pipe(take(8), toArray()),
+      service.streamEvents(expectedId).pipe(take(9), toArray()),
     );
 
     const sent = await service.sendPrompt(expectedId, { text: 'Hello' });
@@ -129,6 +129,7 @@ describe('SessionsService', () => {
 
     const events = await streamedPromise;
     expect(events.map((e) => e.type)).toEqual([
+      'session/snapshot',
       'session/message',
       'session/usage',
       'session/activity',
@@ -138,6 +139,11 @@ describe('SessionsService', () => {
       'session/activity',
       'turn/done',
     ]);
+    expect(events[0]?.data).toMatchObject({
+      id: expectedId,
+      engineId: 'fake',
+      messages: [],
+    });
 
     const detail = await service.getSession(expectedId);
     expect(detail.title).toBe('Hello');
@@ -1787,7 +1793,11 @@ describe('SessionsService', () => {
     expect(detail.streaming).toBe(true);
     expect(detail.activity?.status).toBe('thinking');
 
-    const lateEvent = await firstValueFrom(service.streamEvents(coldId));
+    const lateEvent = await firstValueFrom(
+      service
+        .streamEvents(coldId)
+        .pipe(filter((ev) => ev.type === 'session/activity')),
+    );
     expect(lateEvent.type).toBe('session/activity');
     expect(lateEvent.data).toMatchObject({
       sessionId: coldId,

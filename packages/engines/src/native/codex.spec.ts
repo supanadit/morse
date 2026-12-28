@@ -303,4 +303,65 @@ describe('Codex local session scanner & history reader', () => {
     const emptyHome = createTempCodexHome();
     expect(listCodexSessions(undefined, { CODEX_HOME: emptyHome })).toBeUndefined();
   });
+
+  it('maps <subagent_notification> wakes to system notices and detects active unmatched tool calls', () => {
+    const codexHome = createTempCodexHome();
+    const dayDir = join(codexHome, 'sessions', '2026', '12', '25');
+    mkdirSync(dayDir, { recursive: true });
+
+    const sessionId = '019c1234-5678-7000-8000-abcdef999999';
+    const rolloutPath = join(dayDir, `rollout-${sessionId}.jsonl`);
+    const lines = [
+      {
+        timestamp: '2026-12-25T10:00:00.000Z',
+        type: 'response_item',
+        payload: {
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: 'Delegate analysis' }],
+        },
+      },
+      {
+        timestamp: '2026-12-25T10:00:05.000Z',
+        type: 'response_item',
+        payload: {
+          type: 'message',
+          role: 'user',
+          content: [
+            {
+              type: 'input_text',
+              text: '<subagent_notification>{"agent_nickname":"researcher","status":{"completed":"done"}}</subagent_notification>',
+            },
+          ],
+        },
+      },
+      {
+        timestamp: '2026-12-25T10:00:06.000Z',
+        type: 'response_item',
+        payload: {
+          type: 'function_call',
+          call_id: 'call_live',
+          name: 'shell_command',
+          arguments: JSON.stringify({ command: 'npm run check' }),
+        },
+      },
+    ];
+    writeFileSync(
+      rolloutPath,
+      lines.map((l) => JSON.stringify(l)).join('\n') + '\n',
+      'utf8',
+    );
+
+    const history = readCodexSessionHistory(sessionId, {
+      env: { CODEX_HOME: codexHome },
+    });
+    expect(history?.streaming).toBe(true);
+    expect(history?.messages.map((m) => [m.role, m.systemKind])).toEqual([
+      ['user', undefined],
+      ['system', 'wake'],
+      ['assistant', undefined],
+    ]);
+    expect(history?.messages[1]?.text).toBe('Subagent researcher: completed');
+    expect(history?.messages[2]?.steps?.[0]?.status).toBe('running');
+  });
 });

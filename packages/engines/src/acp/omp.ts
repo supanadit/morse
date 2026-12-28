@@ -27,6 +27,7 @@ export class EngineOmp extends AcpEngine {
     quota: true,
     tui: true,
     nativeCompact: true,
+    unsolicitedUpdates: true,
     promptMedia: { image: true, audio: false, video: false },
   };
 

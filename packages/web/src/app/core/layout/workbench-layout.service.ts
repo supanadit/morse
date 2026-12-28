@@ -4,7 +4,7 @@ import { VsCodeBridgeService } from '@core/host/vscode-bridge.service';
 import type { TabUiLayoutState, WorkbenchUiState } from '@morse/protocol';
 
 export type LeftRailView = 'sessions' | 'prompts';
-export type RightPanelMode = 'files' | 'git' | 'usage' | 'prompt' | null;
+export type RightPanelMode = 'files' | 'git' | 'usage' | 'activity' | 'prompt' | null;
 export type GitDrawerTab = 'log' | 'worktrees';
 
 export const STORAGE_ACTIVE_RAIL_VIEW_KEY = 'morse.v2.activeRailView';
@@ -88,6 +88,7 @@ export class WorkbenchLayoutService {
   readonly gitPanelOpen = computed(() => this.rightPanel() === 'git');
   readonly filesPanelOpen = computed(() => this.rightPanel() === 'files');
   readonly usagePanelOpen = computed(() => this.rightPanel() === 'usage');
+  readonly activityPanelOpen = computed(() => this.rightPanel() === 'activity');
   readonly promptInspectorOpen = computed(() => this.rightPanel() === 'prompt');
   readonly rightPanelWidth = signal(
     readStorageNumber(
@@ -280,7 +281,9 @@ export class WorkbenchLayoutService {
     }
   }
 
-  toggleRightPanel(target: 'files' | 'git' | 'usage' | 'prompt'): RightPanelMode {
+  toggleRightPanel(
+    target: 'files' | 'git' | 'usage' | 'activity' | 'prompt',
+  ): RightPanelMode {
     const next: RightPanelMode = this.rightPanel() === target ? null : target;
     if (next && this.useSidebarDrawer()) {
       this.sidebarOpen.set(false);
@@ -528,7 +531,13 @@ function readStoredRailView(): LeftRailView {
 
 function readStoredRightPanel(): RightPanelMode {
   const raw = readStorage(STORAGE_RIGHT_PANEL_KEY);
-  if (raw === 'files' || raw === 'git' || raw === 'usage' || raw === 'prompt') {
+  if (
+    raw === 'files' ||
+    raw === 'git' ||
+    raw === 'usage' ||
+    raw === 'activity' ||
+    raw === 'prompt'
+  ) {
     return raw;
   }
   if (raw === 'none' || raw === '') return null;

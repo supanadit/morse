@@ -14,6 +14,8 @@ export interface EngineCapabilitiesDto {
   quota?: boolean;
   tui?: boolean;
   nativeCompact?: boolean;
+  /** True when the engine may push unsolicited live session updates outside a Morse prompt turn. */
+  unsolicitedUpdates?: boolean;
   promptMedia?: PromptMediaCapabilities;
 }
 

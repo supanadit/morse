@@ -30,6 +30,7 @@ import {
   type ResolveInteractionRequest,
   type SendPromptRequest,
   type SessionActivity,
+  type SessionBackgroundTask,
   type SessionDetail,
   type SessionMessage,
   type SessionMessageDelta,
@@ -86,13 +87,18 @@ import {
   runReconcileAllSessions,
   syncHotSessionFromDisk as syncHotFromDisk,
   type ReconcilerDeps,
+  type SyncHotSessionOptions,
 } from './session-reconciler.js';
 import {
+  ACP_EXTERNAL_QUIESCENCE_MS,
+  ACP_EXTERNAL_TOOL_MAX_QUIET_MS,
   applyReplayEvent as applySessionReplayEvent,
   cancelPendingInteractions as cancelSessionInteractions,
   findHotSessionByEngineSessionId as findHotSessionByEngId,
   handleEngineEvent as handleSessionEngineEvent,
   handleEngineInteraction as handleSessionEngineInteraction,
+  hasActiveRunningToolStep,
+  type ExternalStreamSource,
   type PendingInteractionEntry,
 } from './session-stream-handler.js';
 import {
@@ -146,6 +152,12 @@ interface ManagedSession {
   unsubscribe: () => void;
   streaming: boolean;
   externalStreaming?: boolean;
+  externalSource?: ExternalStreamSource;
+  lastExternalEventAt?: number;
+  externalSettleTimer?: ReturnType<typeof setTimeout>;
+  backgroundActive?: boolean;
+  activeSubagents?: number;
+  backgroundTasks?: SessionBackgroundTask[];
   currentActivity?: SessionActivity;
   diskWatchRefCount?: number;
   diskWatchTimer?: ReturnType<typeof setInterval>;
@@ -179,6 +191,10 @@ export class SessionsRuntime {
   private readonly queueManager: SessionQueueManager;
   private shuttingDown = false;
   private reconcileInFlight?: Promise<ReconcileSessionsResponse>;
+  private backgroundWatchTimer?: ReturnType<typeof setInterval>;
+  private static readonly BACKGROUND_WATCH_INTERVAL_MS = 5_000;
+  private static readonly BACKGROUND_RECENT_WINDOW_MS = 30 * 60_000;
+  private static readonly STREAM_SNAPSHOT_MESSAGE_LIMIT = 30;
 
   constructor(
     private readonly enginesService: EnginesRuntime,
@@ -232,10 +248,14 @@ export class SessionsRuntime {
         if (managed.record.subagent === true) {
           throw new BadRequestError('Subagent sessions are read-only.');
         }
-        if (managed.streaming) {
+        if (managed.streaming || managed.externalStreaming) {
           this.queueManager.clearStopRequest(sessionId);
+          this.clearExternalSettleTimer(managed);
           managed.turnSeq = (managed.turnSeq ?? 0) + 1;
           managed.streaming = false;
+          managed.externalStreaming = false;
+          managed.externalSource = undefined;
+          managed.lastExternalEventAt = undefined;
           this.finalizeRunningSteps(managed, 'failed');
           this.emitActivity(managed, { sessionId, status: 'idle' });
           this.emitSessionUpsert(managed);
@@ -558,11 +578,24 @@ export class SessionsRuntime {
     if (managed.record.subagent === true) {
       throw new BadRequestError('Subagent sessions are read-only.');
     }
-    if (managed.streaming) {
+    if (managed.streaming || managed.externalStreaming) {
       throw new BadRequestError(
         'A turn is already running in this session.',
       );
     }
+
+    // Sync any out-of-band disk appends (e.g. post-turn delivery mirrors or
+    // wake notices) before appending the new user message so ordering stays exact,
+    // without clobbering in-memory history if disk lags behind ACP.
+    await this.refreshHotSessionFromDisk(managed, { onlyAppends: true });
+    if (managed.streaming || managed.externalStreaming) {
+      throw new BadRequestError(
+        'A turn is already running in this session.',
+      );
+    }
+    this.clearExternalSettleTimer(managed);
+    managed.externalSource = undefined;
+    managed.lastExternalEventAt = undefined;
 
     const activeSeg = managed.record.segments?.at(-1);
     const pendingHandoffSummary = activeSeg?.pendingHandoff?.trim();
@@ -981,9 +1014,12 @@ export class SessionsRuntime {
       this.queueManager.requestStop(id);
       this.queueManager.pause(id, 'stopped');
     }
+    this.clearExternalSettleTimer(managed);
     managed.turnSeq = (managed.turnSeq ?? 0) + 1;
     managed.streaming = false;
     managed.externalStreaming = false;
+    managed.externalSource = undefined;
+    managed.lastExternalEventAt = undefined;
     this.cancelPendingInteractions(managed);
     this.finalizeRunningSteps(managed, 'failed');
     this.emitActivity(managed, { sessionId: id, status: 'idle' });
@@ -1253,6 +1289,14 @@ export class SessionsRuntime {
         }
       }, 1500);
     }
+    // Emit an authoritative snapshot synchronously before subscribing so any
+    // subsequent live deltas are strictly serialized after it on this stream.
+    listener({
+      type: 'session/snapshot',
+      data: this.toDetail(managed, {
+        limit: SessionsRuntime.STREAM_SNAPSHOT_MESSAGE_LIMIT,
+      }),
+    });
     const unsubscribe = managed.events$.subscribe(listener);
     let cleanedUp = false;
     if (managed.streaming || managed.externalStreaming) {
@@ -1287,10 +1331,17 @@ export class SessionsRuntime {
 
   async dispose(): Promise<void> {
     this.shuttingDown = true;
+    if (this.backgroundWatchTimer) {
+      clearInterval(this.backgroundWatchTimer);
+      this.backgroundWatchTimer = undefined;
+    }
     for (const managed of this.sessions.values()) {
+      this.clearExternalSettleTimer(managed);
       if (managed.streaming || managed.externalStreaming) {
         managed.streaming = false;
         managed.externalStreaming = false;
+        managed.externalSource = undefined;
+        managed.lastExternalEventAt = undefined;
         this.finalizeRunningSteps(managed, 'failed');
       }
       if (managed.diskWatchTimer) {
@@ -1367,14 +1418,16 @@ export class SessionsRuntime {
 
   private async refreshHotSessionFromDisk(
     managed: ManagedSession,
+    options?: { onlyAppends?: boolean },
   ): Promise<void> {
-    return refreshHotFromDisk(this.reconcilerDeps(), managed);
+    return refreshHotFromDisk(this.reconcilerDeps(), managed, options);
   }
 
   private async syncHotSessionFromDisk(
     managed: ManagedSession,
-  ): Promise<void> {
-    return syncHotFromDisk(this.reconcilerDeps(), managed);
+    options?: SyncHotSessionOptions,
+  ): Promise<boolean> {
+    return syncHotFromDisk(this.reconcilerDeps(), managed, options);
   }
 
   private async resumeColdSession(
@@ -1516,7 +1569,112 @@ export class SessionsRuntime {
     }
 
     this.sessions.set(record.id, managed);
+    this.ensureBackgroundWatcher();
     return managed;
+  }
+
+  private ensureBackgroundWatcher(): void {
+    if (this.backgroundWatchTimer || this.shuttingDown) {
+      return;
+    }
+    this.backgroundWatchTimer = setInterval(() => {
+      if (this.shuttingDown) {
+        return;
+      }
+      const nowMs = Date.now();
+      for (const managed of this.sessions.values()) {
+        if (
+          managed.streaming ||
+          managed.diskWatchTimer ||
+          managed.diskSyncInFlight
+        ) {
+          continue;
+        }
+        const recentlyActive =
+          nowMs - managed.record.updatedAt <
+          SessionsRuntime.BACKGROUND_RECENT_WINDOW_MS;
+        if (
+          managed.externalStreaming ||
+          managed.backgroundActive ||
+          recentlyActive
+        ) {
+          void this.syncHotSessionFromDisk(managed);
+        }
+      }
+    }, SessionsRuntime.BACKGROUND_WATCH_INTERVAL_MS);
+    this.backgroundWatchTimer.unref?.();
+  }
+
+  private clearExternalSettleTimer(managed: ManagedSession): void {
+    if (managed.externalSettleTimer) {
+      clearTimeout(managed.externalSettleTimer);
+      managed.externalSettleTimer = undefined;
+    }
+  }
+
+  private scheduleExternalSettle(managed: ManagedSession): void {
+    if (this.shuttingDown) {
+      return;
+    }
+    this.clearExternalSettleTimer(managed);
+    const delayMs = hasActiveRunningToolStep(managed)
+      ? Math.max(ACP_EXTERNAL_QUIESCENCE_MS * 2, 5_000)
+      : ACP_EXTERNAL_QUIESCENCE_MS;
+    managed.externalSettleTimer = setTimeout(() => {
+      managed.externalSettleTimer = undefined;
+      void this.settleExternalAcpTurn(managed);
+    }, delayMs);
+    managed.externalSettleTimer.unref?.();
+  }
+
+  private async settleExternalAcpTurn(managed: ManagedSession): Promise<void> {
+    if (
+      this.shuttingDown ||
+      managed.streaming ||
+      !managed.externalStreaming ||
+      managed.externalSource !== 'acp'
+    ) {
+      return;
+    }
+    const quietMs =
+      managed.lastExternalEventAt !== undefined
+        ? Date.now() - managed.lastExternalEventAt
+        : Number.POSITIVE_INFINITY;
+    if (
+      hasActiveRunningToolStep(managed) &&
+      quietMs < ACP_EXTERNAL_TOOL_MAX_QUIET_MS
+    ) {
+      this.scheduleExternalSettle(managed);
+      return;
+    }
+
+    const syncedFromDisk = await this.syncHotSessionFromDisk(managed, {
+      allowDuringAcpSettle: true,
+    });
+    if (syncedFromDisk) {
+      return;
+    }
+
+    // Engine has no local disk history: finalize the unsolicited ACP turn
+    // directly after the quiescence window elapsed.
+    const id = managed.record.id;
+    managed.activeAssistantMessageId = undefined;
+    managed.activeUserMessageId = undefined;
+    managed.externalStreaming = false;
+    managed.externalSource = undefined;
+    managed.lastExternalEventAt = undefined;
+    this.finalizeRunningSteps(managed, 'completed');
+    managed.record.updatedAt = Date.now();
+    this.syncRecordMessageCounts(managed);
+    await this.store.write(managed.record);
+    this.emitUsage(managed);
+    this.emitActivity(managed, { sessionId: id, status: 'idle' });
+    this.emitSessionUpsert(managed);
+    managed.events$.next({ type: 'turn/done', data: { sessionId: id } });
+    this.globalEvents$.next({ type: 'turn/done', data: { sessionId: id } });
+    if (!this.queueManager.peekRaw(id)?.paused) {
+      void this.queueManager.drain(id);
+    }
   }
 
   private async closeHotSession(id: string): Promise<void> {
@@ -1525,6 +1683,7 @@ export class SessionsRuntime {
       return;
     }
     this.sessions.delete(id);
+    this.clearExternalSettleTimer(managed);
     this.cancelPendingInteractions(managed);
     if (managed.diskWatchTimer) {
       clearInterval(managed.diskWatchTimer);
@@ -1587,6 +1746,9 @@ export class SessionsRuntime {
     if (!this.queueManager.peekRaw(id)?.paused) {
       void this.queueManager.drain(id);
     }
+    // Check immediately for newly-yielded background processes or subagents so
+    // the UI transitions smoothly into background-waiting state without delay.
+    void this.syncHotSessionFromDisk(managed);
   }
 
   private failTurn(
@@ -1650,6 +1812,10 @@ export class SessionsRuntime {
         emitActivity: (m, activity) =>
           this.emitActivity(m as ManagedSession, activity),
         emitUsage: (m) => this.emitUsage(m as ManagedSession),
+        emitSessionUpsert: (m) =>
+          this.emitSessionUpsert(m as ManagedSession),
+        scheduleExternalSettle: (m) =>
+          this.scheduleExternalSettle(m as ManagedSession),
       },
       managed,
       event,

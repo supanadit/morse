@@ -29,6 +29,28 @@
   }
 
   <div class="composer-wrap">
+    @if (showBackgroundStrip()) {
+      <button
+        type="button"
+        class="bg-waiting-strip"
+        [class.sleeping]="isBackgroundWaiting()"
+        title="View background processes & subagents"
+        (click)="openActivityPanel.emit()"
+      >
+        <span class="bg-waiting-dot" aria-hidden="true"></span>
+        <span class="bg-waiting-state">
+          @if (isBackgroundWaiting()) {
+            Waiting
+          } @else {
+            Background
+          }
+        </span>
+        <span class="bg-waiting-count">{{ runningBackgroundCount() }}</span>
+        <span class="bg-waiting-summary">{{ backgroundStripSummary() }}</span>
+        <span class="bg-waiting-action">Inspect ▸</span>
+      </button>
+    }
+
     @if (queue().length > 0) {
       <app-queued-prompts-panel
         [queue]="queue()"
@@ -49,6 +71,7 @@
       [class.drag-mention]="dragMode() === 'mention'"
       [class.resizing]="resizing()"
       [class.working]="streaming()"
+      [class.background-waiting]="isBackgroundWaiting()"
       (dragover)="onDragOver($event)"
       (dragleave)="onDragLeave($event)"
       (drop)="onDrop($event)"

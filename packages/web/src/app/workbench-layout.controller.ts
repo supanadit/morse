@@ -30,6 +30,16 @@ export class WorkbenchLayoutController {
     this.layout.toggleRightPanel('usage');
   }
 
+  toggleActivityPanel(): void {
+    this.layout.toggleRightPanel('activity');
+  }
+
+  openActivityPanel(): void {
+    if (this.layout.rightPanel() !== 'activity') {
+      this.layout.toggleRightPanel('activity');
+    }
+  }
+
   toggleFilesPanel(): void {
     if (!this.canUseWorkspacePanels()) return;
     const next = this.layout.toggleRightPanel('files');

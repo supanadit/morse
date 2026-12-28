@@ -121,7 +121,7 @@ function readHermesLatestSummaryFromDb(
  * Follows Hermes compression-continuation children to the physical transcript
  * that currently holds the compacted history.
  */
-function resolveHermesTranscriptTarget(
+export function resolveHermesTranscriptTarget(
   db: DatabaseSync,
   sessionId: string,
 ): string {

@@ -37,6 +37,23 @@
             [toEngineLabel]="formatEngineName(message.handoff?.toEngineId ?? message.engineId)"
             [renderedHtml]="message.text ? renderMessageHtml(message.text) : ''"
           />
+        } @else if (message.role === 'system') {
+          <div
+            class="system-notice"
+            [class.system-wake]="message.systemKind === 'wake'"
+            [class.system-mirror]="message.systemKind === 'mirror'"
+            [class.system-error]="message.systemKind === 'error'"
+            role="status"
+          >
+            <span class="system-notice-dot" aria-hidden="true"></span>
+            <div
+              class="system-notice-body md-content"
+              [innerHTML]="renderMessageHtml(message.text)"
+            ></div>
+            @if (formatMessageTime(message.createdAt); as clock) {
+              <span class="system-notice-time">{{ clock }}</span>
+            }
+          </div>
         } @else {
         <article
           class="message"
@@ -320,6 +337,17 @@
           </span>
           <span class="activity-label">
             {{ activity()?.detail || 'Working...' }}
+          </span>
+        </div>
+      } @else if (session().backgroundActive) {
+        <div class="activity-indicator background-activity" aria-live="polite">
+          <span class="bg-pulse-dot" aria-hidden="true"></span>
+          <span class="activity-label">
+            @if ((session().activeSubagents ?? 0) > 1) {
+              {{ session().activeSubagents }} background tasks running…
+            } @else {
+              Background task running…
+            }
           </span>
         </div>
       }

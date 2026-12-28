@@ -1,4 +1,8 @@
-import type { EngineCompactResult } from '@morse/core';
+import type {
+  EngineCompactResult,
+  EngineReadHistoryOptions,
+  EngineSessionHistory,
+} from '@morse/core';
 import type { EngineTuiAction } from '@morse/protocol';
 import {
   EngineNative,
@@ -7,12 +11,21 @@ import {
   type EngineNativeContext,
 } from './adapter.js';
 import { readHermesCompactionSummary } from './hermes-compaction.js';
+import { readHermesSessionHistory } from './hermes-history.js';
 import { resolveHermesHome } from './hermes-home.js';
 
 export { resolveHermesHome };
 
 export class HermesNative extends EngineNative {
   readonly engineId = 'hermes';
+
+  override async readHistory(
+    sessionId: string,
+    _options?: EngineReadHistoryOptions,
+    env: NodeJS.ProcessEnv = process.env,
+  ): Promise<EngineSessionHistory | undefined> {
+    return readHermesSessionHistory(sessionId, env);
+  }
 
   override async readCompactionSummary(
     context: EngineNativeContext,

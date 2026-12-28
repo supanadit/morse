@@ -6,7 +6,13 @@ import type {
 } from './prompt-template.js';
 
 export type UiStateLeftRail = 'sessions' | 'prompts';
-export type UiStateRightPanel = 'files' | 'git' | 'usage' | 'prompt' | null;
+export type UiStateRightPanel =
+  | 'files'
+  | 'git'
+  | 'usage'
+  | 'activity'
+  | 'prompt'
+  | null;
 export type UiStateGitDrawerTab = 'log' | 'worktrees';
 
 export interface PersistedDraftTabMeta {

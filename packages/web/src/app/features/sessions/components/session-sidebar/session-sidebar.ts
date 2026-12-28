@@ -229,7 +229,7 @@ export class SessionSidebar {
     const filterKey = this.activeProjectKey();
     const { byId } = this.sessionTree();
     return this.sessions().filter((s) => {
-      if (s.streaming !== true) return false;
+      if (s.streaming !== true && s.backgroundActive !== true) return false;
       if (!filterKey) return true;
       return this.rootProjectKey(s, byId) === filterKey;
     });

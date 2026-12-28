@@ -34,6 +34,7 @@ const COMMAND_CODE_CAPABILITIES: EngineCapabilities = {
   messageFork: false,
   quota: true,
   tui: true,
+  unsolicitedUpdates: true,
   promptMedia: { image: true, audio: false, video: false },
 };
 

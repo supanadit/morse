@@ -5,6 +5,7 @@ import type {
   QueuedPromptItem,
   QueuePauseReason,
   SessionActivity,
+  SessionBackgroundTask,
   SessionDetail,
   SessionMessage,
   SessionMessagesPage,
@@ -26,6 +27,9 @@ export interface ProjectableSessionState {
   segmentEstimatedCounts: number[];
   streaming: boolean;
   externalStreaming?: boolean;
+  backgroundActive?: boolean;
+  activeSubagents?: number;
+  backgroundTasks?: SessionBackgroundTask[];
   currentActivity?: SessionActivity;
   currentModelId?: string;
   currentModeId?: string;
@@ -130,6 +134,9 @@ export function toSessionSummary(
     | 'messages'
     | 'streaming'
     | 'externalStreaming'
+    | 'backgroundActive'
+    | 'activeSubagents'
+    | 'backgroundTasks'
   >,
 ): SessionSummary {
   const engineSessionId =
@@ -162,6 +169,16 @@ export function toSessionSummary(
       ? {
           active: true,
           streaming: managed.streaming || Boolean(managed.externalStreaming),
+          ...(managed.backgroundActive ? { backgroundActive: true } : {}),
+          ...(managed.activeSubagents !== undefined &&
+          managed.activeSubagents > 0
+            ? { activeSubagents: managed.activeSubagents }
+            : {}),
+          ...(managed.backgroundTasks && managed.backgroundTasks.length > 0
+            ? {
+                backgroundTasks: managed.backgroundTasks.map((t) => ({ ...t })),
+              }
+            : {}),
         }
       : {}),
     createdAt: new Date(record.createdAt).toISOString(),

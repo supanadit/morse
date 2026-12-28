@@ -31,6 +31,7 @@ function normalizeRightPanel(raw: unknown): UiStateRightPanel {
   return raw === 'files' ||
     raw === 'git' ||
     raw === 'usage' ||
+    raw === 'activity' ||
     raw === 'prompt'
     ? raw
     : null;

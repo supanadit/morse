@@ -1,0 +1,212 @@
+<aside class="ap-root" aria-label="Background processes and subagents">
+  <header class="ap-header">
+    <div class="ap-title-wrap">
+      <span class="ap-title">Activity</span>
+      @if (runningCount() > 0) {
+        <span class="ap-count running">{{ runningCount() }} running</span>
+      }
+    </div>
+    <div class="ap-header-actions">
+      <button
+        type="button"
+        class="ap-icon-btn"
+        title="Close Activity sidebar"
+        aria-label="Close Activity sidebar"
+        (click)="closePanel.emit()"
+      >
+        ×
+      </button>
+    </div>
+  </header>
+
+  @if (activeSession()) {
+    <div class="ap-scope-bar" role="tablist" aria-label="Activity scope">
+      <button
+        type="button"
+        role="tab"
+        class="ap-scope-tab"
+        [class.active]="effectiveScope() === 'session'"
+        [attr.aria-selected]="effectiveScope() === 'session'"
+        (click)="setScope('session')"
+      >
+        This session
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="ap-scope-tab"
+        [class.active]="effectiveScope() === 'all'"
+        [attr.aria-selected]="effectiveScope() === 'all'"
+        (click)="setScope('all')"
+      >
+        All sessions
+      </button>
+    </div>
+  }
+
+  <div class="ap-body">
+    @if (subagentItems().length === 0 && processItems().length === 0) {
+      <div class="ap-empty">
+        <div class="ap-empty-title">No background activity</div>
+        <p class="ap-empty-desc">
+          Spawned subagents, background shell processes, yielded commands, and
+          scheduled timers appear here in real time.
+        </p>
+      </div>
+    }
+
+    @if (processItems().length > 0) {
+      <section class="ap-section">
+        <button
+          type="button"
+          class="ap-section-head ap-section-toggle"
+          [attr.aria-expanded]="!processesCollapsed()"
+          (click)="toggleProcesses()"
+        >
+          <span class="ap-section-left">
+            <span class="ap-chevron" [class.open]="!processesCollapsed()" aria-hidden="true">›</span>
+            <span>Background Processes &amp; Timers</span>
+          </span>
+          <span class="ap-section-badges">
+            @if (processRunningCount() > 0) {
+              <span class="ap-section-running">{{ processRunningCount() }} running</span>
+            }
+            <span class="ap-section-count">{{ processItems().length }}</span>
+          </span>
+        </button>
+        @if (!processesCollapsed()) {
+          @for (item of processItems(); track item.id) {
+            <div
+              class="ap-card"
+              [class.running]="item.status === 'running'"
+              [class.failed]="item.status === 'failed'"
+              [class.clickable]="effectiveScope() === 'all'"
+              (click)="effectiveScope() === 'all' ? openTaskSession(item) : null"
+            >
+              <div class="ap-card-top">
+                <span class="ap-status-icon" aria-hidden="true">
+                  @if (item.status === 'running') {
+                    <span class="ap-spinner"></span>
+                  } @else {
+                    <span
+                      class="ap-dot"
+                      [class.completed]="item.status === 'completed'"
+                      [class.failed]="item.status === 'failed'"
+                      [class.killed]="item.status === 'killed'"
+                    ></span>
+                  }
+                </span>
+                <span class="ap-card-title" [title]="item.title">{{ item.title }}</span>
+                <span class="ap-status-pill" [attr.data-status]="item.status">
+                  {{ statusLabel(item) }}
+                </span>
+              </div>
+
+              @if (item.detail && item.detail !== item.title) {
+                <div class="ap-card-code" [title]="item.detail">{{ item.detail }}</div>
+              } @else if (item.currentActivity) {
+                <div class="ap-card-detail">{{ item.currentActivity }}</div>
+              }
+
+              <div class="ap-card-meta">
+                <span class="ap-kind-badge">{{ kindLabel(item.kind) }}</span>
+                <span class="ap-engine-badge">{{ item.engineId }}</span>
+                @if (formatDuration(item); as dur) {
+                  <span class="ap-duration">{{ dur }}</span>
+                }
+                @if (effectiveScope() === 'all' && item.sessionTitle) {
+                  <span class="ap-parent-ref" [title]="item.sessionTitle">
+                    in {{ item.sessionTitle }}
+                  </span>
+                }
+                @if (item.logPath) {
+                  <button
+                    type="button"
+                    class="ap-log-btn"
+                    [title]="item.logPath"
+                    (click)="copyLogPath($event, item)"
+                  >
+                    {{ copiedId() === item.id ? 'Copied' : 'Log path' }}
+                  </button>
+                }
+              </div>
+            </div>
+          }
+        }
+      </section>
+    }
+
+    @if (subagentItems().length > 0) {
+      <section class="ap-section">
+        <button
+          type="button"
+          class="ap-section-head ap-section-toggle"
+          [attr.aria-expanded]="!subagentsCollapsed()"
+          (click)="toggleSubagents()"
+        >
+          <span class="ap-section-left">
+            <span class="ap-chevron" [class.open]="!subagentsCollapsed()" aria-hidden="true">›</span>
+            <span>Subagents</span>
+          </span>
+          <span class="ap-section-badges">
+            @if (subagentRunningCount() > 0) {
+              <span class="ap-section-running">{{ subagentRunningCount() }} running</span>
+            }
+            <span class="ap-section-count">{{ subagentItems().length }}</span>
+          </span>
+        </button>
+        @if (!subagentsCollapsed()) {
+          @for (item of subagentItems(); track item.id) {
+            <div
+              class="ap-card"
+              [class.running]="item.status === 'running'"
+              [class.failed]="item.status === 'failed'"
+              [class.clickable]="!!item.childSessionId || effectiveScope() === 'all'"
+              (click)="openTaskSession(item)"
+            >
+              <div class="ap-card-top">
+                <span class="ap-status-icon" aria-hidden="true">
+                  @if (item.status === 'running') {
+                    <span class="ap-spinner"></span>
+                  } @else {
+                    <span
+                      class="ap-dot"
+                      [class.completed]="item.status === 'completed'"
+                      [class.failed]="item.status === 'failed'"
+                      [class.killed]="item.status === 'killed'"
+                    ></span>
+                  }
+                </span>
+                <span class="ap-card-title" [title]="item.title">{{ item.title }}</span>
+                <span class="ap-status-pill" [attr.data-status]="item.status">
+                  {{ statusLabel(item) }}
+                </span>
+              </div>
+
+              @if (item.currentActivity || item.detail) {
+                <div class="ap-card-detail" [title]="item.detail || item.currentActivity">
+                  {{ item.currentActivity || item.detail }}
+                </div>
+              }
+
+              <div class="ap-card-meta">
+                <span class="ap-engine-badge">{{ item.engineId }}</span>
+                @if (formatDuration(item); as dur) {
+                  <span class="ap-duration">{{ dur }}</span>
+                }
+                @if (effectiveScope() === 'all' && item.sessionTitle) {
+                  <span class="ap-parent-ref" [title]="item.sessionTitle">
+                    in {{ item.sessionTitle }}
+                  </span>
+                }
+                @if (item.childSessionId) {
+                  <span class="ap-open-hint">Open →</span>
+                }
+              </div>
+            </div>
+          }
+        }
+      </section>
+    }
+  </div>
+</aside>

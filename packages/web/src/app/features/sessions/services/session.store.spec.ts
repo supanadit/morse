@@ -106,6 +106,41 @@ describe('SessionStore', () => {
     expect(store.activeWorkingStartedAt()).toBeUndefined();
   });
 
+  it('applies session/snapshot stream events as authoritative state', () => {
+    store.activeSession.set(makeDetail({ streaming: true }));
+    store.streaming.set(true);
+
+    const snapshot = makeDetail({
+      streaming: false,
+      messages: [
+        {
+          id: 'm1',
+          role: 'user',
+          text: 'Hello',
+          createdAt: '2026-12-20T00:00:00.000Z',
+        },
+        {
+          id: 'a1',
+          role: 'assistant',
+          text: 'Done',
+          createdAt: '2026-12-20T00:00:02.000Z',
+        },
+      ],
+      totalMessages: 2,
+    });
+    store.handleSessionStreamEvent('s1', {
+      type: 'session/snapshot',
+      detail: snapshot,
+    });
+
+    expect(store.activeSession()?.messages.map((m) => m.text)).toEqual([
+      'Hello',
+      'Done',
+    ]);
+    expect(store.activeSession()?.streaming).toBe(false);
+    expect(store.streaming()).toBe(false);
+  });
+
   it('handles session/activity and turn/error stream events', () => {
     store.activeSession.set(makeDetail());
     store.handleSessionStreamEvent('s1', {

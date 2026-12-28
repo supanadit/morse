@@ -34,12 +34,21 @@ export interface PendingInteractionEntry {
   resolve: (resolution: ResolveInteractionRequest) => void;
 }
 
+export const ACP_EXTERNAL_QUIESCENCE_MS = 2_500;
+export const ACP_EXTERNAL_TOOL_MAX_QUIET_MS = 120_000;
+
+export type ExternalStreamSource = 'acp' | 'disk';
+
 export interface StreamSessionState {
   record: MorseSessionRecord;
   engineSession?: EngineSession;
   messages: SessionMessage[];
   events$: EventChannel<RuntimeEvent>;
   streaming: boolean;
+  externalStreaming?: boolean;
+  externalSource?: ExternalStreamSource;
+  lastExternalEventAt?: number;
+  allowUnsolicitedUpdates?: boolean;
   currentModelId?: string;
   currentThinkingLevel?: string;
   usage?: Partial<SessionUsage>;
@@ -56,6 +65,48 @@ export interface StreamHandlerDeps {
   globalEvents$: EventChannel<RuntimeEvent>;
   emitActivity: (managed: StreamSessionState, activity: SessionActivity) => void;
   emitUsage: (managed: StreamSessionState) => void;
+  emitSessionUpsert?: (managed: StreamSessionState) => void;
+  scheduleExternalSettle?: (managed: StreamSessionState) => void;
+}
+
+export function hasActiveRunningToolStep(
+  managed: Pick<StreamSessionState, 'messages' | 'activeAssistantMessageId'>,
+): boolean {
+  const active = managed.activeAssistantMessageId
+    ? managed.messages.find((m) => m.id === managed.activeAssistantMessageId)
+    : undefined;
+  return Boolean(
+    active?.steps?.some((s) => s.kind === 'tool' && s.status === 'running'),
+  );
+}
+
+/**
+ * Returns true when an unsolicited ACP wake stream is currently active and
+ * should not be overwritten by background disk polling.
+ */
+export function isAcpExternalActive(
+  managed: Pick<
+    StreamSessionState,
+    | 'externalStreaming'
+    | 'externalSource'
+    | 'lastExternalEventAt'
+    | 'messages'
+    | 'activeAssistantMessageId'
+  >,
+  nowMs = Date.now(),
+  quiescenceMs = ACP_EXTERNAL_QUIESCENCE_MS,
+): boolean {
+  if (!managed.externalStreaming || managed.externalSource !== 'acp') {
+    return false;
+  }
+  const quietMs =
+    managed.lastExternalEventAt !== undefined
+      ? nowMs - managed.lastExternalEventAt
+      : Number.POSITIVE_INFINITY;
+  if (quietMs < quiescenceMs) {
+    return true;
+  }
+  return hasActiveRunningToolStep(managed) && quietMs < ACP_EXTERNAL_TOOL_MAX_QUIET_MS;
 }
 
 /**
@@ -258,7 +309,14 @@ export function applyReplayEvent(
  * Handles a live streaming event emitted by an attached EngineSession.
  */
 export function handleEngineEvent(
-  deps: Pick<StreamHandlerDeps, 'enginesService' | 'emitActivity' | 'emitUsage'>,
+  deps: Pick<
+    StreamHandlerDeps,
+    | 'enginesService'
+    | 'emitActivity'
+    | 'emitUsage'
+    | 'emitSessionUpsert'
+    | 'scheduleExternalSettle'
+  >,
   managed: StreamSessionState,
   event: EngineEvent,
 ): void {
@@ -285,12 +343,6 @@ export function handleEngineEvent(
     return;
   }
 
-  // Ignore unsolicited startup banners (e.g. pi-acp's Skills/Prompts/Extensions
-  // splash emitted right after session/new) when no prompt turn is active.
-  if (!managed.streaming) {
-    return;
-  }
-
   // Hidden handoff compaction turn: collect assistant text silently without
   // polluting the visible transcript.
   if (managed.handoffCapture) {
@@ -303,9 +355,63 @@ export function handleEngineEvent(
     return;
   }
 
+  const isUnsolicited = !managed.streaming;
+  if (isUnsolicited) {
+    const allowsUnsolicited =
+      managed.allowUnsolicitedUpdates ??
+      Boolean(managed.engineSession?.engine.capabilities.unsolicitedUpdates);
+    // Ignore unsolicited startup banners (e.g. pi-acp's Skills/Prompts/Extensions
+    // splash emitted right after session/new) on engines that do not advertise
+    // unsolicited async updates.
+    if (!allowsUnsolicited) {
+      return;
+    }
+  }
+
+  const beginUnsolicitedIfNeeded = (): void => {
+    if (!isUnsolicited) {
+      return;
+    }
+    const wasExternal = Boolean(managed.externalStreaming);
+    managed.externalStreaming = true;
+    managed.externalSource = 'acp';
+    managed.lastExternalEventAt = nowMs;
+    if (!wasExternal) {
+      managed.activeAssistantMessageId = undefined;
+      managed.activeUserMessageId = undefined;
+      deps.emitSessionUpsert?.(managed);
+    }
+    deps.scheduleExternalSettle?.(managed);
+  };
+
+  if (isUnsolicited && updateKind === 'user_message_chunk') {
+    const textChunk = extractUpdateText(event.payload);
+    const imageAtt = extractUpdateImage(event.payload);
+    if (
+      (textChunk !== undefined && textChunk.length > 0) ||
+      imageAtt !== undefined
+    ) {
+      beginUnsolicitedIfNeeded();
+      const userMsg = getOrCreateUserMessage(managed, now);
+      if (textChunk !== undefined) {
+        userMsg.text += textChunk;
+      }
+      if (imageAtt !== undefined) {
+        userMsg.attachments = [...(userMsg.attachments ?? []), imageAtt];
+      }
+      managed.record.updatedAt = nowMs;
+      managed.events$.next({
+        type: 'session/message',
+        data: compactMessageForWire(userMsg),
+      });
+    }
+    return;
+  }
+
   if (updateKind === 'agent_message_chunk') {
     const textChunk = extractUpdateText(event.payload);
-    if (textChunk !== undefined) {
+    if (textChunk !== undefined && (!isUnsolicited || textChunk.length > 0)) {
+      beginUnsolicitedIfNeeded();
       const hadActive = Boolean(
         managed.activeAssistantMessageId &&
           managed.messages.some(
@@ -344,7 +450,11 @@ export function handleEngineEvent(
     }
   } else if (updateKind === 'agent_thought_chunk') {
     const thoughtChunk = extractUpdateText(event.payload);
-    if (thoughtChunk !== undefined) {
+    if (
+      thoughtChunk !== undefined &&
+      (!isUnsolicited || thoughtChunk.length > 0)
+    ) {
+      beginUnsolicitedIfNeeded();
       const hadActive = Boolean(
         managed.activeAssistantMessageId &&
           managed.messages.some(
@@ -392,6 +502,7 @@ export function handleEngineEvent(
     updateKind === 'tool_call' ||
     updateKind === 'tool_call_update'
   ) {
+    beginUnsolicitedIfNeeded();
     const hadActive = Boolean(
       managed.activeAssistantMessageId &&
         managed.messages.some((m) => m.id === managed.activeAssistantMessageId),

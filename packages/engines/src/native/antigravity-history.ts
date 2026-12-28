@@ -1,13 +1,16 @@
 import {
   appendAssistantStepSegment,
   appendAssistantTextSegment,
+  deriveSessionId,
   type EngineReadHistoryOptions,
   type EngineSessionHistory,
 } from '@morse/core';
 import type {
   PromptAttachment,
+  SessionBackgroundTask,
   SessionMessage,
   SessionTraceStep,
+  TraceStepStatus,
 } from '@morse/protocol';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -16,7 +19,12 @@ import { asFiniteNumber as asNumber } from './shared/json.js';
 
 const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_TOOL_OUTPUT_CHARS = 16_000;
-const EXTERNAL_STREAMING_WINDOW_MS = 15_000;
+/**
+ * Crash-safety staleness ceiling for `RUNNING` entries or pending tool calls.
+ * Must be generous enough that long thinking, tools, or subagent waits do not
+ * prematurely flip `streaming` to false and drain queued prompts mid-turn.
+ */
+const EXTERNAL_STREAMING_WINDOW_MS = 10 * 60_000;
 const THINKING_SUFFIX_RE = /-(low|medium|high|xhigh)$/i;
 
 interface RawTranscriptEntry {
@@ -117,7 +125,13 @@ export function readAntigravitySessionHistory(
 
   const messages: SessionMessage[] = [];
   let currentAssistant: SessionMessage | undefined;
-  let pendingTools: SessionTraceStep[] = [];
+  let pendingTools: Array<{
+    step: SessionTraceStep;
+    name: string;
+    args: unknown;
+    createdAt: string;
+  }> = [];
+  const bgTasksById = new Map<string, SessionBackgroundTask>();
   let totalInput = 0;
   let totalOutput = 0;
   let totalCacheRead = 0;
@@ -125,9 +139,9 @@ export function readAntigravitySessionHistory(
   let hasUsage = false;
 
   const finalizePendingTools = () => {
-    for (const step of pendingTools) {
-      if (step.status === 'running') {
-        step.status = 'completed';
+    for (const item of pendingTools) {
+      if (item.step.status === 'running') {
+        item.step.status = 'completed';
       }
     }
     pendingTools = [];
@@ -187,6 +201,22 @@ export function readAntigravitySessionHistory(
         continue;
       }
 
+      const isReactiveWake =
+        source !== 'USER_EXPLICIT' &&
+        !rawContent.includes('<USER_REQUEST>') &&
+        attachments.length === 0;
+      if (isReactiveWake) {
+        reconcileAgyBgTaskCompletion(bgTasksById, rawContent, createdAt);
+        messages.push({
+          id: `agy-step-${stepIndex}`,
+          role: 'system',
+          systemKind: 'wake',
+          text: summarize(text) || text,
+          createdAt,
+        });
+        continue;
+      }
+
       messages.push({
         id: `agy-step-${stepIndex}`,
         role: 'user',
@@ -219,6 +249,17 @@ export function readAntigravitySessionHistory(
       const thinking = asString(entry.thinking);
       const content = asString(entry.content);
       const toolCalls = Array.isArray(entry.tool_calls) ? entry.tool_calls : [];
+      // A CANCELED/ERROR planner response will never receive trailing GENERIC
+      // results for its tool calls, so those steps must not stay marked as
+      // running (which would keep the session "streaming" after an abort).
+      const terminalPlannerStatus =
+        status === 'CANCELED' ||
+        status === 'CANCELLED' ||
+        status === 'ABORTED' ||
+        status === 'ERROR';
+      const terminalStepStatus: TraceStepStatus = terminalPlannerStatus
+        ? 'failed'
+        : 'running';
 
       if (!thinking && !content && toolCalls.length === 0) {
         continue;
@@ -271,9 +312,11 @@ export function readAntigravitySessionHistory(
           title: name,
           ...(preview ? { preview } : {}),
           ...(inputText ? { input: inputText } : {}),
-          status: 'running',
+          status: terminalStepStatus,
         };
-        pendingTools.push(step);
+        if (!terminalPlannerStatus) {
+          pendingTools.push({ step, name, args: parsedArgs, createdAt });
+        }
         appendAssistantStepSegment(currentAssistant, step);
       }
 
@@ -284,10 +327,11 @@ export function readAntigravitySessionHistory(
     }
 
     if (type === 'GENERIC') {
-      const step = pendingTools.shift();
-      if (!step) {
+      const pending = pendingTools.shift();
+      if (!pending) {
         continue;
       }
+      const step = pending.step;
       if (status === 'ERROR') {
         step.status = 'failed';
       } else if (status === 'RUNNING') {
@@ -303,13 +347,26 @@ export function readAntigravitySessionHistory(
             ? `${rawOut.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n…`
             : rawOut;
       }
+      if (status !== 'ERROR' && status !== 'RUNNING') {
+        recordAgyBackgroundTask(
+          bgTasksById,
+          pending.name,
+          pending.args,
+          rawOut,
+          pending.createdAt,
+          createdAt,
+        );
+      }
     }
   }
 
   const lastEntry = entries[entries.length - 1];
   const lastStatus = asString(lastEntry?.status);
+  const hasPendingRunningTools = pendingTools.some(
+    (item) => item.step.status === 'running',
+  );
   const activelyStreaming =
-    lastStatus === 'RUNNING' &&
+    (lastStatus === 'RUNNING' || hasPendingRunningTools) &&
     mtimeMs > 0 &&
     Date.now() - mtimeMs <= EXTERNAL_STREAMING_WINDOW_MS;
 
@@ -330,9 +387,18 @@ export function readAntigravitySessionHistory(
     return undefined;
   }
 
+  const backgroundTasks = [...bgTasksById.values()];
+  const runningBgCount = backgroundTasks.filter(
+    (t) => t.status === 'running',
+  ).length;
+
   return {
     messages,
     ...(activelyStreaming ? { streaming: true } : {}),
+    ...(runningBgCount > 0
+      ? { backgroundActive: true, activeSubagents: runningBgCount }
+      : {}),
+    ...(backgroundTasks.length > 0 ? { backgroundTasks } : {}),
     ...(hasUsage
       ? {
           usage: {
@@ -505,6 +571,149 @@ function summarize(text: string): string {
     .find((l) => l.length > 0);
   if (!firstLine) return '';
   return firstLine.length > 100 ? `${firstLine.slice(0, 97)}...` : firstLine;
+}
+
+function recordAgyBackgroundTask(
+  tasks: Map<string, SessionBackgroundTask>,
+  toolName: string,
+  args: unknown,
+  output: string,
+  startedAt: string,
+  completedAt: string,
+): void {
+  const argsRec =
+    args && typeof args === 'object' && !Array.isArray(args)
+      ? (args as Record<string, unknown>)
+      : undefined;
+
+  if (toolName === 'run_command') {
+    const taskIdMatch =
+      /running as a background task with task id:\s*([^\s.,]+)/i.exec(output);
+    if (!taskIdMatch?.[1]) {
+      return;
+    }
+    const taskId = taskIdMatch[1];
+    const logMatch =
+      /Task logs are available at:\s*(?:file:\/\/)?([^\s\n]+)/i.exec(output);
+    const command = asString(argsRec?.['CommandLine'])?.trim();
+    const summary = asString(argsRec?.['toolSummary'])?.trim();
+    tasks.set(taskId, {
+      id: `agy-task-${taskId}`,
+      kind: 'process',
+      title: summary || (command ? summarize(command) : 'Background command'),
+      ...(command ? { detail: command } : {}),
+      status: 'running',
+      startedAt,
+      engineTaskId: taskId,
+      ...(logMatch?.[1] ? { logPath: logMatch[1] } : {}),
+      currentActivity: 'Running in background…',
+    });
+    return;
+  }
+
+  if (toolName === 'invoke_subagent') {
+    const convMatch =
+      /conversation(?:\s*id|Id)["':\s=]+([a-zA-Z0-9_-]{8,})/i.exec(output);
+    const subId = convMatch?.[1] ?? `sub-${tasks.size + 1}`;
+    const role = asString(argsRec?.['Role'])?.trim();
+    const typeName = asString(argsRec?.['TypeName'])?.trim();
+    const prompt = asString(argsRec?.['Prompt'])?.trim();
+    tasks.set(subId, {
+      id: `agy-sub-${subId}`,
+      kind: 'subagent',
+      title: role || typeName || 'Subagent',
+      ...(prompt ? { detail: summarize(prompt) } : {}),
+      status: 'running',
+      startedAt,
+      engineTaskId: subId,
+      ...(convMatch?.[1]
+        ? {
+            childSessionId: deriveSessionId({
+              engine: 'agy',
+              sessionId: convMatch[1],
+            }),
+          }
+        : {}),
+      currentActivity: 'Running…',
+    });
+    return;
+  }
+
+  if (toolName === 'schedule') {
+    const taskIdMatch = /task\s*id["':\s=]+([^\s.,"]+)/i.exec(output);
+    const id = taskIdMatch?.[1] ?? `timer-${tasks.size + 1}`;
+    const cron = asString(argsRec?.['CronExpression'])?.trim();
+    const dur = asNumber(argsRec?.['DurationSeconds']);
+    const prompt = asString(argsRec?.['Prompt'])?.trim();
+    tasks.set(id, {
+      id: `agy-timer-${id}`,
+      kind: 'timer',
+      title: cron
+        ? `Cron (${cron})`
+        : dur !== undefined
+          ? `Timer (${dur}s)`
+          : 'Scheduled task',
+      ...(prompt ? { detail: summarize(prompt) } : {}),
+      status: 'running',
+      startedAt,
+      engineTaskId: id,
+    });
+    return;
+  }
+
+  if (toolName === 'manage_task' && asString(argsRec?.['Action']) === 'kill') {
+    const taskId = asString(argsRec?.['TaskId'])?.trim();
+    if (taskId) {
+      const existing = tasks.get(taskId);
+      if (existing) {
+        existing.status = 'killed';
+        existing.completedAt = completedAt;
+        existing.currentActivity = undefined;
+      }
+    }
+  }
+}
+
+function reconcileAgyBgTaskCompletion(
+  tasks: Map<string, SessionBackgroundTask>,
+  rawContent: string,
+  completedAt: string,
+): void {
+  const idMatch =
+    /(?:task id|sender)[=":\s]+([^\s"\]]+)/i.exec(rawContent);
+  const exitMatch = /exited with code\s+(-?\d+)/i.exec(rawContent);
+  const exitCode = exitMatch ? Number(exitMatch[1]) : undefined;
+  const killed = /was canceled|killed/i.test(rawContent);
+
+  if (idMatch?.[1]) {
+    const target = tasks.get(idMatch[1]);
+    if (target && target.status === 'running') {
+      target.status = killed
+        ? 'killed'
+        : exitCode !== undefined && exitCode !== 0
+          ? 'failed'
+          : 'completed';
+      target.completedAt = completedAt;
+      if (exitCode !== undefined) target.exitCode = exitCode;
+      target.currentActivity = undefined;
+      return;
+    }
+  }
+  if (/finished|completed|exited|canceled/i.test(rawContent)) {
+    const firstRunning = [...tasks.values()].find(
+      (t) => t.status === 'running',
+    );
+    if (firstRunning) {
+      firstRunning.status = killed
+        ? 'killed'
+        : exitCode !== undefined && exitCode !== 0
+          ? 'failed'
+          : 'completed';
+      firstRunning.completedAt = completedAt;
+      if (exitCode !== undefined) firstRunning.exitCode = exitCode;
+      firstRunning.currentActivity = undefined;
+    }
+  }
 }
 
 function asString(value: unknown): string | undefined {
