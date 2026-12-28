@@ -56,10 +56,25 @@
                   [streaming]="isSegmentStreaming(isLast, isLastSeg, seg)"
                 />
               } @else if (seg.text.trim().length > 0) {
-                <div
-                  class="message-text md-content"
-                  [innerHTML]="renderMessageHtml(seg.text)"
-                ></div>
+                @for (part of parseMessageBody(seg.text, message); track $index) {
+                  @if (part.kind === 'context') {
+                    <app-hermes-context-block
+                      [priorContextHtml]="
+                        part.priorContext
+                          ? renderMessageHtml(part.priorContext)
+                          : ''
+                      "
+                      [summaryHtml]="
+                        part.summary ? renderMessageHtml(part.summary) : ''
+                      "
+                    />
+                  } @else {
+                    <div
+                      class="message-text md-content"
+                      [innerHTML]="renderMessageHtml(part.text)"
+                    ></div>
+                  }
+                }
               }
             }
             @if (
@@ -129,10 +144,25 @@
                 ></div>
               }
             } @else {
-              <div
-                class="message-text md-content"
-                [innerHTML]="renderMessageHtml(message.text)"
-              ></div>
+              @for (part of parseMessageBody(message.text, message); track $index) {
+                @if (part.kind === 'context') {
+                  <app-hermes-context-block
+                    [priorContextHtml]="
+                      part.priorContext
+                        ? renderMessageHtml(part.priorContext)
+                        : ''
+                    "
+                    [summaryHtml]="
+                      part.summary ? renderMessageHtml(part.summary) : ''
+                    "
+                  />
+                } @else {
+                  <div
+                    class="message-text md-content"
+                    [innerHTML]="renderMessageHtml(part.text)"
+                  ></div>
+                }
+              }
             }
             @if (
               streaming() &&

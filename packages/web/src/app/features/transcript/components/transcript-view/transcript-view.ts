@@ -25,11 +25,16 @@ import {
   type ParsedUserMessage,
 } from '@shared/domain/attached-files';
 import { parseLineRangeFragment } from '@shared/domain/pin';
+import {
+  parseHermesInjectedContext,
+  type HermesContextPart,
+} from '@shared/domain/hermes-injected-context';
 import { renderMarkdown } from '@shared/utils/markdown';
 import type { ModelOption } from '@shared/domain/model-option';
 import type { ImagePreviewItem } from '@shared/ui/image-lightbox-modal/image-lightbox-modal.models';
 import { MessageAttachments } from '@features/transcript/components/message-attachments/message-attachments';
 import { TranscriptDivider } from '@features/transcript/components/transcript-divider/transcript-divider';
+import { HermesContextBlock } from '@features/transcript/components/hermes-context-block/hermes-context-block';
 import { TurnMinimap } from '@features/transcript/components/turn-minimap/turn-minimap';
 import { TurnTrace } from '@features/transcript/components/turn-trace/turn-trace';
 import type { TurnMinimapItem } from '@shared/domain/session-ui-events';
@@ -49,6 +54,7 @@ import type {
     TurnTrace,
     TurnMinimap,
     TranscriptDivider,
+    HermesContextBlock,
     MessageAttachments,
   ],
   templateUrl: './transcript-view.html',
@@ -90,6 +96,7 @@ export class TranscriptView {
     viewChild<ElementRef<HTMLElement>>('transcriptEl');
 
   private readonly safeHtmlCache = new Map<string, SafeHtml>();
+  private readonly messageBodyCache = new Map<string, HermesContextPart[]>();
   protected readonly copiedMessageId = signal<string | null>(null);
   protected readonly editingMessageId = signal<string | null>(null);
   protected readonly editingMessageText = signal('');
@@ -114,6 +121,30 @@ export class TranscriptView {
 
   protected parseUserMessageView(message: SessionMessage): ParsedUserMessage {
     return parseUserMessage(message);
+  }
+
+  protected parseMessageBody(
+    text: string,
+    message: SessionMessage,
+  ): HermesContextPart[] {
+    if (!text) return [];
+    const engineId = message.engineId ?? this.session().engineId;
+    if (engineId !== 'hermes') {
+      return [{ kind: 'text', text }];
+    }
+    const cached = this.messageBodyCache.get(text);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const parts = parseHermesInjectedContext(text);
+    if (this.messageBodyCache.size >= 400) {
+      const oldest = this.messageBodyCache.keys().next().value;
+      if (oldest !== undefined) {
+        this.messageBodyCache.delete(oldest);
+      }
+    }
+    this.messageBodyCache.set(text, parts);
+    return parts;
   }
 
   protected renderMessageHtml(text: string): SafeHtml {
