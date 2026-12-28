@@ -112,6 +112,36 @@ export class EngineOpenClaw extends AcpEngine {
     return [...byId.values()];
   }
 
+  override async listNativeSessions(
+    options?: EngineSessionListOptions,
+  ): Promise<EngineSessionSummary[] | undefined> {
+    let sessions: EngineSessionSummary[];
+    try {
+      sessions = await this.openClawNative.listGatewaySessions(
+        this.nativeContext(),
+      );
+    } catch {
+      return undefined;
+    }
+    const cwdFilter = options?.cwd?.trim();
+    const filtered = cwdFilter
+      ? sessions.filter((session) => session.cwd === cwdFilter)
+      : sessions;
+    return filtered.sort((a, b) =>
+      (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''),
+    );
+  }
+
+  override async deleteSession(sessionId: string): Promise<void> {
+    const normalizedId =
+      extractOpenClawSessionIdentity(sessionId) ?? sessionId;
+    const key =
+      this.sessionKeyById.get(normalizedId) ??
+      normalizeOpenClawSessionKey(sessionId);
+    await this.openClawNative.deleteSession(this.nativeContext(), key);
+    this.sessionKeyById.delete(normalizedId);
+  }
+
   private async attachNativeModels(session: EngineSession): Promise<void> {
     if (session.models.length > 0) {
       return;

@@ -4,6 +4,8 @@ import {
   OpenClawNative,
   extractOpenClawSessionIdentity,
   normalizeOpenClawSessionKey,
+  openClawGatewaySessionToSummary,
+  parseOpenClawGatewaySessionsOutput,
   parseOpenClawModelsOutput,
   resolveOpenClawStateDir,
   sanitizeOpenClawReplayEvents,
@@ -206,5 +208,70 @@ describe('OpenClawNative', () => {
       (sanitized[1]?.payload as { content: { text: string } }).content.text,
     ).toBe('Yes!');
     expect((sanitized[2]?.payload as { text: string }).text).toBe('Second turn');
+  });
+
+  it('filters blank gateway sessions and maps populated ones to summaries', () => {
+    const stdout = JSON.stringify({
+      sessions: [
+        {
+          key: 'agent:main:acp-bridge:probe-uuid',
+          hasMessages: false,
+          spawnedCwd: '/repo',
+          updatedAt: 1000,
+        },
+        {
+          key: 'agent:main:acp-bridge:chat-uuid',
+          hasMessages: true,
+          spawnedCwd: '/repo',
+          derivedTitle: 'Fix reconcile',
+          updatedAt: 2000,
+        },
+        {
+          key: 'agent:main:acp-bridge:untitled-uuid',
+          hasMessages: true,
+          spawnedCwd: '/repo',
+          updatedAt: 3000,
+        },
+        {
+          key: 'agent:main:subagent-uuid',
+          hasMessages: true,
+          spawnedBy: 'agent:main:acp-bridge:chat-uuid',
+          subagentRole: 'researcher',
+          updatedAt: 4000,
+        },
+      ],
+    });
+
+    const rows = parseOpenClawGatewaySessionsOutput(stdout);
+    expect(rows).toHaveLength(4);
+    const summaries = rows
+      .map((row) => openClawGatewaySessionToSummary(row))
+      .filter((summary) => summary !== undefined);
+
+    expect(summaries).toEqual([
+      {
+        sessionId: 'chat-uuid',
+        cwd: '/repo',
+        title: 'Fix reconcile',
+        updatedAt: new Date(2000).toISOString(),
+      },
+      {
+        sessionId: 'untitled-uuid',
+        cwd: '/repo',
+        updatedAt: new Date(3000).toISOString(),
+      },
+      {
+        sessionId: 'agent:main:subagent-uuid',
+        cwd: '',
+        updatedAt: new Date(4000).toISOString(),
+        parentSessionId: 'chat-uuid',
+        subagent: true,
+      },
+    ]);
+  });
+
+  it('returns an empty list for malformed gateway sessions output', () => {
+    expect(parseOpenClawGatewaySessionsOutput('not json')).toEqual([]);
+    expect(parseOpenClawGatewaySessionsOutput('{}')).toEqual([]);
   });
 });

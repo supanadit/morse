@@ -1,5 +1,9 @@
 import { join } from 'node:path';
-import type { EngineEvent, EngineModelOption } from '@morse/core';
+import type {
+  EngineEvent,
+  EngineModelOption,
+  EngineSessionSummary,
+} from '@morse/core';
 import type { EngineTuiAction } from '@morse/protocol';
 import { execCliFile } from '../transport/spawn-cli.js';
 import {
@@ -12,6 +16,8 @@ import { asArray, asObject, asPositiveNumber, asString } from './shared/json.js'
 
 const OPENCLAW_CLI_TIMEOUT_MS = 15_000;
 const OPENCLAW_CLI_MAX_BUFFER_BYTES = 2 * 1024 * 1024;
+const OPENCLAW_GATEWAY_LIST_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+const OPENCLAW_GATEWAY_LIST_LIMIT = 5_000;
 
 export interface OpenClawModelsCatalog {
   models: EngineModelOption[];
@@ -205,6 +211,116 @@ export function sanitizeOpenClawReplayEvents(
   });
 }
 
+export interface OpenClawGatewaySession {
+  key: string;
+  derivedTitle?: string;
+  displayName?: string;
+  label?: string;
+  spawnedCwd?: string;
+  spawnedWorkspaceDir?: string;
+  updatedAt?: number;
+  hasMessages?: boolean;
+  parentSessionKey?: string;
+  spawnedBy?: string;
+  subagentRole?: string;
+}
+
+/**
+ * Parses `openclaw gateway call sessions.list --json` output into raw Gateway
+ * session rows, preserving `hasMessages` so blank placeholder sessions (e.g.
+ * abandoned ACP `session/new` probes) can be excluded from reconcile.
+ */
+export function parseOpenClawGatewaySessionsOutput(
+  stdout: string,
+): OpenClawGatewaySession[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return [];
+  }
+
+  const root = asObject(parsed);
+  const rawList = Array.isArray(parsed)
+    ? parsed
+    : (asArray(root?.['sessions']) ?? []);
+
+  const sessions: OpenClawGatewaySession[] = [];
+  for (const item of rawList) {
+    const raw = asObject(item);
+    if (!raw) continue;
+    const key = asString(raw['key'])?.trim();
+    if (!key) continue;
+
+    const derivedTitle = asString(raw['derivedTitle'])?.trim();
+    const displayName = asString(raw['displayName'])?.trim();
+    const label = asString(raw['label'])?.trim();
+    const spawnedCwd = asString(raw['spawnedCwd'])?.trim();
+    const spawnedWorkspaceDir = asString(raw['spawnedWorkspaceDir'])?.trim();
+    const parentSessionKey = asString(raw['parentSessionKey'])?.trim();
+    const spawnedBy = asString(raw['spawnedBy'])?.trim();
+    const subagentRole = asString(raw['subagentRole'])?.trim();
+    const updatedAt = raw['updatedAt'];
+    const hasMessages = raw['hasMessages'];
+
+    sessions.push({
+      key,
+      ...(derivedTitle ? { derivedTitle } : {}),
+      ...(displayName ? { displayName } : {}),
+      ...(label ? { label } : {}),
+      ...(spawnedCwd ? { spawnedCwd } : {}),
+      ...(spawnedWorkspaceDir ? { spawnedWorkspaceDir } : {}),
+      ...(typeof updatedAt === 'number' && Number.isFinite(updatedAt)
+        ? { updatedAt }
+        : {}),
+      ...(typeof hasMessages === 'boolean' ? { hasMessages } : {}),
+      ...(parentSessionKey ? { parentSessionKey } : {}),
+      ...(spawnedBy ? { spawnedBy } : {}),
+      ...(subagentRole ? { subagentRole } : {}),
+    });
+  }
+  return sessions;
+}
+
+/**
+ * Projects a Gateway session row into an {@link EngineSessionSummary},
+ * skipping blank placeholder sessions that never received messages and
+ * normalizing ACP bridge keys to their bare session id.
+ */
+export function openClawGatewaySessionToSummary(
+  row: OpenClawGatewaySession,
+): EngineSessionSummary | undefined {
+  if (row.hasMessages === false) {
+    return undefined;
+  }
+  const sessionId = extractOpenClawSessionIdentity(row.key);
+  if (!sessionId) {
+    return undefined;
+  }
+  const rawTitle = row.derivedTitle ?? row.displayName ?? row.label;
+  const title = rawTitle
+    ? sanitizeOpenClawSessionTitle(rawTitle, row.key)
+    : undefined;
+  const cwd = row.spawnedCwd ?? row.spawnedWorkspaceDir ?? '';
+  const updatedAt =
+    row.updatedAt !== undefined
+      ? new Date(row.updatedAt).toISOString()
+      : undefined;
+  const parentKey = row.parentSessionKey ?? row.spawnedBy;
+  const parentSessionId = parentKey
+    ? extractOpenClawSessionIdentity(parentKey)
+    : undefined;
+  const subagent = row.subagentRole !== undefined || row.spawnedBy !== undefined;
+  return {
+    sessionId,
+    cwd,
+    ...(title ? { title } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
+    ...(parentSessionId ? { parentSessionId } : {}),
+    ...(subagent ? { subagent: true } : {}),
+  };
+}
+
 export function resolveOpenClawStateDir(
   env: NodeJS.ProcessEnv = process.env,
 ): string {
@@ -266,6 +382,66 @@ export class OpenClawNative extends EngineNative {
       if (parsed && parsed['ok'] === false) {
         const reason = asString(parsed['error']) ?? 'unknown error';
         throw new Error(`OpenClaw failed to set model: ${reason}`);
+      }
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        return;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Lists Gateway sessions with `hasMessages` metadata, enabling reconcile to
+   * skip blank placeholder sessions that never received any messages.
+   */
+  async listGatewaySessions(
+    context: EngineNativeContext,
+  ): Promise<EngineSessionSummary[]> {
+    const params = JSON.stringify({ limit: OPENCLAW_GATEWAY_LIST_LIMIT });
+    const { stdout } = await execCliFile(
+      context.command,
+      ['gateway', 'call', 'sessions.list', '--params', params, '--json'],
+      {
+        env: context.env,
+        timeout: OPENCLAW_CLI_TIMEOUT_MS,
+        maxBuffer: OPENCLAW_GATEWAY_LIST_MAX_BUFFER_BYTES,
+      },
+    );
+    const summaries: EngineSessionSummary[] = [];
+    for (const row of parseOpenClawGatewaySessionsOutput(stdout)) {
+      const summary = openClawGatewaySessionToSummary(row);
+      if (summary) {
+        summaries.push(summary);
+      }
+    }
+    return summaries;
+  }
+
+  /**
+   * Permanently deletes a Gateway session by key. Used to clean up throwaway
+   * model-probe sessions and to honour Morse session deletions.
+   */
+  async deleteSession(
+    context: EngineNativeContext,
+    sessionId: string,
+  ): Promise<void> {
+    const key = normalizeOpenClawSessionKey(sessionId);
+    const params = JSON.stringify({ key, deleteTranscript: true });
+    const { stdout } = await execCliFile(
+      context.command,
+      ['gateway', 'call', 'sessions.delete', '--params', params, '--json'],
+      {
+        env: context.env,
+        timeout: OPENCLAW_CLI_TIMEOUT_MS,
+        maxBuffer: OPENCLAW_CLI_MAX_BUFFER_BYTES,
+      },
+    );
+    try {
+      const parsed = asObject(JSON.parse(stdout));
+      if (parsed && parsed['ok'] === false) {
+        const reason = asString(parsed['error']) ?? 'unknown error';
+        throw new Error(`OpenClaw failed to delete session: ${reason}`);
       }
     } catch (error) {
       if (error instanceof SyntaxError) {

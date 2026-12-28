@@ -70,11 +70,14 @@ export {
   OpenClawNative,
   extractOpenClawSessionIdentity,
   normalizeOpenClawSessionKey,
+  openClawGatewaySessionToSummary,
+  parseOpenClawGatewaySessionsOutput,
   parseOpenClawModelsOutput,
   resolveOpenClawStateDir,
   sanitizeOpenClawReplayEvents,
   sanitizeOpenClawSessionTitle,
   stripOpenClawWorkingDirPrefix,
+  type OpenClawGatewaySession,
   type OpenClawModelsCatalog,
 } from './native/openclaw.js';
 export {

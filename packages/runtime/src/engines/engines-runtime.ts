@@ -173,6 +173,13 @@ export class EnginesRuntime {
         };
 
         try {
+          if (engine.deleteSession) {
+            await engine.deleteSession(probeSession.id);
+          }
+        } catch {
+          // Ignore delete errors on probe session
+        }
+        try {
           await probeSession.close();
         } catch {
           // Ignore close errors on probe session
