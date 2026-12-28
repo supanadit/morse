@@ -409,3 +409,45 @@
   background: var(--surface-hover);
   color: var(--text-primary);
 }
+
+.ap-stop-btn {
+  margin-left: auto;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, #f87171 45%, var(--border-subtle));
+  border-radius: 4px;
+  background: color-mix(in srgb, #ef4444 10%, transparent);
+  color: #fca5a5;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.ap-stop-btn:hover:not(:disabled) {
+  border-color: #f87171;
+  background: color-mix(in srgb, #ef4444 22%, transparent);
+  color: #fee2e2;
+}
+
+.ap-stop-btn.prompt {
+  border-color: var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.ap-stop-btn.prompt:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.ap-stop-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ap-open-hint + .ap-stop-btn,
+.ap-log-btn + .ap-stop-btn {
+  margin-left: 2px;
+}

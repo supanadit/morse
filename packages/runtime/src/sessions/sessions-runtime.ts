@@ -41,11 +41,14 @@ import {
   type SetSessionModeRequest,
   type SetSessionModelRequest,
   type SetSessionThinkingRequest,
+  type StopBackgroundTaskRequest,
+  type StopBackgroundTaskResponse,
   type SwitchEngineRequest,
   type SwitchEngineResponse,
   type TraceStepStatus,
 } from '@morse/protocol';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EnginesRuntime } from '../engines/engines-runtime.js';
 import {
@@ -1027,6 +1030,135 @@ export class SessionsRuntime {
     await managed.engineSession?.abort();
   }
 
+  async stopBackgroundTask(
+    id: string,
+    taskId: string,
+    dto: StopBackgroundTaskRequest = {},
+  ): Promise<StopBackgroundTaskResponse> {
+    const managed = await this.ensureHotSession(id);
+    const task = managed.backgroundTasks?.find((t) => t.id === taskId);
+    if (!task) {
+      throw new NotFoundError(`Background task not found: ${taskId}`);
+    }
+    if (task.status !== 'running') {
+      return { ok: true, mode: task.stoppable ?? 'prompt', status: task.status };
+    }
+
+    const markTaskEnded = (status: 'killed' | 'completed', note?: string) => {
+      task.status = status;
+      task.completedAt = new Date().toISOString();
+      task.currentActivity = undefined;
+      if (note) {
+        task.currentActivity = note;
+      }
+      const remaining = (managed.backgroundTasks ?? []).filter(
+        (t) => t.status === 'running',
+      ).length;
+      managed.activeSubagents = remaining > 0 ? remaining : undefined;
+      managed.backgroundActive = remaining > 0 ? true : undefined;
+      this.emitSessionUpsert(managed);
+    };
+
+    const mode =
+      task.stoppable ??
+      (task.pid ? 'kill' : task.childSessionId ? 'abort' : 'prompt');
+
+    if (mode === 'kill' && task.pid) {
+      const pid = task.pid;
+      const matches = doesPidMatchTask(pid, task.detail ?? task.title);
+      if (matches === 'gone') {
+        markTaskEnded('completed');
+        return {
+          ok: true,
+          mode: 'kill',
+          status: 'completed',
+          message: `Process ${pid} had already exited.`,
+        };
+      }
+      if (matches === 'mismatch') {
+        return {
+          ok: false,
+          mode: 'kill',
+          status: 'running',
+          message: `Refusing to kill PID ${pid}: command line no longer matches this task.`,
+        };
+      }
+      try {
+        process.kill(pid, dto.force ? 'SIGKILL' : 'SIGTERM');
+      } catch (error: unknown) {
+        const code = (error as NodeJS.ErrnoException)?.code;
+        if (code === 'ESRCH') {
+          markTaskEnded('completed');
+          return {
+            ok: true,
+            mode: 'kill',
+            status: 'completed',
+            message: `Process ${pid} had already exited.`,
+          };
+        }
+        return {
+          ok: false,
+          mode: 'kill',
+          status: 'running',
+          message:
+            error instanceof Error
+              ? error.message
+              : `Failed to signal PID ${pid}`,
+        };
+      }
+      markTaskEnded('killed');
+      return {
+        ok: true,
+        mode: 'kill',
+        status: 'killed',
+        message: `Sent ${dto.force ? 'SIGKILL' : 'SIGTERM'} to PID ${pid}.`,
+      };
+    }
+
+    if (mode === 'abort' && task.childSessionId) {
+      const child = this.sessions.get(task.childSessionId);
+      if (child?.engineSession) {
+        await this.abortSession(task.childSessionId);
+        markTaskEnded('killed');
+        return {
+          ok: true,
+          mode: 'abort',
+          status: 'killed',
+          message: 'Subagent aborted.',
+        };
+      }
+      // Child session is not attached in this process; ask the parent agent to stop it.
+      const ref = task.engineTaskId ?? task.title;
+      await this.requestAgentStopTask(managed, `Stop subagent ${ref}.`);
+      return {
+        ok: true,
+        mode: 'prompt',
+        status: 'running',
+        message: 'Requested parent agent to stop subagent.',
+      };
+    }
+
+    const ref = task.engineTaskId ?? task.title;
+    await this.requestAgentStopTask(managed, `Stop background task ${ref}.`);
+    return {
+      ok: true,
+      mode: 'prompt',
+      status: 'running',
+      message: 'Asked agent to stop background task.',
+    };
+  }
+
+  private async requestAgentStopTask(
+    managed: ManagedSession,
+    text: string,
+  ): Promise<void> {
+    if (managed.streaming || managed.externalStreaming) {
+      this.queueManager.enqueue(managed.record.id, { text });
+      return;
+    }
+    await this.sendPrompt(managed.record.id, { text });
+  }
+
   resolveInteraction(
     sessionId: string,
     interactionId: string,
@@ -1860,4 +1992,48 @@ export class SessionsRuntime {
   resumeQueue(id: string): SessionQueueState {
     return this.queueManager.resume(id);
   }
+}
+
+function doesPidMatchTask(
+  pid: number,
+  expectedHint: string | undefined,
+): 'match' | 'mismatch' | 'gone' {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return 'mismatch';
+  }
+  let cmdline: string;
+  try {
+    cmdline = readFileSync(`/proc/${pid}/cmdline`, 'utf8')
+      .replaceAll('\0', ' ')
+      .trim();
+  } catch (error: unknown) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === 'ENOENT') {
+      return 'gone';
+    }
+    // Non-Linux platforms without /proc: allow signalling if kill(pid, 0) succeeds.
+    try {
+      process.kill(pid, 0);
+      return 'match';
+    } catch {
+      return 'gone';
+    }
+  }
+  if (!cmdline) {
+    return 'gone';
+  }
+  const normalizedHint = (expectedHint ?? '').trim();
+  if (!normalizedHint) {
+    return 'match';
+  }
+  if (cmdline.includes(normalizedHint)) {
+    return 'match';
+  }
+  const tokens = normalizedHint
+    .split(/[\s"'`;|&()]+/)
+    .filter((tok) => tok.length >= 4);
+  if (tokens.length === 0) {
+    return 'match';
+  }
+  return tokens.some((tok) => cmdline.includes(tok)) ? 'match' : 'mismatch';
 }

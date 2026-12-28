@@ -104,6 +104,7 @@ export class SessionStore {
   readonly reconciling = signal(false);
   readonly streaming = signal(false);
   readonly activity = signal<SessionActivity | null>(null);
+  readonly stoppingTaskIds = signal<ReadonlySet<string>>(new Set());
   readonly queuesBySession = signal<ReadonlyMap<string, SessionQueueState>>(
     new Map(),
   );
@@ -405,6 +406,42 @@ export class SessionStore {
       this.errorMessage.set(
         error instanceof Error ? error.message : 'Failed to rename session',
       );
+    }
+  }
+
+  async stopBackgroundTask(
+    sessionId: string,
+    taskId: string,
+    force = false,
+  ): Promise<void> {
+    const key = `${sessionId}:${taskId}`;
+    this.stoppingTaskIds.update((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+    try {
+      const result = await this.api.stopBackgroundTask(sessionId, taskId, {
+        ...(force ? { force: true } : {}),
+      });
+      if (!result.ok) {
+        this.errorMessage.set(
+          result.message ?? 'Failed to stop background task',
+        );
+      } else if (this.activeSession()?.id === sessionId) {
+        await this.refreshActiveSessionQuietly(sessionId);
+      }
+    } catch (error) {
+      this.errorMessage.set(
+        error instanceof Error ? error.message : 'Failed to stop background task',
+      );
+    } finally {
+      this.stoppingTaskIds.update((prev) => {
+        if (!prev.has(key)) return prev;
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
     }
   }
 

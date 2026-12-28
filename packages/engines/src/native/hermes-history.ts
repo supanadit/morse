@@ -469,6 +469,11 @@ export function readHermesSessionHistoryFromDb(
               ));
           if (isBgStart) {
             const taskKey = `hermes-proc-${callId!}`;
+            const pid = asFiniteNumber(parsedOut?.['pid']);
+            const validPid =
+              pid !== undefined && Number.isInteger(pid) && pid > 0
+                ? pid
+                : undefined;
             let task = bgTasksById.get(taskKey);
             if (!task) {
               task = {
@@ -479,11 +484,17 @@ export function readHermesSessionHistoryFromDb(
                 status: 'running',
                 startedAt: candidate.startedAt,
                 engineTaskId: procSessionId ?? callId!,
+                ...(validPid !== undefined ? { pid: validPid } : {}),
                 currentActivity: 'Running in background…',
               };
               bgTasksById.set(taskKey, task);
-            } else if (procSessionId) {
-              task.engineTaskId = procSessionId;
+            } else {
+              if (procSessionId) {
+                task.engineTaskId = procSessionId;
+              }
+              if (validPid !== undefined) {
+                task.pid = validPid;
+              }
             }
             if (procSessionId) {
               bgTaskByProcId.set(procSessionId, task);
@@ -931,6 +942,10 @@ function reconcileHermesProcessManageOutput(
     if (procId) {
       task.engineTaskId = procId;
       bgTaskByProcId.set(procId, task);
+    }
+    const entryPid = asFiniteNumber(entry['pid']);
+    if (entryPid !== undefined && Number.isInteger(entryPid) && entryPid > 0) {
+      task.pid = entryPid;
     }
 
     if (rawStatus === 'running') {

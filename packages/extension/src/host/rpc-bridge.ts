@@ -327,6 +327,12 @@ export class WebviewRpcBridge implements vscode.Disposable {
         ),
       'sessions/abort': (params) =>
         this.runtime.sessions.abortSession(String(params.id ?? '')),
+      'sessions/backgroundTask/stop': (params) =>
+        this.runtime.sessions.stopBackgroundTask(
+          String(params.id ?? ''),
+          String(params.taskId ?? ''),
+          params.payload,
+        ),
       'sessions/interactions/resolve': (params) =>
         this.runtime.sessions.resolveInteraction(
           String(params.id ?? ''),

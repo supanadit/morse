@@ -28,6 +28,8 @@ import type {
   SetSessionModelRequest,
   SetSessionThinkingRequest,
   SlashCommandOption,
+  StopBackgroundTaskRequest,
+  StopBackgroundTaskResponse,
   SwitchEngineRequest,
   SwitchEngineResponse,
 } from '@morse/protocol';
@@ -308,6 +310,19 @@ export class SessionApiService {
       payload,
       'sessions/mode',
       { id, payload },
+    );
+  }
+
+  stopBackgroundTask(
+    id: string,
+    taskId: string,
+    payload: StopBackgroundTaskRequest = {},
+  ): Promise<StopBackgroundTaskResponse> {
+    return this.transport.post<StopBackgroundTaskResponse>(
+      `/api/sessions/${id}/background-tasks/${encodeURIComponent(taskId)}/stop`,
+      payload,
+      'sessions/backgroundTask/stop',
+      { id, taskId, payload },
     );
   }
 

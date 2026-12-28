@@ -35,6 +35,8 @@ import type {
   SetSessionModeRequest,
   SetSessionModelRequest,
   SetSessionThinkingRequest,
+  StopBackgroundTaskRequest,
+  StopBackgroundTaskResponse,
   SwitchEngineRequest,
   SwitchEngineResponse,
 } from './session.js';
@@ -224,6 +226,14 @@ export interface MorseRpcMap {
   'sessions/abort': {
     params: { id: string };
     result: void;
+  };
+  'sessions/backgroundTask/stop': {
+    params: {
+      id: string;
+      taskId: string;
+      payload?: StopBackgroundTaskRequest;
+    };
+    result: StopBackgroundTaskResponse;
   };
   'sessions/interactions/resolve': {
     params: {

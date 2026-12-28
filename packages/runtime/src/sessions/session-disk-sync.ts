@@ -219,6 +219,8 @@ export function hasBackgroundTasksChanged(
       (a.detail ?? '') !== (b.detail ?? '') ||
       (a.currentActivity ?? '') !== (b.currentActivity ?? '') ||
       a.exitCode !== b.exitCode ||
+      a.pid !== b.pid ||
+      a.stoppable !== b.stoppable ||
       a.childSessionId !== b.childSessionId ||
       a.completedAt !== b.completedAt
     ) {

@@ -12,6 +12,7 @@ import {
 import type {
   BackgroundTaskKind,
   BackgroundTaskStatus,
+  BackgroundTaskStopMode,
   SessionDetail,
   SessionSummary,
 } from '@morse/protocol';
@@ -19,8 +20,17 @@ import { formatWorkingElapsed } from '@features/composer/utils/composer-metrics'
 
 export type ActivityScope = 'session' | 'all';
 
+export interface StopActivityTaskEvent {
+  sessionId: string;
+  taskId: string;
+  mode: BackgroundTaskStopMode;
+  title: string;
+  force?: boolean;
+}
+
 export interface ActivityTaskItem {
   id: string;
+  taskId?: string;
   kind: BackgroundTaskKind;
   title: string;
   detail?: string;
@@ -31,6 +41,8 @@ export interface ActivityTaskItem {
   startedAt?: string;
   completedAt?: string;
   exitCode?: number;
+  pid?: number;
+  stoppable?: BackgroundTaskStopMode;
   childSessionId?: string;
   logPath?: string;
   currentActivity?: string;
@@ -47,8 +59,10 @@ export class ActivityPanel {
 
   readonly activeSession = input<SessionDetail | null>(null);
   readonly sessions = input<readonly SessionSummary[]>([]);
+  readonly stoppingTaskIds = input<ReadonlySet<string>>(new Set());
 
   readonly selectSession = output<string>();
+  readonly stopTask = output<StopActivityTaskEvent>();
   readonly closePanel = output<void>();
 
   protected readonly scope = signal<ActivityScope>('session');
@@ -94,6 +108,7 @@ export class ActivityPanel {
           linked?.streaming === true ? 'running' : task.status;
         items.push({
           id: key,
+          taskId: task.id,
           kind: task.kind,
           title:
             linked?.title && linked.title !== 'Untitled session'
@@ -107,6 +122,16 @@ export class ActivityPanel {
           startedAt: task.startedAt ?? linked?.createdAt,
           completedAt: task.completedAt,
           exitCode: task.exitCode,
+          pid: task.pid,
+          stoppable:
+            task.stoppable ??
+            (resolvedStatus === 'running'
+              ? task.pid
+                ? 'kill'
+                : task.childSessionId
+                  ? 'abort'
+                  : 'prompt'
+              : undefined),
           childSessionId: task.childSessionId,
           logPath: task.logPath,
           currentActivity: task.currentActivity,
@@ -254,6 +279,42 @@ export class ActivityPanel {
     return item.exitCode !== undefined && item.exitCode === 0
       ? 'Done (0)'
       : 'Done';
+  }
+
+  protected isStopping(item: ActivityTaskItem): boolean {
+    return item.taskId ? this.stoppingTaskIds().has(`${item.sessionId}:${item.taskId}`) : false;
+  }
+
+  protected canStop(item: ActivityTaskItem): boolean {
+    return item.status === 'running' && Boolean(item.taskId);
+  }
+
+  protected stopButtonLabel(item: ActivityTaskItem): string {
+    if (this.isStopping(item)) {
+      return 'Stopping…';
+    }
+    return item.stoppable === 'prompt' ? 'Ask to stop' : 'Stop';
+  }
+
+  protected stopButtonTitle(item: ActivityTaskItem): string {
+    if (item.stoppable === 'kill' && item.pid) {
+      return `Send SIGTERM to process PID ${item.pid}`;
+    }
+    if (item.stoppable === 'abort') {
+      return 'Abort running subagent';
+    }
+    return 'Ask the agent to stop this background task';
+  }
+
+  protected onStopTask(event: Event, item: ActivityTaskItem): void {
+    event.stopPropagation();
+    if (!item.taskId || this.isStopping(item)) return;
+    this.stopTask.emit({
+      sessionId: item.sessionId,
+      taskId: item.taskId,
+      mode: item.stoppable ?? 'prompt',
+      title: item.title,
+    });
   }
 
   protected openTaskSession(item: ActivityTaskItem): void {

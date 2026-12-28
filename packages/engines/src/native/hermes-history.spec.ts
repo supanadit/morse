@@ -323,6 +323,7 @@ describe('Hermes history and async liveness reader', () => {
     expect(midProc).toMatchObject({
       status: 'running',
       engineTaskId: 'proc_f72aa1705f41',
+      pid: 1423817,
       currentActivity: 'Running (6s)',
     });
     const midSub = mid?.backgroundTasks?.find((t) => t.kind === 'subagent');

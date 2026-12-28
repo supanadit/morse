@@ -129,6 +129,18 @@
                     {{ copiedId() === item.id ? 'Copied' : 'Log path' }}
                   </button>
                 }
+                @if (canStop(item)) {
+                  <button
+                    type="button"
+                    class="ap-stop-btn"
+                    [class.prompt]="item.stoppable === 'prompt'"
+                    [disabled]="isStopping(item)"
+                    [title]="stopButtonTitle(item)"
+                    (click)="onStopTask($event, item)"
+                  >
+                    {{ stopButtonLabel(item) }}
+                  </button>
+                }
               </div>
             </div>
           }
@@ -201,6 +213,18 @@
                 }
                 @if (item.childSessionId) {
                   <span class="ap-open-hint">Open →</span>
+                }
+                @if (canStop(item)) {
+                  <button
+                    type="button"
+                    class="ap-stop-btn"
+                    [class.prompt]="item.stoppable === 'prompt'"
+                    [disabled]="isStopping(item)"
+                    [title]="stopButtonTitle(item)"
+                    (click)="onStopTask($event, item)"
+                  >
+                    {{ stopButtonLabel(item) }}
+                  </button>
                 }
               </div>
             </div>

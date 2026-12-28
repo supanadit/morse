@@ -714,7 +714,9 @@
           <app-activity-panel
             [activeSession]="activeSession()"
             [sessions]="sessions()"
+            [stoppingTaskIds]="stoppingTaskIds()"
             (selectSession)="onSelectSession($event)"
+            (stopTask)="onStopBackgroundTask($event)"
             (closePanel)="layoutController.closeRightPanel()"
           />
         } @else if (panel === 'usage') {

@@ -137,7 +137,10 @@ import {
 } from '@features/prompts/services/prompt-tabs.service';
 import { PromptTemplatesService } from '@features/prompts/services/prompt-templates.service';
 import type { PromptTemplate, WorkbenchUiState } from '@morse/protocol';
-import { ActivityPanel } from '@features/sessions/components/activity-panel/activity-panel';
+import {
+  ActivityPanel,
+  type StopActivityTaskEvent,
+} from '@features/sessions/components/activity-panel/activity-panel';
 import { UsagePanel } from '@features/sessions/components/usage-panel/usage-panel';
 import { SwitchEngineFlowService } from '@features/sessions/services/switch-engine-flow.service';
 import { TranscriptScrollService } from '@shared/services/transcript-scroll/transcript-scroll.service';
@@ -480,6 +483,7 @@ export class App implements OnInit, OnDestroy {
   protected readonly filesPanelOpen = this.layout.filesPanelOpen;
   protected readonly usagePanelOpen = this.layout.usagePanelOpen;
   protected readonly activityPanelOpen = this.layout.activityPanelOpen;
+  protected readonly stoppingTaskIds = this.sessionStore.stoppingTaskIds;
   protected readonly rightPanelWidth = this.layout.rightPanelWidth;
   private readonly activeSessionId = computed(
     () => this.activeSession()?.id ?? null,
@@ -1306,6 +1310,14 @@ export class App implements OnInit, OnDestroy {
     title: string;
   }): Promise<void> {
     return this.sessionStore.renameSession(event.id, event.title);
+  }
+
+  protected onStopBackgroundTask(event: StopActivityTaskEvent): void {
+    void this.sessionStore.stopBackgroundTask(
+      event.sessionId,
+      event.taskId,
+      event.force,
+    );
   }
 
   protected onSelectSession(id: string, force = false): Promise<void> {

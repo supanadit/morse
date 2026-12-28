@@ -44,6 +44,8 @@ export type BackgroundTaskKind = 'subagent' | 'process' | 'timer' | 'workflow';
 
 export type BackgroundTaskStatus = 'running' | 'completed' | 'failed' | 'killed';
 
+export type BackgroundTaskStopMode = 'abort' | 'kill' | 'prompt';
+
 export interface SessionBackgroundTask {
   id: string;
   kind: BackgroundTaskKind;
@@ -53,6 +55,10 @@ export interface SessionBackgroundTask {
   startedAt?: string;
   completedAt?: string;
   exitCode?: number;
+  /** OS process ID when the engine exposes a local background process PID. */
+  pid?: number;
+  /** How Morse can stop this task while running: child session abort, PID kill, or agent prompt. */
+  stoppable?: BackgroundTaskStopMode;
   /** Linked Morse session ID when this task corresponds to a clickable child subagent session. */
   childSessionId?: string;
   /** Engine-native task, process, or child session identifier. */
@@ -61,6 +67,17 @@ export interface SessionBackgroundTask {
   logPath?: string;
   /** Live summary of what the subagent or process is currently doing. */
   currentActivity?: string;
+}
+
+export interface StopBackgroundTaskRequest {
+  force?: boolean;
+}
+
+export interface StopBackgroundTaskResponse {
+  ok: boolean;
+  mode: BackgroundTaskStopMode;
+  status: BackgroundTaskStatus;
+  message?: string;
 }
 
 export interface SessionSummary {
