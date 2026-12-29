@@ -41,6 +41,7 @@ describe('SessionStore', () => {
     getSession: ReturnType<typeof vi.fn>;
     removeQueuedPrompt: ReturnType<typeof vi.fn>;
     editSessionMessage: ReturnType<typeof vi.fn>;
+    setSessionMode: ReturnType<typeof vi.fn>;
     subscribeSessionEvents: ReturnType<typeof vi.fn>;
     subscribeGlobalSessionEvents: ReturnType<typeof vi.fn>;
   };
@@ -53,6 +54,7 @@ describe('SessionStore', () => {
       getSession: vi.fn().mockResolvedValue(makeDetail()),
       removeQueuedPrompt: vi.fn(),
       editSessionMessage: vi.fn(),
+      setSessionMode: vi.fn(),
       subscribeSessionEvents: vi.fn().mockReturnValue(() => {}),
       subscribeGlobalSessionEvents: vi.fn().mockReturnValue(() => {}),
     };
@@ -250,5 +252,21 @@ describe('SessionStore', () => {
     expect(store.activeSession()?.messages[0]?.text).toBe('Hello');
     expect(store.streaming()).toBe(false);
     expect(store.errorMessage()).toBe('edit failed');
+  });
+
+  it('rolls back selectedMode and composer controls when setMode fails', async () => {
+    store.activeSession.set(
+      makeDetail({ engineId: 'hermes', currentModeId: 'session' }),
+    );
+    store.selectedMode.set('session');
+    api.setSessionMode.mockRejectedValue(
+      new Error('Mode changes apply when the session is idle; try again after this turn.'),
+    );
+
+    await store.setMode('workspace_session');
+    expect(store.selectedMode()).toBe('session');
+    expect(store.errorMessage()).toBe(
+      'Mode changes apply when the session is idle; try again after this turn.',
+    );
   });
 });

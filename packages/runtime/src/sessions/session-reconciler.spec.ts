@@ -5,6 +5,8 @@ import {
   applyDiskHistorySnapshot,
   diffActiveSegmentUpdate,
   hasBackgroundTasksChanged,
+  mergeStoppedBackgroundTaskOverrides,
+  type StoppedBackgroundTaskOverride,
 } from './session-disk-sync.js';
 import {
   refreshHotSessionFromDisk,
@@ -368,5 +370,95 @@ describe('session-reconciler', () => {
         [{ id: 't1', kind: 'process', title: 'build', status: 'running' }],
       ),
     ).toBe(false);
+  });
+
+  it('preserves stopped background task overrides across stale disk snapshots and prunes once disk catches up', () => {
+    const overrides = new Map<string, StoppedBackgroundTaskOverride>([
+      [
+        't1',
+        { status: 'killed', completedAt: '2026-12-29T00:00:00.000Z' },
+      ],
+      [
+        't2',
+        { status: 'completed', completedAt: '2026-12-29T00:00:01.000Z' },
+      ],
+    ]);
+
+    // While disk still says t1 and t2 are running, overrides hold them ended.
+    const stale = mergeStoppedBackgroundTaskOverrides(
+      [
+        { id: 't1', kind: 'process', title: 'watch', status: 'running' },
+        { id: 't2', kind: 'process', title: 'old', status: 'running' },
+        { id: 't3', kind: 'process', title: 'live', status: 'running' },
+      ],
+      overrides,
+    );
+    expect(stale.backgroundActive).toBe(true);
+    expect(stale.activeSubagents).toBe(1);
+    expect(stale.backgroundTasks?.map((t) => [t.id, t.status])).toEqual([
+      ['t1', 'killed'],
+      ['t2', 'completed'],
+      ['t3', 'running'],
+    ]);
+    expect(overrides.size).toBe(2);
+
+    // Once disk reports t1 exited and drops t2, both overrides are pruned.
+    const caughtUp = mergeStoppedBackgroundTaskOverrides(
+      [
+        {
+          id: 't1',
+          kind: 'process',
+          title: 'watch',
+          status: 'failed',
+          exitCode: 3,
+        },
+      ],
+      overrides,
+    );
+    expect(caughtUp.backgroundActive).toBeUndefined();
+    expect(caughtUp.activeSubagents).toBeUndefined();
+    expect(caughtUp.backgroundTasks?.[0]).toMatchObject({
+      id: 't1',
+      status: 'failed',
+      exitCode: 3,
+    });
+    expect(overrides.size).toBe(0);
+  });
+
+  it('does not flip a stopped task back to running during refreshHotSessionFromDisk', async () => {
+    const managed = makeManaged(makeRecord());
+    managed.backgroundTasks = [
+      { id: 't1', kind: 'process', title: 'watch', status: 'killed' },
+    ];
+    managed.stoppedBackgroundTasks = new Map([
+      ['t1', { status: 'killed', completedAt: '2026-12-29T00:00:00.000Z' }],
+    ]);
+
+    await refreshHotSessionFromDisk(
+      {
+        enginesService: {
+          readSessionHistory: vi.fn().mockResolvedValue({
+            messages: [],
+            backgroundActive: true,
+            activeSubagents: 1,
+            backgroundTasks: [
+              { id: 't1', kind: 'process', title: 'watch', status: 'running' },
+            ],
+          }),
+        },
+        attachments: { hydrate: vi.fn().mockResolvedValue(undefined) },
+        store: { write: vi.fn().mockResolvedValue(undefined) },
+        syncRecordMessageCounts: vi.fn(),
+      },
+      managed,
+    );
+
+    expect(managed.backgroundActive).toBeUndefined();
+    expect(managed.activeSubagents).toBeUndefined();
+    expect(managed.backgroundTasks?.[0]).toMatchObject({
+      id: 't1',
+      status: 'killed',
+      completedAt: '2026-12-29T00:00:00.000Z',
+    });
   });
 });

@@ -89,7 +89,7 @@ export function readHermesSessionHistory(
     } catch {
       // Ignore pragma errors on read-only handles.
     }
-    return readHermesSessionHistoryFromDb(db, sessionId);
+    return readHermesSessionHistoryFromDb(db, sessionId, resolveHermesHome(env));
   } catch {
     return undefined;
   } finally {
@@ -104,6 +104,7 @@ export function readHermesSessionHistory(
 export function readHermesSessionHistoryFromDb(
   db: DatabaseSync,
   sessionId: string,
+  hermesHome?: string,
 ): EngineSessionHistory | undefined {
   const trimmed = sessionId.trim();
   if (!trimmed) {
@@ -549,6 +550,10 @@ export function readHermesSessionHistoryFromDb(
     }
   }
 
+  if (hermesHome) {
+    reconcileHermesProcessResults(bgTaskByProcId, hermesHome);
+  }
+
   const backgroundTasks = [...bgTasksById.values()];
   const runningBackgroundCount = backgroundTasks.filter(
     (t) => t.status === 'running',
@@ -908,6 +913,113 @@ function sanitizeHermesSubagentTitle(raw: string | undefined): string {
   return trimmed;
 }
 
+function applyHermesProcessStatus(
+  task: SessionBackgroundTask,
+  rawStatus: string,
+  exitCode: number | undefined,
+  completedAt: string,
+  uptimeSeconds?: number,
+): void {
+  if (rawStatus === 'running') {
+    task.status = 'running';
+    if (uptimeSeconds !== undefined) {
+      task.currentActivity = `Running (${Math.floor(uptimeSeconds)}s)`;
+    }
+    return;
+  }
+
+  if (
+    rawStatus === 'exited' ||
+    rawStatus === 'already_exited' ||
+    rawStatus === 'completed' ||
+    rawStatus === 'finished' ||
+    rawStatus === 'done'
+  ) {
+    task.status =
+      exitCode !== undefined && exitCode !== 0 ? 'failed' : 'completed';
+    task.completedAt = completedAt;
+    if (exitCode !== undefined) {
+      task.exitCode = exitCode;
+    }
+    task.currentActivity = undefined;
+    return;
+  }
+
+  if (
+    rawStatus === 'killed' ||
+    rawStatus === 'cancelled' ||
+    rawStatus === 'canceled' ||
+    rawStatus === 'stopped'
+  ) {
+    task.status = 'killed';
+    task.completedAt = completedAt;
+    if (exitCode !== undefined) {
+      task.exitCode = exitCode;
+    }
+    task.currentActivity = undefined;
+    return;
+  }
+
+  if (
+    rawStatus === 'failed' ||
+    rawStatus === 'error' ||
+    rawStatus === 'timeout'
+  ) {
+    task.status = 'failed';
+    task.completedAt = completedAt;
+    if (exitCode !== undefined) {
+      task.exitCode = exitCode;
+    }
+    task.currentActivity = undefined;
+  }
+}
+
+function reconcileHermesProcessResults(
+  bgTaskByProcId: Map<string, SessionBackgroundTask>,
+  hermesHome: string,
+): void {
+  if (bgTaskByProcId.size === 0) {
+    return;
+  }
+  const resultsDir = join(hermesHome, 'logs', 'process-results');
+  for (const [procId, task] of bgTaskByProcId) {
+    if (task.status !== 'running' || !/^[a-zA-Z0-9_-]+$/.test(procId)) {
+      continue;
+    }
+    const resultPath = join(resultsDir, `${procId}.json`);
+    if (!existsSync(resultPath)) {
+      continue;
+    }
+    try {
+      const parsed = parseJsonObject(readFileSync(resultPath, 'utf8'));
+      if (!parsed) {
+        continue;
+      }
+      const exitCode = asFiniteNumber(parsed['exit_code']);
+      const rawReason = (
+        asString(parsed['completion_reason']) ??
+        asString(parsed['status']) ??
+        ''
+      ).toLowerCase();
+      const effectiveStatus =
+        rawReason ||
+        (exitCode !== undefined
+          ? exitCode === 0
+            ? 'completed'
+            : 'failed'
+          : 'completed');
+      const endedRaw = parsed['ended_at'] ?? parsed['completed_at'];
+      const completedAt =
+        endedRaw !== null && endedRaw !== undefined
+          ? toHermesIsoTimestamp(endedRaw as number | string)
+          : toHermesIsoTimestamp(statSync(resultPath).mtimeMs / 1000);
+      applyHermesProcessStatus(task, effectiveStatus, exitCode, completedAt);
+    } catch {
+      // Ignore unreadable or partially written process result files.
+    }
+  }
+}
+
 function reconcileHermesProcessManageOutput(
   bgTasksById: Map<string, SessionBackgroundTask>,
   bgTaskByProcId: Map<string, SessionBackgroundTask>,
@@ -948,59 +1060,13 @@ function reconcileHermesProcessManageOutput(
       task.pid = entryPid;
     }
 
-    if (rawStatus === 'running') {
-      task.status = 'running';
-      const uptime = asFiniteNumber(entry['uptime_seconds']);
-      if (uptime !== undefined) {
-        task.currentActivity = `Running (${Math.floor(uptime)}s)`;
-      }
-      return;
-    }
-
-    if (
-      rawStatus === 'exited' ||
-      rawStatus === 'already_exited' ||
-      rawStatus === 'completed' ||
-      rawStatus === 'finished' ||
-      rawStatus === 'done'
-    ) {
-      task.status =
-        exitCode !== undefined && exitCode !== 0 ? 'failed' : 'completed';
-      task.completedAt = timestamp;
-      if (exitCode !== undefined) {
-        task.exitCode = exitCode;
-      }
-      task.currentActivity = undefined;
-      return;
-    }
-
-    if (
-      rawStatus === 'killed' ||
-      rawStatus === 'cancelled' ||
-      rawStatus === 'canceled' ||
-      rawStatus === 'stopped'
-    ) {
-      task.status = 'killed';
-      task.completedAt = timestamp;
-      if (exitCode !== undefined) {
-        task.exitCode = exitCode;
-      }
-      task.currentActivity = undefined;
-      return;
-    }
-
-    if (
-      rawStatus === 'failed' ||
-      rawStatus === 'error' ||
-      rawStatus === 'timeout'
-    ) {
-      task.status = 'failed';
-      task.completedAt = timestamp;
-      if (exitCode !== undefined) {
-        task.exitCode = exitCode;
-      }
-      task.currentActivity = undefined;
-    }
+    applyHermesProcessStatus(
+      task,
+      rawStatus,
+      exitCode,
+      timestamp,
+      asFiniteNumber(entry['uptime_seconds']),
+    );
   };
 
   const processes = asArray(parsed['processes']);

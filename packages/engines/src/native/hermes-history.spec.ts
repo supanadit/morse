@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -384,6 +384,114 @@ describe('Hermes history and async liveness reader', () => {
       expect(engine.capabilities.unsolicitedUpdates).toBe(true);
       const viaEngine = await engine.readHistory?.('root-1');
       expect(viaEngine?.messages).toHaveLength(2);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('reconciles exited background processes from Hermes logs/process-results/*.json', () => {
+    const home = mkdtempSync(join(tmpdir(), 'hermes-proc-results-'));
+    try {
+      const resultsDir = join(home, 'logs', 'process-results');
+      mkdirSync(resultsDir, { recursive: true });
+      const db = createHermesTestDb(join(home, 'state.db'));
+      db.prepare(
+        `INSERT INTO sessions (id, source, started_at) VALUES ('h-res', 'local', 1000)`,
+      ).run();
+      db.prepare(
+        `INSERT INTO messages (session_id, role, content, tool_calls, timestamp)
+         VALUES ('h-res', 'assistant', 'Starting watchers', ?, 1001)`,
+      ).run(
+        JSON.stringify([
+          {
+            id: 't-fail',
+            function: {
+              name: 'terminal',
+              arguments: JSON.stringify({
+                command: 'bash pmps-watch.sh',
+                background: true,
+              }),
+            },
+          },
+          {
+            id: 't-ok',
+            function: {
+              name: 'terminal',
+              arguments: JSON.stringify({
+                command: 'npm test',
+                background: true,
+              }),
+            },
+          },
+        ]),
+      );
+      db.prepare(
+        `INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, timestamp)
+         VALUES ('h-res', 'tool', ?, 't-fail', 'terminal', 1002)`,
+      ).run(
+        JSON.stringify({
+          output: 'Background process started',
+          session_id: 'proc_fail123',
+          pid: 1111,
+          exit_code: 0,
+        }),
+      );
+      db.prepare(
+        `INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, timestamp)
+         VALUES ('h-res', 'tool', ?, 't-ok', 'terminal', 1003)`,
+      ).run(
+        JSON.stringify({
+          output: 'Background process started',
+          session_id: 'proc_ok456',
+          pid: 2222,
+          exit_code: 0,
+        }),
+      );
+      db.close();
+
+      // Before result files exist, both stay running.
+      const before = readHermesSessionHistory('h-res', { HERMES_HOME: home });
+      expect(before?.backgroundActive).toBe(true);
+      expect(before?.activeSubagents).toBe(2);
+
+      // Write authoritative completion files as Hermes does on exit.
+      writeFileSync(
+        join(resultsDir, 'proc_fail123.json'),
+        JSON.stringify({
+          id: 'proc_fail123',
+          exit_code: 3,
+          completion_reason: 'exited',
+          output: 'FAILURE_DETECTED\n',
+        }),
+      );
+      writeFileSync(
+        join(resultsDir, 'proc_ok456.json'),
+        JSON.stringify({
+          id: 'proc_ok456',
+          exit_code: 0,
+          completion_reason: 'exited',
+          output: 'ok\n',
+        }),
+      );
+
+      const after = readHermesSessionHistory('h-res', { HERMES_HOME: home });
+      expect(after?.backgroundActive).toBeUndefined();
+      expect(after?.activeSubagents).toBeUndefined();
+      expect(after?.backgroundTasks).toHaveLength(2);
+      expect(
+        after?.backgroundTasks?.find((t) => t.engineTaskId === 'proc_fail123'),
+      ).toMatchObject({
+        status: 'failed',
+        exitCode: 3,
+        currentActivity: undefined,
+      });
+      expect(
+        after?.backgroundTasks?.find((t) => t.engineTaskId === 'proc_ok456'),
+      ).toMatchObject({
+        status: 'completed',
+        exitCode: 0,
+        currentActivity: undefined,
+      });
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

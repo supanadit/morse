@@ -230,6 +230,66 @@ export function hasBackgroundTasksChanged(
   return false;
 }
 
+export interface StoppedBackgroundTaskOverride {
+  status: 'killed' | 'completed';
+  completedAt: string;
+  note?: string;
+}
+
+/**
+ * Merges local stop/kill overrides onto a fresh disk background-task snapshot
+ * so stopped tasks do not flip back to "running" when the engine transcript
+ * lacks an explicit exit record. Prunes overrides once disk catches up.
+ */
+export function mergeStoppedBackgroundTaskOverrides(
+  diskTasks: readonly SessionBackgroundTask[] | undefined,
+  overrides: Map<string, StoppedBackgroundTaskOverride> | undefined,
+): {
+  backgroundTasks?: SessionBackgroundTask[];
+  backgroundActive?: true;
+  activeSubagents?: number;
+} {
+  if (!diskTasks || diskTasks.length === 0) {
+    overrides?.clear();
+    return {};
+  }
+
+  const seenIds = new Set<string>();
+  const merged = diskTasks.map((t) => {
+    seenIds.add(t.id);
+    const override = overrides?.get(t.id);
+    if (!override) {
+      return { ...t };
+    }
+    if (t.status !== 'running') {
+      overrides!.delete(t.id);
+      return { ...t };
+    }
+    return {
+      ...t,
+      status: override.status,
+      completedAt: override.completedAt,
+      currentActivity: override.note,
+    };
+  });
+
+  if (overrides && overrides.size > 0) {
+    for (const id of [...overrides.keys()]) {
+      if (!seenIds.has(id)) {
+        overrides.delete(id);
+      }
+    }
+  }
+
+  const running = merged.filter((t) => t.status === 'running').length;
+  return {
+    backgroundTasks: merged,
+    ...(running > 0
+      ? { backgroundActive: true as const, activeSubagents: running }
+      : {}),
+  };
+}
+
 export interface DiskHistoryTarget {
   messages: SessionMessage[];
   activeSegmentStartIndex: number;
@@ -240,6 +300,7 @@ export interface DiskHistoryTarget {
   backgroundActive?: boolean;
   activeSubagents?: number;
   backgroundTasks?: SessionBackgroundTask[];
+  stoppedBackgroundTasks?: Map<string, StoppedBackgroundTaskOverride>;
   activeAssistantMessageId?: string;
   activeUserMessageId?: string;
 }
@@ -276,15 +337,22 @@ export function applyDiskHistorySnapshot(
   if (local.usage) {
     target.usage = { ...(target.usage ?? {}), ...local.usage };
   }
-  target.backgroundActive = local.backgroundActive ? true : undefined;
-  target.activeSubagents =
-    local.activeSubagents !== undefined && local.activeSubagents > 0
-      ? local.activeSubagents
-      : undefined;
-  target.backgroundTasks =
-    local.backgroundTasks && local.backgroundTasks.length > 0
-      ? local.backgroundTasks.map((t) => ({ ...t }))
-      : undefined;
+  const mergedBg = mergeStoppedBackgroundTaskOverrides(
+    local.backgroundTasks,
+    target.stoppedBackgroundTasks,
+  );
+  if (local.backgroundTasks && local.backgroundTasks.length > 0) {
+    target.backgroundActive = mergedBg.backgroundActive;
+    target.activeSubagents = mergedBg.activeSubagents;
+    target.backgroundTasks = mergedBg.backgroundTasks;
+  } else {
+    target.backgroundActive = local.backgroundActive ? true : undefined;
+    target.activeSubagents =
+      local.activeSubagents !== undefined && local.activeSubagents > 0
+        ? local.activeSubagents
+        : undefined;
+    target.backgroundTasks = undefined;
+  }
   target.activeAssistantMessageId = undefined;
   target.activeUserMessageId = undefined;
 }

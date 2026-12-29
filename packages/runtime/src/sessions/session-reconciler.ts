@@ -23,6 +23,8 @@ import {
   diffActiveSegmentUpdate,
   hasBackgroundTasksChanged,
   hasDiskUsageChanged,
+  mergeStoppedBackgroundTaskOverrides,
+  type StoppedBackgroundTaskOverride,
 } from './session-disk-sync.js';
 import { registerSegmentContinuation } from './session-engine-switch.js';
 import {
@@ -52,6 +54,7 @@ export interface ReconcileSessionState {
   backgroundActive?: boolean;
   activeSubagents?: number;
   backgroundTasks?: SessionBackgroundTask[];
+  stoppedBackgroundTasks?: Map<string, StoppedBackgroundTaskOverride>;
   diskSyncInFlight?: boolean;
   currentModelId?: string;
   currentModeId?: string;
@@ -214,15 +217,22 @@ export async function refreshHotSessionFromDisk(
     activeIdx,
     managed.record.engineRef.engine,
   );
-  managed.backgroundActive = local.backgroundActive ? true : undefined;
-  managed.activeSubagents =
-    local.activeSubagents !== undefined && local.activeSubagents > 0
-      ? local.activeSubagents
-      : undefined;
-  managed.backgroundTasks =
-    local.backgroundTasks && local.backgroundTasks.length > 0
-      ? local.backgroundTasks.map((t) => ({ ...t }))
-      : undefined;
+  const mergedBg = mergeStoppedBackgroundTaskOverrides(
+    local.backgroundTasks,
+    managed.stoppedBackgroundTasks,
+  );
+  if (local.backgroundTasks && local.backgroundTasks.length > 0) {
+    managed.backgroundActive = mergedBg.backgroundActive;
+    managed.activeSubagents = mergedBg.activeSubagents;
+    managed.backgroundTasks = mergedBg.backgroundTasks;
+  } else {
+    managed.backgroundActive = local.backgroundActive ? true : undefined;
+    managed.activeSubagents =
+      local.activeSubagents !== undefined && local.activeSubagents > 0
+        ? local.activeSubagents
+        : undefined;
+    managed.backgroundTasks = undefined;
+  }
   if (nextActiveMessages.length === 0) {
     managed.externalStreaming = Boolean(local.streaming);
     managed.externalSource = local.streaming ? 'disk' : undefined;
@@ -320,17 +330,24 @@ export async function syncHotSessionFromDisk(
     const id = managed.record.id;
     const prevExternal = Boolean(managed.externalStreaming);
     const nextExternal = Boolean(local.streaming);
+    const hasDiskTasks = Boolean(
+      local.backgroundTasks && local.backgroundTasks.length > 0,
+    );
+    const mergedBg = mergeStoppedBackgroundTaskOverrides(
+      local.backgroundTasks,
+      managed.stoppedBackgroundTasks,
+    );
     const prevBackground = Boolean(managed.backgroundActive);
-    const nextBackground = Boolean(local.backgroundActive);
+    const nextBackground = hasDiskTasks
+      ? Boolean(mergedBg.backgroundActive)
+      : Boolean(local.backgroundActive);
     const prevSubagents = managed.activeSubagents;
-    const nextSubagents =
-      local.activeSubagents !== undefined && local.activeSubagents > 0
+    const nextSubagents = hasDiskTasks
+      ? mergedBg.activeSubagents
+      : local.activeSubagents !== undefined && local.activeSubagents > 0
         ? local.activeSubagents
         : undefined;
-    const nextTasks =
-      local.backgroundTasks && local.backgroundTasks.length > 0
-        ? local.backgroundTasks.map((t) => ({ ...t }))
-        : undefined;
+    const nextTasks = hasDiskTasks ? mergedBg.backgroundTasks : undefined;
 
     const activeIdx = computeActiveSegmentIndex(managed.record);
     const nextActiveMessages = decorateSegmentMessages(

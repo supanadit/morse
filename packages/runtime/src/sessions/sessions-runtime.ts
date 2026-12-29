@@ -65,6 +65,7 @@ import {
 } from './session-handoff.js';
 import { SessionAttachmentStore } from './session-attachment-store.js';
 import { runTieredCompactionPipeline } from './session-compaction.js';
+import type { StoppedBackgroundTaskOverride } from './session-disk-sync.js';
 import { compactMessageForWire } from './session-event-parser.js';
 import {
   canonicalCwdKey,
@@ -161,6 +162,7 @@ interface ManagedSession {
   backgroundActive?: boolean;
   activeSubagents?: number;
   backgroundTasks?: SessionBackgroundTask[];
+  stoppedBackgroundTasks?: Map<string, StoppedBackgroundTaskOverride>;
   currentActivity?: SessionActivity;
   diskWatchRefCount?: number;
   diskWatchTimer?: ReturnType<typeof setInterval>;
@@ -522,10 +524,10 @@ export class SessionsRuntime {
     }
 
     const managed = await this.ensureHotSession(id);
-    managed.currentModelId = modelId;
     if (managed.engineSession?.setModel) {
       await managed.engineSession.setModel(modelId);
     }
+    managed.currentModelId = modelId;
     return this.toDetail(managed);
   }
 
@@ -539,10 +541,10 @@ export class SessionsRuntime {
     }
 
     const managed = await this.ensureHotSession(id);
-    managed.currentModeId = modeId;
     if (managed.engineSession?.setMode) {
       await managed.engineSession.setMode(modeId);
     }
+    managed.currentModeId = modeId;
     return this.toDetail(managed);
   }
 
@@ -556,10 +558,10 @@ export class SessionsRuntime {
     }
 
     const managed = await this.ensureHotSession(id);
-    managed.currentThinkingLevel = level;
     if (managed.engineSession?.setThinkingLevel) {
       await managed.engineSession.setThinkingLevel(level);
     }
+    managed.currentThinkingLevel = level;
     return this.toDetail(managed);
   }
 
@@ -1045,12 +1047,18 @@ export class SessionsRuntime {
     }
 
     const markTaskEnded = (status: 'killed' | 'completed', note?: string) => {
-      task.status = status;
-      task.completedAt = new Date().toISOString();
-      task.currentActivity = undefined;
-      if (note) {
-        task.currentActivity = note;
+      const completedAt = new Date().toISOString();
+      if (!managed.stoppedBackgroundTasks) {
+        managed.stoppedBackgroundTasks = new Map();
       }
+      managed.stoppedBackgroundTasks.set(task.id, {
+        status,
+        completedAt,
+        ...(note ? { note } : {}),
+      });
+      task.status = status;
+      task.completedAt = completedAt;
+      task.currentActivity = note;
       const remaining = (managed.backgroundTasks ?? []).filter(
         (t) => t.status === 'running',
       ).length;

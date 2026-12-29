@@ -433,7 +433,7 @@ export class SessionStore {
       }
     } catch (error) {
       this.errorMessage.set(
-        error instanceof Error ? error.message : 'Failed to stop background task',
+        extractApiErrorMessage(error, 'Failed to stop background task'),
       );
     } finally {
       this.stoppingTaskIds.update((prev) => {
@@ -877,6 +877,8 @@ export class SessionStore {
   async setModel(modelId: string): Promise<void> {
     const current = this.activeSession();
     const targetScopeId = current?.id ?? this.contextSessionId();
+    const prevModel = this.selectedModel();
+    const prevSavedModel = this.composerState.getControls(targetScopeId)?.modelId;
     this.selectedModel.set(modelId);
     if (modelId !== 'default') {
       this.composerState.patchControls(targetScopeId, { modelId });
@@ -889,8 +891,14 @@ export class SessionStore {
       const updated = await this.api.setSessionModel(current.id, { modelId });
       this.mergeSessionControls(current.id, updated);
     } catch (error) {
+      this.composerState.patchControls(targetScopeId, {
+        modelId: prevSavedModel,
+      });
+      if (this.activeSession()?.id === current.id) {
+        this.selectedModel.set(prevModel);
+      }
       this.errorMessage.set(
-        error instanceof Error ? error.message : 'Failed to change model',
+        extractApiErrorMessage(error, 'Failed to change model'),
       );
     }
   }
@@ -898,6 +906,8 @@ export class SessionStore {
   async setMode(modeId: string): Promise<void> {
     const current = this.activeSession();
     const targetScopeId = current?.id ?? this.contextSessionId();
+    const prevMode = this.selectedMode();
+    const prevSavedMode = this.composerState.getControls(targetScopeId)?.modeId;
     this.selectedMode.set(modeId);
     this.composerState.patchControls(targetScopeId, { modeId });
     if (!current) {
@@ -908,8 +918,14 @@ export class SessionStore {
       const updated = await this.api.setSessionMode(current.id, { modeId });
       this.mergeSessionControls(current.id, updated);
     } catch (error) {
+      this.composerState.patchControls(targetScopeId, {
+        modeId: prevSavedMode,
+      });
+      if (this.activeSession()?.id === current.id) {
+        this.selectedMode.set(prevMode);
+      }
       this.errorMessage.set(
-        error instanceof Error ? error.message : 'Failed to change mode',
+        extractApiErrorMessage(error, 'Failed to change mode'),
       );
     }
   }
@@ -917,6 +933,9 @@ export class SessionStore {
   async setThinking(level: string): Promise<void> {
     const current = this.activeSession();
     const targetScopeId = current?.id ?? this.contextSessionId();
+    const prevThinking = this.selectedThinking();
+    const prevSavedThinking =
+      this.composerState.getControls(targetScopeId)?.thinkingLevel;
     this.selectedThinking.set(level);
     this.composerState.patchControls(targetScopeId, { thinkingLevel: level });
     if (!current) {
@@ -927,10 +946,14 @@ export class SessionStore {
       const updated = await this.api.setSessionThinking(current.id, { level });
       this.mergeSessionControls(current.id, updated);
     } catch (error) {
+      this.composerState.patchControls(targetScopeId, {
+        thinkingLevel: prevSavedThinking,
+      });
+      if (this.activeSession()?.id === current.id) {
+        this.selectedThinking.set(prevThinking);
+      }
       this.errorMessage.set(
-        error instanceof Error
-          ? error.message
-          : 'Failed to change thinking level',
+        extractApiErrorMessage(error, 'Failed to change thinking level'),
       );
     }
   }
