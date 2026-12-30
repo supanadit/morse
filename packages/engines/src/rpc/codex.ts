@@ -12,7 +12,7 @@ import { BaseEngine, type BaseEngineOptions } from '../engine.js';
 import {
   CodexNative,
   parseCodexRateLimitsResponse,
-} from '../native/codex.js';
+} from '../native/codex/index.js';
 import { asObject as asRecord, asString } from '../native/shared/json.js';
 import { CodexAppServerClient } from './codex-client.js';
 import { CodexAppServerSession } from './codex-session.js';

@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import type {
   EngineCompactOptions,
   EngineCompactResult,
@@ -11,21 +10,24 @@ import type {
 import type { EngineTuiAction } from '@morse/protocol';
 import {
   EngineNative,
-  resolveHomeDir,
   resolveNativeCliCommand,
   type EngineConfigLocations,
   type EngineModelMetadata,
   type EngineNativeContext,
 } from '../adapter.js';
-import { runPiRpcCompact } from '../compact-cli.js';
+import { runPiRpcCompact } from '../shared/compact-cli.js';
+import {
+  listPiConfigModels,
+  resolvePiModelLimits,
+} from './models.js';
 import {
   extractLegacyPiUuid,
-  listPiConfigModels,
-  listPiSessions,
-  readPiSessionHistory,
+  resolvePiAgentDir,
   resolvePiJsonlPath,
-  resolvePiModelLimits,
-} from './history.js';
+  resolvePiSessionsRoot,
+} from './paths.js';
+import { listPiSessions } from './sessions.js';
+import { readPiSessionHistory } from './transcript.js';
 
 export class PiNative extends EngineNative {
   readonly engineId = 'pi';
@@ -33,12 +35,9 @@ export class PiNative extends EngineNative {
   override resolveConfigDirs(
     env: NodeJS.ProcessEnv = process.env,
   ): EngineConfigLocations {
-    const customAgentDir = env['PI_CODING_AGENT_DIR']?.trim();
-    const agentDir = customAgentDir || join(resolveHomeDir(env), '.pi', 'agent');
-    const customSessionDir = env['PI_CODING_AGENT_SESSION_DIR']?.trim();
     return {
-      configDirs: [agentDir],
-      dataDirs: [customSessionDir || join(agentDir, 'sessions')],
+      configDirs: [resolvePiAgentDir(env)],
+      dataDirs: [resolvePiSessionsRoot(env)],
     };
   }
 
@@ -63,8 +62,9 @@ export class PiNative extends EngineNative {
   override async readHistory(
     sessionId: string,
     options?: EngineReadHistoryOptions,
+    env?: NodeJS.ProcessEnv,
   ): Promise<EngineSessionHistory | undefined> {
-    return readPiSessionHistory(sessionId, options);
+    return readPiSessionHistory(sessionId, { ...options, env });
   }
 
   resolveSessionFile(
@@ -134,10 +134,12 @@ export class PiNative extends EngineNative {
 }
 
 export {
-  extractLegacyPiUuid,
   listPiConfigModels,
-  listPiSessions,
-  readPiSessionHistory,
-  resolvePiJsonlPath,
   resolvePiModelLimits,
-} from './history.js';
+} from './models.js';
+export {
+  extractLegacyPiUuid,
+  resolvePiJsonlPath,
+} from './paths.js';
+export { listPiSessions } from './sessions.js';
+export { readPiSessionHistory } from './transcript.js';

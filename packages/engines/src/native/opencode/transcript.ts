@@ -18,7 +18,7 @@ import {
   summarizeText as summarize,
   summarizeToolInput as summarizeInput,
 } from '../shared/transcript.js';
-import { getOpenCodeDb } from './db.js';
+import { getOpenCodeDb, getOpenCodeTableColumns } from './db.js';
 import { resolveOpenCodeModelLimits } from './models.js';
 
 export function readOpenCodeSessionHistory(
@@ -410,13 +410,7 @@ export function readOpenCodeSessionHistoryFromDb(
         streaming = true;
       }
     }
-    const v2Cols = new Set(
-      (
-        db.prepare(`PRAGMA table_info(session_v2)`).all() as Array<{
-          name: string;
-        }>
-      ).map((c) => c.name),
-    );
+    const v2Cols = getOpenCodeTableColumns(db, 'session_v2');
     const col = (name: string): string =>
       v2Cols.has(name) ? name : `NULL AS ${name}`;
     const orderBy = v2Cols.has('time_updated')

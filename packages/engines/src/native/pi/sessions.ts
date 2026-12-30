@@ -8,7 +8,7 @@ import {
   JsonlSummaryCache,
   readJsonlHead,
   readJsonlTail,
-} from '../jsonl-head.js';
+} from '../shared/jsonl.js';
 import { asObject, asString } from '../shared/json.js';
 import { extractBlockText, summarizeText } from '../shared/transcript.js';
 import { resolvePiSessionsRoot } from './paths.js';

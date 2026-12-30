@@ -4,7 +4,7 @@ import type {
 } from '@morse/core';
 import type { DatabaseSync } from 'node:sqlite';
 import type { EngineSessionLineage } from '../adapter.js';
-import { getOpenCodeDb } from './db.js';
+import { getOpenCodeDb, getOpenCodeTableColumns } from './db.js';
 
 export type OpenCodeSessionLineage = EngineSessionLineage;
 
@@ -28,11 +28,7 @@ export function listOpenCodeSessionsFromDb(
     return undefined;
   }
 
-  const columns = new Set(
-    (
-      db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>
-    ).map((c) => c.name),
-  );
+  const columns = getOpenCodeTableColumns(db, table);
   if (!columns.has('id')) {
     return undefined;
   }

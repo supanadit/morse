@@ -2,7 +2,7 @@ import type { EngineCapabilities } from '@morse/core';
 import {
   AntigravityNative,
   parseAntigravityQuotaOutput,
-} from '../native/antigravity.js';
+} from '../native/antigravity/index.js';
 import { AcpEngine, type AcpEngineOptions } from './engine.js';
 
 export { parseAntigravityQuotaOutput };

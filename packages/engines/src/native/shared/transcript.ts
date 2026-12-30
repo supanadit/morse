@@ -26,7 +26,10 @@ export function extractBlockText(content: unknown): string {
 /**
  * Pretty-prints tool arguments/input for trace step inspection.
  */
-export function formatToolInput(input: unknown): string | undefined {
+export function formatToolInput(
+  input: unknown,
+  options?: { maxChars?: number },
+): string | undefined {
   if (typeof input === 'string') {
     const trimmed = input.trim();
     return trimmed.length > 0 ? trimmed : undefined;
@@ -36,7 +39,13 @@ export function formatToolInput(input: unknown): string | undefined {
   }
   try {
     const json = JSON.stringify(input, null, 2);
-    return json && json !== '{}' ? json : undefined;
+    if (!json || json === '{}') {
+      return undefined;
+    }
+    const maxChars = options?.maxChars;
+    return maxChars !== undefined && json.length > maxChars
+      ? `${json.slice(0, maxChars)}\n…`
+      : json;
   } catch {
     return undefined;
   }

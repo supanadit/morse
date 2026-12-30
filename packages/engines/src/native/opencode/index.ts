@@ -1,9 +1,9 @@
 import { join } from 'node:path';
-import { spawnCli } from '../../transport/spawn-cli.js';
 import type {
   EngineCompactOptions,
   EngineCompactResult,
   EngineModelOption,
+  EngineReadHistoryOptions,
   EngineSessionHistory,
   EngineSessionListOptions,
   EngineSessionSummary,
@@ -19,13 +19,16 @@ import {
   type EngineNativeContext,
   type EngineSessionLineage,
 } from '../adapter.js';
+import { runCliCommand } from '../shared/compact-cli.js';
 import {
   listOpenCodeConfigModels,
-  listOpenCodeSessions,
-  readOpenCodeSessionHistory,
-  readOpenCodeSessionLineage,
   resolveOpenCodeModelLimits,
-} from './history.js';
+} from './models.js';
+import {
+  listOpenCodeSessions,
+  readOpenCodeSessionLineage,
+} from './sessions.js';
+import { readOpenCodeSessionHistory } from './transcript.js';
 import { fetchOpenCodeQuota } from './quota.js';
 
 export class OpenCodeNative extends EngineNative {
@@ -64,7 +67,7 @@ export class OpenCodeNative extends EngineNative {
 
   override async readHistory(
     sessionId: string,
-    _options?: unknown,
+    _options?: EngineReadHistoryOptions,
     env?: NodeJS.ProcessEnv,
   ): Promise<EngineSessionHistory | undefined> {
     return readOpenCodeSessionHistory(sessionId, env);
@@ -188,47 +191,28 @@ function runOpenCodeApi(
   args: string[],
   cwd: string,
 ): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawnCli(context.command, args, {
-      cwd,
-      env: context.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout?.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString('utf8');
-    });
-    child.stderr?.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8');
-    });
-    child.once('error', reject);
-    child.once('exit', (code) => {
-      if (code === 0) {
-        resolve(stdout);
-        return;
-      }
-      const detail = [stderr.trim(), stdout.trim()].filter(Boolean).join(' — ');
-      reject(
-        new Error(
-          detail ||
-            `opencode ${args.join(' ')} exited with code ${code ?? 'null'}`,
-        ),
-      );
-    });
+  return runCliCommand({
+    command: context.command,
+    args,
+    cwd,
+    env: context.env,
   });
 }
 
 export {
   listOpenCodeConfigModels,
+  resolveOpenCodeModelLimits,
+} from './models.js';
+export {
   listOpenCodeSessions,
   listOpenCodeSessionsFromDb,
-  readOpenCodeSessionHistory,
-  readOpenCodeSessionHistoryFromDb,
   readOpenCodeSessionLineage,
   readOpenCodeSessionLineageFromDb,
-  resolveOpenCodeModelLimits,
-} from './history.js';
+} from './sessions.js';
+export {
+  readOpenCodeSessionHistory,
+  readOpenCodeSessionHistoryFromDb,
+} from './transcript.js';
 export {
   fetchOpenCodeQuota,
   parseOpenCodeUsagePayload,

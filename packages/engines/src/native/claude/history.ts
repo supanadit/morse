@@ -9,11 +9,12 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveHomeDir } from '../adapter.js';
 import {
+  HistorySnapshotCache,
   JsonlSummaryCache,
+  SessionPathCache,
   readJsonlHead,
   readJsonlTail,
-} from '../jsonl-head.js';
-import { HistorySnapshotCache } from '../shared/jsonl.js';
+} from '../shared/jsonl.js';
 import { TranscriptBuilder } from '../shared/transcript-builder.js';
 import {
   asFiniteNumber as asNumber,
@@ -28,6 +29,7 @@ import {
 
 const claudeSummaryCache = new JsonlSummaryCache<EngineSessionSummary | undefined>();
 const claudeHistoryCache = new HistorySnapshotCache<EngineSessionHistory>();
+const claudePathCache = new SessionPathCache();
 const CLAUDE_ACTIVE_TOOL_WINDOW_MS = 10 * 60_000;
 
 export function resolveClaudeConfigDir(
@@ -58,14 +60,16 @@ export function resolveClaudeSessionJsonlPath(
     return undefined;
   }
 
-  const fileName = `${sessionId}.jsonl`;
-  for (const projectDir of readdirSync(projectsRoot)) {
-    const candidate = join(projectsRoot, projectDir, fileName);
-    if (existsSync(candidate)) {
-      return candidate;
+  return claudePathCache.resolve(projectsRoot, sessionId, () => {
+    const fileName = `${sessionId}.jsonl`;
+    for (const projectDir of readdirSync(projectsRoot)) {
+      const candidate = join(projectsRoot, projectDir, fileName);
+      if (existsSync(candidate)) {
+        return candidate;
+      }
     }
-  }
-  return undefined;
+    return undefined;
+  });
 }
 
 /**

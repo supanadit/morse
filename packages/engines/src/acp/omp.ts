@@ -1,5 +1,5 @@
 import type { EngineCapabilities } from '@morse/core';
-import { OmpNative } from '../native/omp.js';
+import { OmpNative } from '../native/omp/index.js';
 import { AcpEngine, type AcpEngineOptions } from './engine.js';
 
 /**

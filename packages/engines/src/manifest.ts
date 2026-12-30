@@ -10,7 +10,7 @@ import { EngineOpenClaw } from './acp/openclaw.js';
 import { EngineOpenCode } from './acp/opencode.js';
 import { EnginePi } from './acp/pi.js';
 import type { BaseEngineOptions } from './engine.js';
-import { extractOpenClawSessionIdentity } from './native/openclaw.js';
+import { extractOpenClawSessionIdentity } from './native/openclaw/index.js';
 import { extractLegacyPiUuid } from './native/pi/index.js';
 
 export interface EngineManifestEntry {

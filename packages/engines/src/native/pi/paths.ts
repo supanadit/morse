@@ -1,6 +1,9 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveHomeDir } from '../adapter.js';
+import { SessionPathCache } from '../shared/jsonl.js';
+
+const piPathCache = new SessionPathCache();
 
 const PI_JSONL_UUID_PATTERN =
   /_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
@@ -46,19 +49,21 @@ export function resolvePiJsonlPath(
     return undefined;
   }
 
-  const needle = `_${sessionId}.jsonl`;
-  for (const dir of readdirSync(sessionsRoot)) {
-    const folder = join(sessionsRoot, dir);
-    let files: string[];
-    try {
-      files = readdirSync(folder);
-    } catch {
-      continue;
+  return piPathCache.resolve(sessionsRoot, sessionId, () => {
+    const needle = `_${sessionId}.jsonl`;
+    for (const dir of readdirSync(sessionsRoot)) {
+      const folder = join(sessionsRoot, dir);
+      let files: string[];
+      try {
+        files = readdirSync(folder);
+      } catch {
+        continue;
+      }
+      const hit = files.find((f) => f.endsWith(needle));
+      if (hit) {
+        return join(folder, hit);
+      }
     }
-    const hit = files.find((f) => f.endsWith(needle));
-    if (hit) {
-      return join(folder, hit);
-    }
-  }
-  return undefined;
+    return undefined;
+  });
 }

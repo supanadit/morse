@@ -31,7 +31,7 @@ export {
   readAntigravitySessionHistory,
   resolveAntigravityConfigDir,
   resolveAntigravityTranscriptPath,
-} from './native/antigravity.js';
+} from './native/antigravity/index.js';
 export {
   ClaudeNative,
   fetchClaudeQuota,
@@ -50,7 +50,7 @@ export {
   resolveCodexSessionJsonlPath,
   resolveCodexSessionsRoot,
   type CodexConfigSummary,
-} from './native/codex.js';
+} from './native/codex/index.js';
 export {
   CommandCodeNative,
   fetchCommandCodeQuota,
@@ -58,19 +58,20 @@ export {
   type CommandCodeQuotaFetch,
   type CommandCodeQuotaPayload,
   type FetchCommandCodeQuotaOptions,
-} from './native/command-code.js';
-export { CopilotNative, resolveCopilotHome } from './native/copilot.js';
-export { HermesNative, resolveHermesHome } from './native/hermes.js';
+} from './native/command-code/index.js';
+export { CopilotNative, resolveCopilotHome } from './native/copilot/index.js';
 export {
+  HermesNative,
   readHermesSessionHistory,
   readHermesSessionHistoryFromDb,
-} from './native/hermes-history.js';
-export { resolveHermesTranscriptTarget } from './native/hermes-compaction.js';
+  resolveHermesHome,
+  resolveHermesTranscriptTarget,
+} from './native/hermes/index.js';
 export {
   OmpNative,
   parseOmpModelsOutput,
   parseOmpUsageOutput,
-} from './native/omp.js';
+} from './native/omp/index.js';
 export {
   OpenClawNative,
   buildOpenClawSessionHistoryFromEvents,
@@ -89,7 +90,7 @@ export {
   type OpenClawGatewaySession,
   type OpenClawModelsCatalog,
   type OpenClawSessionHistoryOptions,
-} from './native/openclaw.js';
+} from './native/openclaw/index.js';
 export {
   OpenCodeNative,
   fetchOpenCodeQuota,

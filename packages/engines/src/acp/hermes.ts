@@ -1,5 +1,5 @@
 import type { EngineCapabilities } from '@morse/core';
-import { HermesNative } from '../native/hermes.js';
+import { HermesNative } from '../native/hermes/index.js';
 import { AcpEngine, type AcpEngineOptions } from './engine.js';
 
 /**

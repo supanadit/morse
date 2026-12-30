@@ -1,5 +1,5 @@
 import type { EngineCapabilities } from '@morse/core';
-import { CodexNative } from '../native/codex.js';
+import { CodexNative } from '../native/codex/index.js';
 import { AcpEngine, type AcpEngineOptions } from './engine.js';
 
 /**

@@ -11,7 +11,7 @@ import {
   normalizeOpenClawSessionKey,
   sanitizeOpenClawReplayEvents,
   sanitizeOpenClawSessionTitle,
-} from '../native/openclaw.js';
+} from '../native/openclaw/index.js';
 import { AcpEngine, type AcpEngineOptions } from './engine.js';
 
 /**

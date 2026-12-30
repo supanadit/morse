@@ -13,7 +13,7 @@ import {
   type EngineConfigLocations,
   type EngineNativeContext,
 } from '../adapter.js';
-import { runHeadlessCliCompact } from '../compact-cli.js';
+import { runHeadlessCliCompact } from '../shared/compact-cli.js';
 import {
   listClaudeSessions,
   readClaudeSessionHistory,
@@ -44,8 +44,9 @@ export class ClaudeNative extends EngineNative {
   override async readHistory(
     sessionId: string,
     options?: EngineReadHistoryOptions,
+    env?: NodeJS.ProcessEnv,
   ): Promise<EngineSessionHistory | undefined> {
-    return readClaudeSessionHistory(sessionId, options);
+    return readClaudeSessionHistory(sessionId, { ...options, env });
   }
 
   override async getQuota(

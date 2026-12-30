@@ -83,6 +83,7 @@ export class TranscriptBuilder {
   private readonly toolSteps = new Map<string, SessionTraceStep>();
   private readonly unmatchedToolIds = new Set<string>();
   private readonly backgroundTasks = new Map<string, SessionBackgroundTask>();
+  private lastRunningTask?: SessionBackgroundTask;
   private readonly totals: Required<
     Pick<
       TranscriptUsageInput,
@@ -282,10 +283,29 @@ export class TranscriptBuilder {
 
   addBackgroundTask(key: string, task: SessionBackgroundTask): void {
     this.backgroundTasks.set(key, task);
+    if (task.status === 'running') {
+      this.lastRunningTask = task;
+    }
   }
 
   backgroundTask(key: string): SessionBackgroundTask | undefined {
     return this.backgroundTasks.get(key);
+  }
+
+  findRunningTask(
+    kind?: SessionBackgroundTask['kind'],
+  ): SessionBackgroundTask | undefined {
+    const cached = this.lastRunningTask;
+    if (cached && cached.status === 'running' && (!kind || cached.kind === kind)) {
+      return cached;
+    }
+    for (const task of this.backgroundTasks.values()) {
+      if (task.status === 'running' && (!kind || task.kind === kind)) {
+        this.lastRunningTask = task;
+        return task;
+      }
+    }
+    return undefined;
   }
 
   backgroundTaskValues(): SessionBackgroundTask[] {

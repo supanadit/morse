@@ -4,7 +4,7 @@ import {
   listOpenCodeSessionsFromDb,
   readOpenCodeSessionHistoryFromDb,
   readOpenCodeSessionLineageFromDb,
-} from './history.js';
+} from './index.js';
 
 describe('OpenCode history reader', () => {
   it('extracts OpenCode 2.x tool input, state.content output, exit code, and timing', () => {

@@ -1,5 +1,5 @@
 import type { EngineCapabilities } from '@morse/core';
-import { CopilotNative } from '../native/copilot.js';
+import { CopilotNative } from '../native/copilot/index.js';
 import { AcpEngine, type AcpEngineOptions } from './engine.js';
 
 /**

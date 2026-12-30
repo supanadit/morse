@@ -14,7 +14,7 @@ import {
   type CommandCodeQuotaFetch,
   type CommandCodeQuotaPayload,
   type FetchCommandCodeQuotaOptions,
-} from '../native/command-code.js';
+} from '../native/command-code/index.js';
 import { AcpEngine, type AcpEngineOptions } from './engine.js';
 
 export {
