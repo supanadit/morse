@@ -15,9 +15,15 @@ export {
   type EngineReadHistoryOptions,
   type EngineSessionHistory,
 } from './engine/engine.js';
-export { EngineRegistry, type EngineFactory } from './engine/registry.js';
+export {
+  EngineRegistry,
+  type EngineFactory,
+} from './engine/registry.js';
+export { ListenerSet } from './events.js';
+export { formatToolTitle } from './engine/tool-title.js';
 export {
   EngineSession,
+  applyEnginePreferences,
   type EngineModelOption,
   type EnginePromptImage,
   type EnginePromptMedia,
@@ -27,6 +33,8 @@ export {
   type EngineSessionListOptions,
   type EngineSessionOptions,
   type EngineSessionSummary,
+  type EnginePreferences,
+  type EnginePreferenceMode,
 } from './engine/session.js';
 export {
   morseDataDir,
@@ -98,6 +106,7 @@ export {
 export {
   FileSessionStore,
   InMemorySessionStore,
+  readSessionRecords,
   type FileSessionStoreOptions,
   type SessionStore,
 } from './session/store.js';

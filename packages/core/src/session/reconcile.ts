@@ -6,7 +6,7 @@ import {
   toSessionRecord,
   type MorseSessionRecord,
 } from './record.js';
-import type { SessionStore } from './store.js';
+import { readSessionRecords, type SessionStore } from './store.js';
 
 export interface ReconcilePlan {
   upserts: MorseSessionRecord[];
@@ -150,7 +150,7 @@ export async function reconcileSessions(deps: {
   onProgress?: (done: number, total: number) => void;
 }): Promise<ReconcileResult> {
   const reported = await deps.scan();
-  const records = await deps.store.list();
+  const records = await readSessionRecords(deps.store);
   const tokens = await deps.store.tokens();
   const continuations =
     deps.continuations ?? (await deps.store.continuations?.());
@@ -164,18 +164,31 @@ export async function reconcileSessions(deps: {
 
   const total = plan.upserts.length + plan.removals.length;
   let done = 0;
-  const tick = (): void => {
-    done += 1;
+  const report = (count: number): void => {
+    if (count === 0) return;
+    done += count;
     deps.onProgress?.(done, total);
   };
 
-  for (const record of plan.upserts) {
-    await deps.store.write(record, plan.upsertTokens.get(record.id));
-    tick();
+  const { store } = deps;
+  if (store.writeMany) {
+    await store.writeMany(plan.upserts, plan.upsertTokens);
+    report(plan.upserts.length);
+  } else {
+    for (const record of plan.upserts) {
+      await store.write(record, plan.upsertTokens.get(record.id));
+      report(1);
+    }
   }
-  for (const id of plan.removals) {
-    await deps.store.remove(id);
-    tick();
+
+  if (store.removeMany) {
+    await store.removeMany(plan.removals);
+    report(plan.removals.length);
+  } else {
+    for (const id of plan.removals) {
+      await store.remove(id);
+      report(1);
+    }
   }
 
   return {

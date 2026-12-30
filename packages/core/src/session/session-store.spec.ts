@@ -1,4 +1,10 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -6,7 +12,11 @@ import { morseDataDir, morseSessionsDir } from './data-dir.js';
 import { deriveSessionId } from './identity.js';
 import type { MorseSessionRecord } from './record.js';
 import { planReconcile, reconcileSessions } from './reconcile.js';
-import { FileSessionStore, InMemorySessionStore } from './store.js';
+import {
+  FileSessionStore,
+  InMemorySessionStore,
+  readSessionRecords,
+} from './store.js';
 
 const tempDirs: string[] = [];
 
@@ -124,6 +134,140 @@ describe('FileSessionStore', () => {
     };
     await reloaded.write(record);
     expect([...(await new FileSessionStore(dir).tombstones())]).toEqual([]);
+  });
+
+  it('batches record writes, removals, and tombstones into single file updates', async () => {
+    const dir = createTempDir();
+    const store = new FileSessionStore(dir);
+    const ids = ['ses_a', 'ses_b', 'ses_c'].map((sessionId) =>
+      deriveSessionId({ engine: 'opencode', sessionId }),
+    );
+    const records = ids.map(
+      (id, index): MorseSessionRecord => ({
+        version: 2,
+        id,
+        title: `Batch ${index}`,
+        cwd: '/work/a',
+        engineRef: { engine: 'opencode', sessionId: `ses_${index}` },
+        createdAt: 1000 + index,
+        updatedAt: 1000 + index,
+        messageCount: index,
+      }),
+    );
+    const tokens = new Map(ids.map((id, index) => [id, `${index}:succeeded`]));
+
+    await store.writeMany(records, tokens);
+    const indexLines = readFileSync(join(dir, 'index.jsonl'), 'utf8')
+      .split('\n')
+      .filter(Boolean);
+    expect(indexLines).toHaveLength(3);
+
+    const reloaded = new FileSessionStore(dir);
+    expect((await reloaded.list()).map((record) => record.id).sort()).toEqual(
+      [...ids].sort(),
+    );
+    expect((await reloaded.tokens()).get(ids[1]!)).toBe('1:succeeded');
+
+    await store.markDeletedMany([ids[0]!, ids[1]!]);
+    expect([...(await store.tombstones())].sort()).toEqual(
+      [ids[0]!, ids[1]!].sort(),
+    );
+
+    await store.writeMany([{ ...records[0]!, title: 'Resurrected' }]);
+    expect([...(await new FileSessionStore(dir).tombstones())]).toEqual([
+      ids[1]!,
+    ]);
+
+    await store.removeMany([ids[0]!, ids[1]!]);
+    expect((await store.list()).map((record) => record.id)).toEqual([ids[2]]);
+    expect(
+      readFileSync(join(dir, 'index.jsonl'), 'utf8').split('\n').filter(Boolean),
+    ).toHaveLength(1);
+
+    await store.removeMany([]);
+    expect((await store.list()).map((record) => record.id)).toEqual([ids[2]]);
+  });
+
+  it('projects store records without cloning and falls back to list()', async () => {
+    const dir = createTempDir();
+    const store = new FileSessionStore(dir);
+    const record: MorseSessionRecord = {
+      version: 2,
+      id: deriveSessionId({ engine: 'opencode', sessionId: 'ses_peek' }),
+      title: 'Peeked',
+      cwd: '/work/a',
+      engineRef: { engine: 'opencode', sessionId: 'ses_peek' },
+      createdAt: 1000,
+      updatedAt: 1000,
+      messageCount: 0,
+    };
+    await store.write(record);
+
+    const first = await readSessionRecords(store);
+    const second = await readSessionRecords(store);
+    expect(first[0]).toEqual(record);
+    // Clone-free: the same stored object is handed out again.
+    expect(second[0]).toBe(first[0]);
+
+    const legacy = { list: async () => [record] };
+    expect(await readSessionRecords(legacy)).toEqual([record]);
+  });
+
+  it('keeps tombstones when a batch write fails before any record is stored', async () => {
+    const dir = createTempDir();
+    const store = new FileSessionStore(dir);
+    const ids = ['ses_keep_1', 'ses_keep_2'].map((sessionId) =>
+      deriveSessionId({ engine: 'opencode', sessionId }),
+    );
+    await store.markDeletedMany(ids);
+
+    writeFileSync(join(dir, 'records'), 'not-a-directory');
+    await expect(
+      store.writeMany(
+        ids.map(
+          (id, index): MorseSessionRecord => ({
+            version: 2,
+            id,
+            title: `Failed ${index}`,
+            cwd: '/work/a',
+            engineRef: { engine: 'opencode', sessionId: `ses_${index}` },
+            createdAt: 1000,
+            updatedAt: 1000,
+            messageCount: 0,
+          }),
+        ),
+      ),
+    ).rejects.toThrow();
+
+    const reloaded = new FileSessionStore(dir);
+    expect([...(await reloaded.tombstones())].sort()).toEqual([...ids].sort());
+    expect(await reloaded.list()).toEqual([]);
+  });
+
+  it('hands out tombstone and continuation snapshots that later writes do not mutate', async () => {
+    const dir = createTempDir();
+    const store = new FileSessionStore(dir);
+    const id = deriveSessionId({ engine: 'opencode', sessionId: 'ses_resurrect' });
+    await store.markDeleted(id);
+
+    const tombstones = await store.tombstones();
+    await store.write({
+      version: 2,
+      id,
+      title: 'Resurrected',
+      cwd: '/work/a',
+      engineRef: { engine: 'opencode', sessionId: 'ses_resurrect' },
+      createdAt: 1000,
+      updatedAt: 1000,
+      messageCount: 0,
+    });
+    expect(tombstones.has(id)).toBe(true);
+    expect((await store.tombstones()).has(id)).toBe(false);
+
+    const continuations = await store.continuations();
+    await store.markContinuation('derived-child', id);
+    expect(continuations.has('derived-child')).toBe(false);
+    expect((await store.continuations()).get('derived-child')).toBe(id);
   });
 
   it('rejects empty record ids and propagates write failures without mutating memory', async () => {

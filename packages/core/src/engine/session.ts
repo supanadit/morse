@@ -1,4 +1,5 @@
 import type { SlashCommandOption } from '@morse/protocol';
+import { ListenerSet } from '../events.js';
 import type { Engine, EngineEvent } from './engine.js';
 
 export interface EngineSessionOptions {
@@ -72,7 +73,7 @@ export interface EnginePromptOptions {
  * Represents an active conversation session bound to an {@link Engine}.
  */
 export abstract class EngineSession {
-  private readonly listeners = new Set<(event: EngineEvent) => void>();
+  private readonly listeners = new ListenerSet<EngineEvent>();
   readonly models: EngineModelOption[] = [];
   readonly modes: EngineModelOption[] = [];
   readonly thinkingLevels: EngineModelOption[] = [];
@@ -97,19 +98,77 @@ export abstract class EngineSession {
   setThinkingLevel?(level: string): Promise<void>;
 
   onEvent(handler: (event: EngineEvent) => void): () => void {
-    this.listeners.add(handler);
-    return () => {
-      this.listeners.delete(handler);
-    };
+    return this.listeners.add(handler);
   }
 
   protected emit(event: EngineEvent): void {
-    for (const listener of [...this.listeners]) {
-      listener(event);
-    }
+    this.listeners.emit(event);
   }
 
   protected clearListeners(): void {
     this.listeners.clear();
+  }
+}
+
+export interface EnginePreferences {
+  modelId?: string;
+  modeId?: string;
+  thinkingLevel?: string;
+}
+
+/**
+ * How a preference the engine does not support is treated.
+ * - `strict`: the user asked for it, so reject with a typed error.
+ * - `best-effort`: carry-over from another session/engine, keep the default.
+ */
+export type EnginePreferenceMode = 'strict' | 'best-effort';
+
+/**
+ * Applies model/mode/thinking selections to a freshly created engine session,
+ * skipping values the session already uses and options the engine does not
+ * advertise.
+ */
+export async function applyEnginePreferences(
+  session: EngineSession,
+  preferences: EnginePreferences,
+  mode: EnginePreferenceMode,
+): Promise<void> {
+  const strict = mode === 'strict';
+  // Best-effort carries on after a refusal: a rejected model must not suppress
+  // an independently valid mode/thinking selection.
+  const apply = async (run: () => Promise<void>): Promise<void> => {
+    try {
+      await run();
+    } catch (error) {
+      if (strict) throw error;
+    }
+  };
+
+  const { modelId, modeId, thinkingLevel } = preferences;
+  if (
+    modelId &&
+    modelId !== 'default' &&
+    modelId !== session.currentModelId &&
+    session.setModel &&
+    (session.models.length === 0 ||
+      session.models.some((model) => model.id === modelId))
+  ) {
+    await apply(() => session.setModel!(modelId));
+  }
+  if (
+    modeId &&
+    modeId !== session.currentModeId &&
+    session.setMode &&
+    session.modes.some((option) => option.id === modeId)
+  ) {
+    await apply(() => session.setMode!(modeId));
+  }
+  if (
+    thinkingLevel &&
+    thinkingLevel !== session.currentThinkingLevel &&
+    session.setThinkingLevel &&
+    session.thinkingLevels.some((option) => option.id === thinkingLevel)
+  ) {
+    await apply(() => session.setThinkingLevel!(thinkingLevel));
   }
 }
