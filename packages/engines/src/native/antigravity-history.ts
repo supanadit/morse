@@ -15,6 +15,7 @@ import type {
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { resolveHomeDir } from './adapter.js';
+import { HistorySnapshotCache } from './shared/jsonl.js';
 import { asFiniteNumber as asNumber } from './shared/json.js';
 
 const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -26,6 +27,7 @@ const MAX_TOOL_OUTPUT_CHARS = 16_000;
  */
 const EXTERNAL_STREAMING_WINDOW_MS = 10 * 60_000;
 const THINKING_SUFFIX_RE = /-(low|medium|high|xhigh)$/i;
+const antigravityHistoryCache = new HistorySnapshotCache<EngineSessionHistory>();
 
 interface RawTranscriptEntry {
   step_index?: unknown;
@@ -97,15 +99,17 @@ export function readAntigravitySessionHistory(
     return undefined;
   }
 
-  let raw: string;
-  let mtimeMs = 0;
-  try {
-    raw = readFileSync(filePath, 'utf8');
-    mtimeMs = statSync(filePath).mtimeMs;
-  } catch {
-    return undefined;
-  }
+  return antigravityHistoryCache.read(
+    filePath,
+    ({ mtimeMs }, raw) => parseAntigravitySessionHistory(raw, mtimeMs),
+    (history) => history.streaming !== true,
+  );
+}
 
+function parseAntigravitySessionHistory(
+  raw: string,
+  mtimeMs: number,
+): EngineSessionHistory | undefined {
   const entries: RawTranscriptEntry[] = [];
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;

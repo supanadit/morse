@@ -1,6 +1,4 @@
 import {
-  appendAssistantStepSegment,
-  appendAssistantTextSegment,
   deriveSessionId,
   type EngineReadHistoryOptions,
   type EngineSessionHistory,
@@ -8,14 +6,14 @@ import {
   type EngineSessionSummary,
 } from '@morse/core';
 import type {
-  SessionBackgroundTask,
   SessionMessage,
-  SessionTraceStep,
 } from '@morse/protocol';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { resolveHomeDir } from './adapter.js';
 import { JsonlSummaryCache, readJsonlHead } from './jsonl-head.js';
+import { HistorySnapshotCache } from './shared/jsonl.js';
+import { TranscriptBuilder } from './shared/transcript-builder.js';
 import {
   asFiniteNumber as asNumber,
   asObject as asRecord,
@@ -23,6 +21,7 @@ import {
 } from './shared/json.js';
 
 const codexSummaryCache = new JsonlSummaryCache<EngineSessionSummary | undefined>();
+const codexHistoryCache = new HistorySnapshotCache<EngineSessionHistory>();
 
 const MAX_TOOL_OUTPUT_CHARS = 16_000;
 const CODEX_ACTIVE_TOOL_WINDOW_MS = 10 * 60_000;
@@ -117,31 +116,34 @@ export function readCodexSessionHistory(
     return undefined;
   }
 
-  let raw: string;
-  let mtimeMs = 0;
-  try {
-    raw = readFileSync(filePath, 'utf8');
-    mtimeMs = statSync(filePath).mtimeMs;
-  } catch {
-    return undefined;
-  }
+  return codexHistoryCache.read(
+    filePath,
+    ({ mtimeMs }, raw) => parseCodexSessionHistory(raw, mtimeMs),
+    (history) => history.streaming !== true,
+  );
+}
 
-  const messages: SessionMessage[] = [];
-  let currentAssistant: SessionMessage | undefined;
-  let currentModelId: string | undefined;
-  let currentThinkingLevel: string | undefined;
-  const toolStepByCallId = new Map<string, SessionTraceStep>();
-  const unmatchedCallIds = new Set<string>();
-  const bgTasksByKey = new Map<string, SessionBackgroundTask>();
+function parseCodexSessionHistory(
+  raw: string,
+  mtimeMs: number,
+): EngineSessionHistory | undefined {
+  const transcript = new TranscriptBuilder({
+    mtimeMs,
+    streamingWindowMs: CODEX_ACTIVE_TOOL_WINDOW_MS,
+  });
   const spawnCallToKey = new Map<string, string>();
-  let totalInput = 0;
-  let totalOutput = 0;
-  let totalCacheRead = 0;
-  let totalReasoning = 0;
   let latestContextTokens: number | undefined;
   let contextWindow: number | undefined;
   let hasUsage = false;
   let sawResponseItemMessages = false;
+
+  const ensureAssistant = (createdAt: string, index: number): SessionMessage =>
+    transcript.ensureAssistant({
+      id: `codex-a-${index}`,
+      createdAt,
+      model: transcript.currentModelId,
+      thinkingLevel: transcript.currentThinkingLevel,
+    });
 
   const lines = raw.split('\n');
   for (let i = 0; i < lines.length; i += 1) {
@@ -160,22 +162,18 @@ export function readCodexSessionHistory(
 
     if (type === 'turn_context' && payload) {
       const model = asString(payload['model']);
-      if (model) currentModelId = model;
+      if (model) transcript.currentModelId = model;
       const effort =
         asString(payload['effort']) ??
         asString(asRecord(payload['collaboration_mode'])?.['reasoning_effort']);
-      if (effort) currentThinkingLevel = effort;
+      if (effort) transcript.currentThinkingLevel = effort;
       continue;
     }
 
     if (type === 'compacted') {
-      currentAssistant = undefined;
-      const summary =
-        asString(payload?.['message']) ?? asString(entry['message']) ?? '';
-      messages.push({
+      transcript.pushCompaction({
         id: `codex-compact-${i}`,
-        role: 'compaction',
-        text: summary,
+        text: asString(payload?.['message']) ?? asString(entry['message']) ?? '',
         createdAt: timestamp,
       });
       continue;
@@ -191,14 +189,12 @@ export function readCodexSessionHistory(
         if (cw !== undefined && cw > 0) contextWindow = cw;
         if (total) {
           hasUsage = true;
-          const inp = asNumber(total['input_tokens']);
-          const cr = asNumber(total['cached_input_tokens']);
-          const out = asNumber(total['output_tokens']);
-          const reas = asNumber(total['reasoning_output_tokens']);
-          if (inp !== undefined) totalInput = inp;
-          if (cr !== undefined) totalCacheRead = cr;
-          if (out !== undefined) totalOutput = out;
-          if (reas !== undefined) totalReasoning = reas;
+          transcript.setCumulativeUsage({
+            inputTokens: asNumber(total['input_tokens']),
+            cacheReadTokens: asNumber(total['cached_input_tokens']),
+            outputTokens: asNumber(total['output_tokens']),
+            reasoningTokens: asNumber(total['reasoning_output_tokens']),
+          });
         }
         if (last) {
           const lastIn = asNumber(last['input_tokens']) ?? 0;
@@ -210,12 +206,9 @@ export function readCodexSessionHistory(
       }
 
       if (evType === 'context_compacted') {
-        currentAssistant = undefined;
-        const summary = asString(payload['message']) ?? '';
-        messages.push({
+        transcript.pushCompaction({
           id: `codex-compact-${i}`,
-          role: 'compaction',
-          text: summary,
+          text: asString(payload['message']) ?? '',
           createdAt: timestamp,
         });
         continue;
@@ -224,13 +217,7 @@ export function readCodexSessionHistory(
       if (evType === 'user_message' && !sawResponseItemMessages) {
         const text = asString(payload['message']);
         if (text && !isCodexSystemWrapper(text)) {
-          currentAssistant = undefined;
-          messages.push({
-            id: `codex-ev-u-${i}`,
-            role: 'user',
-            text,
-            createdAt: timestamp,
-          });
+          transcript.pushUser({ id: `codex-ev-u-${i}`, text, createdAt: timestamp });
         }
       }
       continue;
@@ -252,17 +239,21 @@ export function readCodexSessionHistory(
         if (subagentNotice) {
           const target =
             (subagentNotice.agentId
-              ? bgTasksByKey.get(subagentNotice.agentId)
+              ? transcript.backgroundTask(subagentNotice.agentId)
               : undefined) ??
             (subagentNotice.agentName
-              ? [...bgTasksByKey.values()].find(
-                  (t) =>
-                    t.status === 'running' &&
-                    t.title.toLowerCase() ===
-                      subagentNotice.agentName!.toLowerCase(),
-                )
+              ? transcript
+                  .backgroundTaskValues()
+                  .find(
+                    (t) =>
+                      t.status === 'running' &&
+                      t.title.toLowerCase() ===
+                        subagentNotice.agentName!.toLowerCase(),
+                  )
               : undefined) ??
-            [...bgTasksByKey.values()].find((t) => t.status === 'running');
+            transcript
+              .backgroundTaskValues()
+              .find((t) => t.status === 'running');
           if (target) {
             const st = subagentNotice.status?.toLowerCase() ?? '';
             target.status =
@@ -275,10 +266,8 @@ export function readCodexSessionHistory(
             target.currentActivity = undefined;
           }
           sawResponseItemMessages = true;
-          currentAssistant = undefined;
-          messages.push({
+          transcript.pushSystem({
             id: `codex-wake-${i}`,
-            role: 'system',
             systemKind: 'wake',
             text: subagentNotice.text,
             createdAt: timestamp,
@@ -287,17 +276,11 @@ export function readCodexSessionHistory(
         }
         if (isCodexSystemWrapper(text)) continue;
         sawResponseItemMessages = true;
-        currentAssistant = undefined;
-        messages.push({
-          id: `codex-u-${i}`,
-          role: 'user',
-          text,
-          createdAt: timestamp,
-        });
+        transcript.pushUser({ id: `codex-u-${i}`, text, createdAt: timestamp });
       } else if (role === 'assistant') {
         sawResponseItemMessages = true;
-        const assistant = ensureAssistant(timestamp, i);
-        appendAssistantTextSegment(assistant, text);
+        ensureAssistant(timestamp, i);
+        transcript.appendAssistantText(text);
       }
       continue;
     }
@@ -305,17 +288,10 @@ export function readCodexSessionHistory(
     if (itemType === 'reasoning') {
       const summary = extractCodexReasoningSummary(payload['summary']);
       if (summary) {
-        const assistant = ensureAssistant(timestamp, i);
-        assistant.thinking = assistant.thinking
-          ? `${assistant.thinking}\n\n${summary}`
-          : summary;
-        appendAssistantStepSegment(assistant, {
+        ensureAssistant(timestamp, i);
+        transcript.appendAssistantThought(summary, {
           id: `codex-thought-${i}`,
-          kind: 'thought',
-          title: 'Thinking',
-          content: summary,
-          preview: summarize(summary),
-          status: 'completed',
+          joinWith: '\n\n',
         });
       }
       continue;
@@ -326,7 +302,7 @@ export function readCodexSessionHistory(
       itemType === 'custom_tool_call' ||
       itemType === 'local_shell_call'
     ) {
-      const assistant = ensureAssistant(timestamp, i);
+      ensureAssistant(timestamp, i);
       const callId = asString(payload['call_id']) ?? `codex-call-${i}`;
       const name =
         asString(payload['name']) ??
@@ -337,17 +313,14 @@ export function readCodexSessionHistory(
       const input = formatToolInput(parsedArgs);
       const preview = summarizeToolArgs(parsedArgs);
 
-      const step: SessionTraceStep = {
+      transcript.addToolStep(callId, {
         id: callId,
         kind: 'tool',
         title: name,
         ...(preview ? { preview } : {}),
         ...(input ? { input } : {}),
         status: 'running',
-      };
-      toolStepByCallId.set(callId, step);
-      unmatchedCallIds.add(callId);
-      appendAssistantStepSegment(assistant, step);
+      });
       if (name === 'spawn_agent') {
         const argsRec = asRecord(parsedArgs);
         const nickname =
@@ -355,7 +328,7 @@ export function readCodexSessionHistory(
           asString(argsRec?.['agent_type']) ??
           'Codex Subagent';
         const prompt = asString(argsRec?.['message']);
-        bgTasksByKey.set(callId, {
+        transcript.addBackgroundTask(callId, {
           id: `codex-sub-${callId}`,
           kind: 'subagent',
           title: nickname,
@@ -363,7 +336,7 @@ export function readCodexSessionHistory(
           status: 'running',
           startedAt: timestamp,
           engineTaskId: callId,
-          currentActivity: 'Running subagent…',
+          currentActivity: 'Running subagent\u2026',
         });
         spawnCallToKey.set(callId, callId);
       }
@@ -376,106 +349,48 @@ export function readCodexSessionHistory(
     ) {
       const callId = asString(payload['call_id']);
       if (!callId) continue;
-      unmatchedCallIds.delete(callId);
-      const step = toolStepByCallId.get(callId);
+      const step = transcript.resolveToolStep(callId);
       if (!step) continue;
       const out = extractCodexToolOutput(payload['output']);
       if (out.text) {
         step.output =
           out.text.length > MAX_TOOL_OUTPUT_CHARS
-            ? `${out.text.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n…`
+            ? `${out.text.slice(0, MAX_TOOL_OUTPUT_CHARS)}\u2026`
             : out.text;
       }
       step.status = out.failed ? 'failed' : 'completed';
       const spawnKey = spawnCallToKey.get(callId);
-      if (spawnKey) {
-        const task = bgTasksByKey.get(spawnKey);
-        if (task) {
-          if (out.failed) {
-            task.status = 'failed';
-            task.completedAt = timestamp;
-            task.currentActivity = undefined;
-          } else if (out.text) {
-            const parsedOut = asRecord(parseMaybeJson(out.text));
-            const agentId = asString(parsedOut?.['agent_id']);
-            const nickname = asString(parsedOut?.['nickname']);
-            if (nickname) task.title = nickname;
-            if (agentId) {
-              task.engineTaskId = agentId;
-              task.childSessionId = deriveSessionId({
-                engine: 'codex',
-                sessionId: agentId,
-              });
-              bgTasksByKey.set(agentId, task);
-            }
+      const task = spawnKey ? transcript.backgroundTask(spawnKey) : undefined;
+      if (task) {
+        if (out.failed) {
+          task.status = 'failed';
+          task.completedAt = timestamp;
+          task.currentActivity = undefined;
+        } else if (out.text) {
+          const parsedOut = asRecord(parseMaybeJson(out.text));
+          const agentId = asString(parsedOut?.['agent_id']);
+          const nickname = asString(parsedOut?.['nickname']);
+          if (nickname) task.title = nickname;
+          if (agentId) {
+            task.engineTaskId = agentId;
+            task.childSessionId = deriveSessionId({
+              engine: 'codex',
+              sessionId: agentId,
+            });
+            transcript.addBackgroundTask(agentId, task);
           }
         }
       }
     }
   }
 
-  function ensureAssistant(createdAt: string, index: number): SessionMessage {
-    if (!currentAssistant) {
-      currentAssistant = {
-        id: `codex-a-${index}`,
-        role: 'assistant',
-        text: '',
-        ...(currentModelId ? { model: currentModelId } : {}),
-        ...(currentThinkingLevel ? { thinkingLevel: currentThinkingLevel } : {}),
-        createdAt,
-      };
-      messages.push(currentAssistant);
-    }
-    return currentAssistant;
+  if (hasUsage) {
+    transcript.setContext({
+      tokens: latestContextTokens,
+      window: contextWindow,
+    });
   }
-
-  const streaming =
-    unmatchedCallIds.size > 0 &&
-    mtimeMs > 0 &&
-    Date.now() - mtimeMs <= CODEX_ACTIVE_TOOL_WINDOW_MS;
-
-  if (!streaming) {
-    for (const callId of unmatchedCallIds) {
-      const step = toolStepByCallId.get(callId);
-      if (step && step.status === 'running') {
-        step.status = 'completed';
-      }
-    }
-  }
-
-  if (messages.length === 0) {
-    return undefined;
-  }
-
-  const uniqueBgTasks = [...new Set(bgTasksByKey.values())];
-  const runningBgCount = uniqueBgTasks.filter(
-    (t) => t.status === 'running',
-  ).length;
-
-  return {
-    messages,
-    ...(currentModelId ? { currentModelId } : {}),
-    ...(currentThinkingLevel ? { currentThinkingLevel } : {}),
-    ...(streaming ? { streaming: true } : {}),
-    ...(runningBgCount > 0
-      ? { backgroundActive: true, activeSubagents: runningBgCount }
-      : {}),
-    ...(uniqueBgTasks.length > 0 ? { backgroundTasks: uniqueBgTasks } : {}),
-    ...(hasUsage
-      ? {
-          usage: {
-            ...(latestContextTokens !== undefined
-              ? { contextTokens: latestContextTokens }
-              : {}),
-            ...(contextWindow !== undefined ? { contextWindow } : {}),
-            ...(totalInput > 0 ? { inputTokens: totalInput } : {}),
-            ...(totalOutput > 0 ? { outputTokens: totalOutput } : {}),
-            ...(totalCacheRead > 0 ? { cacheReadTokens: totalCacheRead } : {}),
-            ...(totalReasoning > 0 ? { reasoningTokens: totalReasoning } : {}),
-          },
-        }
-      : {}),
-  };
+  return transcript.build();
 }
 
 function readCodexSessionSummary(

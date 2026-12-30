@@ -3,6 +3,7 @@ import {
   appendAssistantTextSegment,
   deriveSessionId,
   type EngineSessionHistory,
+  formatToolTitle,
 } from '@morse/core';
 import type {
   SessionBackgroundTask,
@@ -14,7 +15,6 @@ import { asFiniteNumber as asNumber, asString } from '../shared/json.js';
 import {
   extractBlockText as extractText,
   formatToolInput,
-  formatToolTitle,
   summarizeText as summarize,
   summarizeToolInput as summarizeInput,
 } from '../shared/transcript.js';

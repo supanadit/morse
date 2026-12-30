@@ -11,6 +11,7 @@ import {
   type EngineReadHistoryOptions,
   type EngineSessionHistory,
   type EngineSessionSummary,
+  formatToolTitle,
 } from '@morse/core';
 import type {
   EngineTuiAction,
@@ -35,7 +36,6 @@ import {
 } from './shared/json.js';
 import {
   formatToolInput,
-  formatToolTitle,
   summarizeText,
   summarizeToolInput,
 } from './shared/transcript.js';

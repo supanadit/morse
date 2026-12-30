@@ -7,6 +7,7 @@ import {
   appendAssistantTextSegment,
   deriveSessionId,
   type EngineSessionHistory,
+  formatToolTitle,
 } from '@morse/core';
 import type {
   PromptAttachment,
@@ -26,7 +27,6 @@ import {
 import {
   extractBlockText,
   formatToolInput,
-  formatToolTitle,
   summarizeText,
   summarizeToolInput,
 } from './shared/transcript.js';

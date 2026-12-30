@@ -1,17 +1,11 @@
 import {
-  appendAssistantStepSegment,
-  appendAssistantTextSegment,
   type EngineReadHistoryOptions,
   type EngineSessionHistory,
   type EngineSessionListOptions,
   type EngineSessionSummary,
 } from '@morse/core';
-import type {
-  SessionBackgroundTask,
-  SessionMessage,
-  SessionTraceStep,
-} from '@morse/protocol';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import type {} from '@morse/protocol';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveHomeDir } from '../adapter.js';
 import {
@@ -19,6 +13,8 @@ import {
   readJsonlHead,
   readJsonlTail,
 } from '../jsonl-head.js';
+import { HistorySnapshotCache } from '../shared/jsonl.js';
+import { TranscriptBuilder } from '../shared/transcript-builder.js';
 import {
   asFiniteNumber as asNumber,
   asObject as asRecord,
@@ -31,6 +27,7 @@ import {
 } from '../shared/transcript.js';
 
 const claudeSummaryCache = new JsonlSummaryCache<EngineSessionSummary | undefined>();
+const claudeHistoryCache = new HistorySnapshotCache<EngineSessionHistory>();
 const CLAUDE_ACTIVE_TOOL_WINDOW_MS = 10 * 60_000;
 
 export function resolveClaudeConfigDir(
@@ -89,26 +86,22 @@ export function readClaudeSessionHistory(
     return undefined;
   }
 
-  let raw: string;
-  let mtimeMs = 0;
-  try {
-    raw = readFileSync(filePath, 'utf8');
-    mtimeMs = statSync(filePath).mtimeMs;
-  } catch {
-    return undefined;
-  }
-  const messages: SessionMessage[] = [];
-  let currentAssistant: SessionMessage | undefined;
-  let currentModelId: string | undefined;
-  const toolStepById = new Map<string, SessionTraceStep>();
-  const unmatchedToolIds = new Set<string>();
-  const bgTasksById = new Map<string, SessionBackgroundTask>();
+  return claudeHistoryCache.read(
+    filePath,
+    ({ mtimeMs }, raw) => parseClaudeSessionHistory(raw, mtimeMs),
+    (history) => history.streaming !== true,
+  );
+}
+
+function parseClaudeSessionHistory(
+  raw: string,
+  mtimeMs: number,
+): EngineSessionHistory | undefined {
+  const transcript = new TranscriptBuilder({
+    mtimeMs,
+    streamingWindowMs: CLAUDE_ACTIVE_TOOL_WINDOW_MS,
+  });
   const bgToolCallIds = new Map<string, string>();
-  let totalInput = 0;
-  let totalOutput = 0;
-  let totalCacheRead = 0;
-  let totalCacheWrite = 0;
-  let hasUsage = false;
 
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
@@ -127,42 +120,39 @@ export function readClaudeSessionHistory(
     }
 
     const createdAt = asString(entry['timestamp']) ?? new Date().toISOString();
-    const id = asString(entry['uuid']) ?? `claude-${messages.length}`;
+    const id = asString(entry['uuid']) ?? `claude-${transcript.messages.length}`;
     const content = message['content'];
 
     if (type === 'user') {
       const toolResults = extractToolResults(content);
       for (const tr of toolResults) {
-        unmatchedToolIds.delete(tr.toolUseId);
-        const step = toolStepById.get(tr.toolUseId);
+        const step = transcript.resolveToolStep(tr.toolUseId);
         if (step) {
           step.status = tr.isError ? 'failed' : 'completed';
           if (tr.output) step.output = tr.output;
         }
         const bgKey = bgToolCallIds.get(tr.toolUseId);
-        if (bgKey) {
-          const task = bgTasksById.get(bgKey);
-          if (task) {
-            if (tr.isError) {
-              task.status = 'failed';
-              task.completedAt = createdAt;
-              task.currentActivity = undefined;
-            } else if (tr.output) {
-              const taskIdMatch =
-                /(?:task_id|agentId|id)["':\s=]+([a-zA-Z0-9_-]+)/i.exec(
-                  tr.output,
-                );
-              if (taskIdMatch?.[1]) {
-                task.engineTaskId = taskIdMatch[1];
-                bgTasksById.set(taskIdMatch[1], task);
-              }
-              const logMatch =
-                /(?:output_file|output file|log)[:\s]+([^\s\n]+)/i.exec(
-                  tr.output,
-                );
-              if (logMatch?.[1]) {
-                task.logPath = logMatch[1];
-              }
+        const task = bgKey ? transcript.backgroundTask(bgKey) : undefined;
+        if (task) {
+          if (tr.isError) {
+            task.status = 'failed';
+            task.completedAt = createdAt;
+            task.currentActivity = undefined;
+          } else if (tr.output) {
+            const taskIdMatch =
+              /(?:task_id|agentId|id)["':\s=]+([a-zA-Z0-9_-]+)/i.exec(
+                tr.output,
+              );
+            if (taskIdMatch?.[1]) {
+              task.engineTaskId = taskIdMatch[1];
+              transcript.addBackgroundTask(taskIdMatch[1], task);
+            }
+            const logMatch =
+              /(?:output_file|output file|log)[:\s]+([^\s\n]+)/i.exec(
+                tr.output,
+              );
+            if (logMatch?.[1]) {
+              task.logPath = logMatch[1];
             }
           }
         }
@@ -173,8 +163,12 @@ export function readClaudeSessionHistory(
         const taskNotice = parseClaudeTaskNotification(text);
         if (taskNotice) {
           const target =
-            (taskNotice.taskId ? bgTasksById.get(taskNotice.taskId) : undefined) ??
-            [...bgTasksById.values()].find((t) => t.status === 'running');
+            (taskNotice.taskId
+              ? transcript.backgroundTask(taskNotice.taskId)
+              : undefined) ??
+            transcript
+              .backgroundTaskValues()
+              .find((task) => task.status === 'running');
           if (target) {
             const lowerStatus = taskNotice.status?.toLowerCase() ?? '';
             target.status =
@@ -186,59 +180,38 @@ export function readClaudeSessionHistory(
             target.completedAt = createdAt;
             target.currentActivity = undefined;
           }
-          currentAssistant = undefined;
-          messages.push({
+          transcript.pushSystem({
             id,
-            role: 'system',
+            createdAt,
             systemKind: 'wake',
             text: taskNotice.text,
-            createdAt,
           });
           continue;
         }
-        currentAssistant = undefined;
-        messages.push({
-          id,
-          role: 'user',
-          text,
-          createdAt,
-        });
+        transcript.pushUser({ id, createdAt, text });
       }
       continue;
     }
 
     // assistant
     const model = asString(message['model']);
-    if (model) currentModelId = model;
+    if (model) transcript.currentModelId = model;
 
     const usage = asRecord(message['usage']);
     if (usage) {
-      const inp = asNumber(usage['input_tokens']);
-      const out = asNumber(usage['output_tokens']);
-      const cr = asNumber(usage['cache_read_input_tokens']);
-      const cw = asNumber(usage['cache_creation_input_tokens']);
-      if (inp !== undefined || out !== undefined) {
-        hasUsage = true;
-        if (inp !== undefined) totalInput += inp;
-        if (out !== undefined) totalOutput += out;
-        if (cr !== undefined) totalCacheRead += cr;
-        if (cw !== undefined) totalCacheWrite += cw;
-      }
+      transcript.addUsage({
+        inputTokens: asNumber(usage['input_tokens']),
+        outputTokens: asNumber(usage['output_tokens']),
+        cacheReadTokens: asNumber(usage['cache_read_input_tokens']),
+        cacheWriteTokens: asNumber(usage['cache_creation_input_tokens']),
+      });
     }
 
-    if (!currentAssistant) {
-      currentAssistant = {
-        id,
-        role: 'assistant',
-        text: '',
-        createdAt,
-      };
-      messages.push(currentAssistant);
-    }
+    const assistant = transcript.ensureAssistant({ id, createdAt });
 
     if (typeof content === 'string') {
       if (content.trim()) {
-        appendAssistantTextSegment(currentAssistant, content);
+        transcript.appendAssistantText(content);
       }
       continue;
     }
@@ -250,39 +223,33 @@ export function readClaudeSessionHistory(
       const blockType = asString(rec['type']);
       if (blockType === 'text') {
         const text = typeof rec['text'] === 'string' ? rec['text'] : '';
-        if (text) appendAssistantTextSegment(currentAssistant, text);
+        if (text) {
+          transcript.appendAssistantText(text);
+        }
       } else if (blockType === 'thinking') {
         const thought =
           typeof rec['thinking'] === 'string' ? rec['thinking'] : '';
         if (thought) {
-          currentAssistant.thinking =
-            (currentAssistant.thinking ?? '') + thought;
-          appendAssistantStepSegment(currentAssistant, {
-            id: `${id}-thought-${currentAssistant.steps?.length ?? 0}`,
-            kind: 'thought',
-            title: 'Thinking',
-            content: thought,
-            preview: summarize(thought),
-            status: 'completed',
+          transcript.appendAssistantThought(thought, {
+            id: `${id}-thought-${assistant.steps?.length ?? 0}`,
           });
         }
       } else if (blockType === 'tool_use') {
         const toolId =
           asString(rec['id']) ??
-          `${id}-tool-${currentAssistant.steps?.length ?? 0}`;
+          `${id}-tool-${assistant.steps?.length ?? 0}`;
         const name = asString(rec['name']) ?? 'Tool';
         const input = rec['input'];
-        const step: SessionTraceStep = {
+        const preview = summarizeInput(input);
+        const formattedInput = formatInput(input);
+        transcript.addToolStep(toolId, {
           id: toolId,
           kind: 'tool',
           title: name,
-          ...(summarizeInput(input) ? { preview: summarizeInput(input) } : {}),
-          ...(formatInput(input) ? { input: formatInput(input) } : {}),
+          ...(preview ? { preview } : {}),
+          ...(formattedInput ? { input: formattedInput } : {}),
           status: 'running',
-        };
-        toolStepById.set(toolId, step);
-        unmatchedToolIds.add(toolId);
-        appendAssistantStepSegment(currentAssistant, step);
+        });
 
         const inputRec = asRecord(input);
         if (inputRec?.['run_in_background'] === true) {
@@ -292,7 +259,7 @@ export function readClaudeSessionHistory(
           const cmd =
             asString(inputRec['command'])?.trim() ??
             asString(inputRec['prompt'])?.trim();
-          const task: SessionBackgroundTask = {
+          transcript.addBackgroundTask(toolId, {
             id: `claude-bg-${toolId}`,
             kind: isAgent ? 'subagent' : 'process',
             title: desc || (cmd ? summarize(cmd) : name),
@@ -300,62 +267,19 @@ export function readClaudeSessionHistory(
             status: 'running',
             startedAt: createdAt,
             engineTaskId: toolId,
-            currentActivity: isAgent ? 'Running subagent…' : 'Running in background…',
-          };
-          bgTasksById.set(toolId, task);
+            currentActivity: isAgent
+              ? 'Running subagent\u2026'
+              : 'Running in background\u2026',
+          });
           bgToolCallIds.set(toolId, toolId);
         }
       }
     }
   }
 
-  const streaming =
-    unmatchedToolIds.size > 0 &&
-    mtimeMs > 0 &&
-    Date.now() - mtimeMs <= CLAUDE_ACTIVE_TOOL_WINDOW_MS;
-
-  if (!streaming) {
-    for (const toolId of unmatchedToolIds) {
-      const step = toolStepById.get(toolId);
-      if (step && step.status === 'running') {
-        step.status = 'completed';
-      }
-    }
-  }
-
-  if (messages.length === 0) {
-    return undefined;
-  }
-
-  const uniqueBgTasks = [...new Set(bgTasksById.values())];
-  const runningBgCount = uniqueBgTasks.filter(
-    (t) => t.status === 'running',
-  ).length;
-
-  return {
-    messages,
-    ...(currentModelId ? { currentModelId } : {}),
-    ...(streaming ? { streaming: true } : {}),
-    ...(runningBgCount > 0
-      ? { backgroundActive: true, activeSubagents: runningBgCount }
-      : {}),
-    ...(uniqueBgTasks.length > 0 ? { backgroundTasks: uniqueBgTasks } : {}),
-    ...(hasUsage
-      ? {
-          usage: {
-            inputTokens: totalInput || undefined,
-            outputTokens: totalOutput || undefined,
-            cacheReadTokens: totalCacheRead || undefined,
-            cacheWriteTokens: totalCacheWrite || undefined,
-          },
-        }
-      : {}),
-  };
+  return transcript.build();
 }
 
-/**
- * Lists persisted Claude Code sessions under `~/.claude/projects`.
- */
 export function listClaudeSessions(
   options?: EngineSessionListOptions,
   env?: NodeJS.ProcessEnv,

@@ -1,5 +1,6 @@
 import {
   Engine,
+  ListenerSet,
   type EngineEvent,
   type EngineInteractionHandler,
   type EngineSession,
@@ -27,7 +28,7 @@ export interface BaseEngineOptions {
  */
 export abstract class BaseEngine extends Engine {
   override readonly knownDirectories: string[] = [];
-  private readonly listeners = new Set<(event: EngineEvent) => void>();
+  private readonly listeners = new ListenerSet<EngineEvent>();
   protected interactionHandler?: EngineInteractionHandler;
   protected readonly native?: EngineNative;
 
@@ -71,16 +72,11 @@ export abstract class BaseEngine extends Engine {
   }
 
   override onEvent(handler: (event: EngineEvent) => void): () => void {
-    this.listeners.add(handler);
-    return () => {
-      this.listeners.delete(handler);
-    };
+    return this.listeners.add(handler);
   }
 
   protected emitEvent(event: EngineEvent): void {
-    for (const listener of [...this.listeners]) {
-      listener(event);
-    }
+    this.listeners.emit(event);
   }
 
   protected buildEnv(
