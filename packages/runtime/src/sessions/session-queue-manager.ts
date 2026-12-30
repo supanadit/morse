@@ -42,6 +42,8 @@ export class SessionQueueManager {
   private readonly dispatching = new Set<string>();
   private readonly compacting = new Set<string>();
   private persistChain: Promise<void> = Promise.resolve();
+  private persistScheduled = false;
+  private dirty = false;
 
   constructor(
     private readonly queuesFilePath: string | undefined,
@@ -297,6 +299,10 @@ export class SessionQueueManager {
   }
 
   async flush(): Promise<void> {
+    if (this.dirty) {
+      this.dirty = false;
+      this.writeSnapshot();
+    }
     await this.persistChain;
   }
 
@@ -359,7 +365,30 @@ export class SessionQueueManager {
     }
   }
 
+  /**
+   * Coalesces every queue mutation in the same turn into one snapshot write;
+   * rapid enqueue/reorder bursts previously rewrote the whole file per change.
+   */
   private persist(): void {
+    if (!this.queuesFilePath) {
+      return;
+    }
+    this.dirty = true;
+    if (this.persistScheduled) {
+      return;
+    }
+    this.persistScheduled = true;
+    queueMicrotask(() => {
+      this.persistScheduled = false;
+      if (!this.dirty) {
+        return;
+      }
+      this.dirty = false;
+      this.writeSnapshot();
+    });
+  }
+
+  private writeSnapshot(): void {
     if (!this.queuesFilePath) {
       return;
     }

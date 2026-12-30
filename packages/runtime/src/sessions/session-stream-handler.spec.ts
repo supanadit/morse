@@ -1,19 +1,16 @@
 import type { MorseSessionRecord } from '@morse/core';
 import { describe, expect, it, vi } from 'vitest';
 import { EventChannel, type RuntimeEvent } from '../errors.js';
+import { HotSession } from './hot-session.js';
 import {
   applyReplayEvent,
   cancelPendingInteractions,
   findHotSessionByEngineSessionId,
   handleEngineEvent,
   isAcpExternalActive,
-  type StreamSessionState,
 } from './session-stream-handler.js';
 
-function makeSession(
-  id: string,
-  streaming = false,
-): StreamSessionState {
+function makeSession(id: string, streaming = false): HotSession {
   const record: MorseSessionRecord = {
     version: 2,
     id,
@@ -24,12 +21,9 @@ function makeSession(
     updatedAt: 1,
     messageCount: 0,
   };
-  return {
-    record,
-    messages: [],
-    events$: new EventChannel<RuntimeEvent>(),
-    streaming,
-  };
+  const managed = new HotSession({ record });
+  managed.streaming = streaming;
+  return managed;
 }
 
 describe('session-stream-handler', () => {
@@ -205,7 +199,7 @@ describe('session-stream-handler', () => {
   it('accepts unsolicited ACP wake updates when enabled without merging into previous turn', () => {
     const managed = makeSession('a', false);
     managed.allowUnsolicitedUpdates = true;
-    managed.messages.push({
+    managed.appendMessage({
       id: 'prev-a',
       role: 'assistant',
       text: 'Earlier reply',

@@ -1,15 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import type { Engine, EngineSession, MorseSessionRecord } from '@morse/core';
+import type { Engine, EngineCompactResult, EngineSession } from '@morse/core';
 import {
   resolveAcpCompactCommand,
   type SessionActivity,
   type SessionHandoffTier,
   type SessionMessage,
-  type SessionUsage,
   type SwitchEngineRequest,
 } from '@morse/protocol';
 import type { EnginesRuntime } from '../engines/engines-runtime.js';
-import type { RuntimeEvent, RuntimeLogger } from '../errors.js';
+import type { RuntimeLogger } from '../errors.js';
+import type { HotSession } from './hot-session.js';
 import { cloneMessage } from './session-event-parser.js';
 import {
   buildCompactDigest,
@@ -19,40 +19,26 @@ import {
   scanCompactions,
 } from './session-handoff.js';
 
-export interface CompactionSessionState {
-  record: MorseSessionRecord;
-  engineSession?: EngineSession;
-  messages: SessionMessage[];
-  turnSeq?: number;
-  activeAssistantMessageId?: string;
-  currentModelId?: string;
-  currentModeId?: string;
-  currentThinkingLevel?: string;
-  usage?: Partial<SessionUsage>;
-  unsubscribe: () => void;
-  events$: { next: (event: RuntimeEvent) => void };
-}
-
 export interface CompactionDeps {
   enginesService: EnginesRuntime;
   logger: RuntimeLogger;
   defaultCwd: () => string;
-  activeSegmentIndex: (managed: CompactionSessionState) => number;
+  activeSegmentIndex: (managed: HotSession) => number;
   ensureLiveEngineSession: (
-    managed: CompactionSessionState,
+    managed: HotSession,
   ) => Promise<EngineSession>;
   emitActivity: (
-    managed: CompactionSessionState,
+    managed: HotSession,
     activity: SessionActivity,
   ) => void;
   runHiddenHandoffPrompt: (
-    managed: CompactionSessionState,
+    managed: HotSession,
     targetEngineId: string,
     instructions?: string,
     options?: { reuseTurn?: boolean },
   ) => Promise<string>;
   relayToEngineSegment: (
-    managed: CompactionSessionState,
+    managed: HotSession,
     dto: SwitchEngineRequest,
   ) => Promise<SessionMessage>;
 }
@@ -68,7 +54,7 @@ export interface CompactionDeps {
  */
 export async function runTieredCompactionPipeline(
   deps: CompactionDeps,
-  managed: CompactionSessionState,
+  managed: HotSession,
   myTurn: number,
   instructions?: string,
 ): Promise<void> {
@@ -101,7 +87,7 @@ export async function runTieredCompactionPipeline(
         activeAssistantText(managed),
       );
       if (managed.turnSeq !== myTurn) return;
-      await finalizeInPlaceCompaction(deps, managed, {
+      await finalizeTurnCompaction(deps, managed, {
         ...(resolved?.summary ? { summary: resolved.summary } : {}),
         ...(resolved?.tokensBefore !== undefined
           ? { tokensBefore: resolved.tokensBefore }
@@ -121,7 +107,7 @@ export async function runTieredCompactionPipeline(
           (m) => m.id === managed.activeAssistantMessageId,
         );
         if (idx !== -1) {
-          managed.messages.splice(idx, 1);
+          managed.replaceMessageRange(idx, 1, []);
         }
         managed.activeAssistantMessageId = undefined;
       }
@@ -161,7 +147,7 @@ export async function runTieredCompactionPipeline(
       );
       if (managed.turnSeq !== myTurn) return;
 
-      await finalizeInPlaceCompaction(deps, managed, {
+      await finalizeTurnCompaction(deps, managed, {
         summary: nativeResult?.summary,
         tokensBefore: nativeResult?.tokensBefore,
         fallbackText: `Context compacted via native ${engine.name} CLI.`,
@@ -246,24 +232,39 @@ export async function runTieredCompactionPipeline(
   });
 }
 
-function activeAssistantText(
-  managed: CompactionSessionState,
-): string | undefined {
-  const id = managed.activeAssistantMessageId;
-  if (!id) return undefined;
-  return managed.messages.find((m) => m.id === id)?.text;
+function activeAssistantText(managed: HotSession): string | undefined {
+  return managed.findMessage(managed.activeAssistantMessageId)?.text;
 }
 
-async function finalizeInPlaceCompaction(
+export interface TurnCompactionOptions {
+  /** Pending assistant message to rewrite into a compaction message. */
+  assistantId?: string;
+  summary?: string;
+  tokensBefore?: number;
+  /** Text used when a native compaction returned no summary. */
+  fallbackText?: string;
+  /**
+   * Resolves the summary from engine-native storage when local history holds no
+   * compaction record and no summary was supplied (e.g. Hermes `/compress`
+   * replies carry only status feedback).
+   */
+  resolveSummary?: (
+    assistantText: string | undefined,
+  ) => Promise<EngineCompactResult | undefined>;
+}
+
+/**
+ * Settles a compaction turn in place: appends compaction messages the engine
+ * persisted, or rewrites the pending assistant message into the compaction
+ * itself. Shared by the tiered compaction pipeline and by `/compact` prompts
+ * typed straight into the composer.
+ */
+export async function finalizeTurnCompaction(
   deps: CompactionDeps,
-  managed: CompactionSessionState,
-  nativeResult?: {
-    summary?: string;
-    tokensBefore?: number;
-    fallbackText?: string;
-  },
+  managed: HotSession,
+  options: TurnCompactionOptions = {},
 ): Promise<void> {
-  const assistantId = managed.activeAssistantMessageId;
+  const assistantId = options.assistantId ?? managed.activeAssistantMessageId;
   managed.activeAssistantMessageId = undefined;
   const activeSegIdx = deps.activeSegmentIndex(managed);
   const engineId = managed.record.engineRef.engine;
@@ -283,7 +284,7 @@ async function finalizeInPlaceCompaction(
     const knownIds = new Set(managed.messages.map((m) => m.id));
     for (const msg of decorated) {
       if (msg.role === 'compaction' && !knownIds.has(msg.id)) {
-        managed.messages.push(msg);
+        managed.appendMessage(msg);
         managed.events$.next({
           type: 'session/message',
           data: cloneMessage(msg),
@@ -297,23 +298,26 @@ async function finalizeInPlaceCompaction(
   }
 
   if (!emittedCompaction && assistantId) {
-    const idx = managed.messages.findIndex((m) => m.id === assistantId);
-    if (idx !== -1) {
-      const existing = managed.messages[idx];
-      if (existing) {
-        const resolvedSummary = nativeResult?.summary?.trim();
+    const existing = managed.findMessage(assistantId);
+    if (existing) {
+      const resolved =
+        options.summary === undefined && options.resolveSummary
+          ? await options.resolveSummary(existing.text)
+          : undefined;
+      const summary = resolved?.summary ?? options.summary;
+      const tokensBefore = resolved?.tokensBefore ?? options.tokensBefore;
+      const idx = managed.messages.findIndex((m) => m.id === assistantId);
+      if (idx !== -1) {
         const compacted: SessionMessage = {
           id: existing.id,
           role: 'compaction',
-          text: resolvedSummary || existing.text,
+          text: summary?.trim() || existing.text,
           engineId,
           segmentIndex: activeSegIdx,
-          ...(nativeResult?.tokensBefore !== undefined
-            ? { tokensBefore: nativeResult.tokensBefore }
-            : {}),
+          ...(tokensBefore !== undefined ? { tokensBefore } : {}),
           createdAt: existing.createdAt,
         };
-        managed.messages[idx] = compacted;
+        managed.replaceMessage(idx, compacted);
         managed.events$.next({
           type: 'session/message',
           data: cloneMessage(compacted),
@@ -323,21 +327,23 @@ async function finalizeInPlaceCompaction(
     }
   }
 
-  if (!emittedCompaction && nativeResult) {
-    const text =
-      nativeResult.summary?.trim() || nativeResult.fallbackText || '';
+  if (
+    !emittedCompaction &&
+    (options.summary !== undefined || options.fallbackText !== undefined)
+  ) {
+    const text = options.summary?.trim() || options.fallbackText || '';
     const compacted: SessionMessage = {
       id: namespaceSegmentMessageId(randomUUID(), activeSegIdx),
       role: 'compaction',
       text,
       engineId,
       segmentIndex: activeSegIdx,
-      ...(nativeResult.tokensBefore !== undefined
-        ? { tokensBefore: nativeResult.tokensBefore }
+      ...(options.tokensBefore !== undefined
+        ? { tokensBefore: options.tokensBefore }
         : {}),
       createdAt: new Date().toISOString(),
     };
-    managed.messages.push(compacted);
+    managed.appendMessage(compacted);
     managed.events$.next({
       type: 'session/message',
       data: cloneMessage(compacted),

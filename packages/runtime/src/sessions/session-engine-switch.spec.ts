@@ -2,14 +2,14 @@ import { deriveSessionId, type MorseSessionRecord } from '@morse/core';
 import type { SessionDetail } from '@morse/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { EventChannel, type RuntimeEvent } from '../errors.js';
+import { HotSession } from './hot-session.js';
 import {
   prepareSwitchEngineForSession,
   registerSegmentContinuation,
   type EngineSwitchDeps,
-  type EngineSwitchSessionState,
 } from './session-engine-switch.js';
 
-function makeSession(): EngineSwitchSessionState {
+function makeSession(): HotSession {
   const record: MorseSessionRecord = {
     id: 'parent-1',
     title: 'Test',
@@ -19,22 +19,16 @@ function makeSession(): EngineSwitchSessionState {
     updatedAt: '2026-01-01T00:00:00.000Z',
     messageCount: 2,
   };
-  return {
-    record,
-    messages: [
-      { id: 'u1', role: 'user', text: 'hello', createdAt: '2026-01-01T00:00:00.000Z' },
-      { id: 'a1', role: 'assistant', text: 'world', createdAt: '2026-01-01T00:00:01.000Z' },
-    ],
-    loadedFromSegment: 0,
-    activeSegmentStartIndex: 0,
-    segmentEstimatedCounts: [2],
-    events$: new EventChannel<RuntimeEvent>(),
-    unsubscribe: () => {},
-    streaming: false,
-  };
+  const managed = new HotSession({ record });
+  managed.appendMessages([
+    { id: 'u1', role: 'user', text: 'hello', createdAt: '2026-01-01T00:00:00.000Z' },
+    { id: 'a1', role: 'assistant', text: 'world', createdAt: '2026-01-01T00:00:01.000Z' },
+  ]);
+  managed.segmentEstimatedCounts = [2];
+  return managed;
 }
 
-function makeDeps(managed: EngineSwitchSessionState): EngineSwitchDeps {
+function makeDeps(managed: HotSession): EngineSwitchDeps {
   return {
     enginesService: { getOrStartEngine: vi.fn() },
     store: {

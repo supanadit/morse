@@ -2,8 +2,6 @@ import { randomUUID } from 'node:crypto';
 import type {
   EngineEvent,
   EngineInteractionRequest,
-  EngineSession,
-  MorseSessionRecord,
 } from '@morse/core';
 import type {
   PendingInteraction,
@@ -11,10 +9,10 @@ import type {
   SessionActivity,
   SessionMessage,
   SessionMessageDelta,
-  SessionUsage,
 } from '@morse/protocol';
 import type { EnginesRuntime } from '../engines/engines-runtime.js';
 import type { EventChannel, RuntimeEvent } from '../errors.js';
+import type { HotSession } from './hot-session.js';
 import {
   appendAssistantText,
   appendThoughtStep,
@@ -29,52 +27,23 @@ import {
 import { namespaceSegmentMessageId } from './session-handoff.js';
 import { computeActiveSegmentIndex } from './session-projection.js';
 
-export interface PendingInteractionEntry {
-  interaction: PendingInteraction;
-  resolve: (resolution: ResolveInteractionRequest) => void;
-}
-
 export const ACP_EXTERNAL_QUIESCENCE_MS = 2_500;
 export const ACP_EXTERNAL_TOOL_MAX_QUIET_MS = 120_000;
 
-export type ExternalStreamSource = 'acp' | 'disk';
-
-export interface StreamSessionState {
-  record: MorseSessionRecord;
-  engineSession?: EngineSession;
-  messages: SessionMessage[];
-  events$: EventChannel<RuntimeEvent>;
-  streaming: boolean;
-  externalStreaming?: boolean;
-  externalSource?: ExternalStreamSource;
-  lastExternalEventAt?: number;
-  allowUnsolicitedUpdates?: boolean;
-  currentModelId?: string;
-  currentThinkingLevel?: string;
-  usage?: Partial<SessionUsage>;
-  activeAssistantMessageId?: string;
-  activeUserMessageId?: string;
-  sawContextUsedInTurn?: boolean;
-  pendingInteractions?: Map<string, PendingInteractionEntry>;
-  handoffCapture?: { text: string };
-}
-
 export interface StreamHandlerDeps {
   enginesService: Pick<EnginesRuntime, 'cacheEngineCommands'>;
-  sessions: ReadonlyMap<string, StreamSessionState>;
+  sessions: ReadonlyMap<string, HotSession>;
   globalEvents$: EventChannel<RuntimeEvent>;
-  emitActivity: (managed: StreamSessionState, activity: SessionActivity) => void;
-  emitUsage: (managed: StreamSessionState) => void;
-  emitSessionUpsert?: (managed: StreamSessionState) => void;
-  scheduleExternalSettle?: (managed: StreamSessionState) => void;
+  emitActivity: (managed: HotSession, activity: SessionActivity) => void;
+  emitUsage: (managed: HotSession) => void;
+  emitSessionUpsert?: (managed: HotSession) => void;
+  scheduleExternalSettle?: (managed: HotSession) => void;
 }
 
 export function hasActiveRunningToolStep(
-  managed: Pick<StreamSessionState, 'messages' | 'activeAssistantMessageId'>,
+  managed: Pick<HotSession, 'findMessage' | 'activeAssistantMessageId'>,
 ): boolean {
-  const active = managed.activeAssistantMessageId
-    ? managed.messages.find((m) => m.id === managed.activeAssistantMessageId)
-    : undefined;
+  const active = managed.findMessage(managed.activeAssistantMessageId);
   return Boolean(
     active?.steps?.some((s) => s.kind === 'tool' && s.status === 'running'),
   );
@@ -86,11 +55,11 @@ export function hasActiveRunningToolStep(
  */
 export function isAcpExternalActive(
   managed: Pick<
-    StreamSessionState,
+    HotSession,
     | 'externalStreaming'
     | 'externalSource'
     | 'lastExternalEventAt'
-    | 'messages'
+    | 'findMessage'
     | 'activeAssistantMessageId'
   >,
   nowMs = Date.now(),
@@ -113,7 +82,7 @@ export function isAcpExternalActive(
  * Matches an incoming ACP interaction request to the corresponding hot session.
  * Falls back to the sole streaming session when `engineSessionId` is omitted.
  */
-export function findHotSessionByEngineSessionId<T extends StreamSessionState>(
+export function findHotSessionByEngineSessionId<T extends HotSession>(
   sessions: ReadonlyMap<string, T>,
   engineSessionId: string | undefined,
 ): T | undefined {
@@ -185,7 +154,7 @@ export function handleEngineInteraction(
 /**
  * Cancels every pending interaction on a session and emits resolved events.
  */
-export function cancelPendingInteractions(managed: StreamSessionState): void {
+export function cancelPendingInteractions(managed: HotSession): void {
   const pending = managed.pendingInteractions;
   if (!pending || pending.size === 0) {
     return;
@@ -202,12 +171,10 @@ export function cancelPendingInteractions(managed: StreamSessionState): void {
 }
 
 export function getOrCreateAssistantMessage(
-  managed: StreamSessionState,
+  managed: HotSession,
   now: string,
 ): SessionMessage {
-  const existing = managed.activeAssistantMessageId
-    ? managed.messages.find((m) => m.id === managed.activeAssistantMessageId)
-    : undefined;
+  const existing = managed.findMessage(managed.activeAssistantMessageId);
   if (existing) {
     return existing;
   }
@@ -229,17 +196,15 @@ export function getOrCreateAssistantMessage(
     createdAt: now,
   };
   managed.activeAssistantMessageId = created.id;
-  managed.messages.push(created);
+  managed.appendMessage(created);
   return created;
 }
 
 export function getOrCreateUserMessage(
-  managed: StreamSessionState,
+  managed: HotSession,
   now: string,
 ): SessionMessage {
-  const existing = managed.activeUserMessageId
-    ? managed.messages.find((m) => m.id === managed.activeUserMessageId)
-    : undefined;
+  const existing = managed.findMessage(managed.activeUserMessageId);
   if (existing) {
     return existing;
   }
@@ -255,7 +220,7 @@ export function getOrCreateUserMessage(
     createdAt: now,
   };
   managed.activeUserMessageId = created.id;
-  managed.messages.push(created);
+  managed.appendMessage(created);
   return created;
 }
 
@@ -263,7 +228,7 @@ export function getOrCreateUserMessage(
  * Applies a replay event while hydrating a session's transcript from an engine.
  */
 export function applyReplayEvent(
-  managed: StreamSessionState,
+  managed: HotSession,
   event: EngineEvent,
 ): void {
   const updateKind = extractUpdateKind(event.payload);
@@ -317,7 +282,7 @@ export function handleEngineEvent(
     | 'emitSessionUpsert'
     | 'scheduleExternalSettle'
   >,
-  managed: StreamSessionState,
+  managed: HotSession,
   event: EngineEvent,
 ): void {
   const updateKind = extractUpdateKind(event.payload);
@@ -412,12 +377,7 @@ export function handleEngineEvent(
     const textChunk = extractUpdateText(event.payload);
     if (textChunk !== undefined && (!isUnsolicited || textChunk.length > 0)) {
       beginUnsolicitedIfNeeded();
-      const hadActive = Boolean(
-        managed.activeAssistantMessageId &&
-          managed.messages.some(
-            (m) => m.id === managed.activeAssistantMessageId,
-          ),
-      );
+      const hadActive = managed.findMessage(managed.activeAssistantMessageId) !== undefined;
       const assistantMsg = getOrCreateAssistantMessage(managed, now);
       const completedThoughts = markRunningThoughtsCompleted(
         assistantMsg,
@@ -455,12 +415,8 @@ export function handleEngineEvent(
       (!isUnsolicited || thoughtChunk.length > 0)
     ) {
       beginUnsolicitedIfNeeded();
-      const hadActive = Boolean(
-        managed.activeAssistantMessageId &&
-          managed.messages.some(
-            (m) => m.id === managed.activeAssistantMessageId,
-          ),
-      );
+      const hadActive =
+        managed.findMessage(managed.activeAssistantMessageId) !== undefined;
       const assistantMsg = getOrCreateAssistantMessage(managed, now);
       assistantMsg.thinking = (assistantMsg.thinking ?? '') + thoughtChunk;
       const step = appendThoughtStep(
@@ -503,10 +459,8 @@ export function handleEngineEvent(
     updateKind === 'tool_call_update'
   ) {
     beginUnsolicitedIfNeeded();
-    const hadActive = Boolean(
-      managed.activeAssistantMessageId &&
-        managed.messages.some((m) => m.id === managed.activeAssistantMessageId),
-    );
+    const hadActive =
+      managed.findMessage(managed.activeAssistantMessageId) !== undefined;
     const assistantMsg = getOrCreateAssistantMessage(managed, now);
     const completedThoughts = markRunningThoughtsCompleted(assistantMsg, nowMs);
     const step = upsertToolStep(

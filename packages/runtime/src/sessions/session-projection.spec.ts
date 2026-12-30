@@ -1,6 +1,7 @@
 import type { MorseSessionRecord } from '@morse/core';
 import type { SessionMessage } from '@morse/protocol';
 import { describe, expect, it } from 'vitest';
+import { HotSession } from './hot-session.js';
 import {
   computeSessionUsage,
   computeTotalVirtualMessageCount,
@@ -86,6 +87,57 @@ describe('session-projection', () => {
       toolCalls: 1,
       outputTokens: 100,
     });
+
+    // A mid-transcript role flip (range replacement that keeps the tail) must
+    // invalidate the memoized counts.
+    const live = new HotSession({
+      record: {
+        version: 2,
+        id: 'memo',
+        title: 'Memo',
+        cwd: '/repo',
+        engineRef: { engine: 'codex', sessionId: 'memo' },
+        createdAt: 1,
+        updatedAt: 1,
+        messageCount: 3,
+      },
+    });
+    live.appendMessages([
+      msg('u1', 'user', 'one'),
+      msg('a1', 'assistant', 'two'),
+      msg('u2', 'user', 'three'),
+    ]);
+    expect(computeSessionUsage(live)).toMatchObject({
+      userMessages: 2,
+      assistantMessages: 1,
+    });
+
+    live.replaceMessageRange(1, 1, [msg('c1', 'compaction', 'summary')]);
+    expect(computeSessionUsage(live)).toMatchObject({
+      userMessages: 2,
+      assistantMessages: 0,
+      totalMessages: 3,
+    });
+
+    // Memoized counts must follow in-place transcript mutations.
+    const plain = {
+      messages: [msg('u1', 'user', 'hi'), msg('a1', 'assistant', 'streaming')],
+      usage: {},
+    };
+    expect(computeSessionUsage(plain).toolCalls).toBe(0);
+
+    plain.messages.at(-1)!.steps = [{ id: 't1', kind: 'tool', title: 'Run' }];
+    expect(computeSessionUsage(plain).toolCalls).toBe(1);
+
+    plain.messages.push(msg('u2', 'user', 'next'));
+    expect(computeSessionUsage(plain).userMessages).toBe(2);
+
+    plain.messages[plain.messages.length - 1] = {
+      ...msg('c2', 'compaction', 'summary'),
+    };
+    const rewritten = computeSessionUsage(plain);
+    expect(rewritten.userMessages).toBe(1);
+    expect(rewritten.totalMessages).toBe(3);
 
     const speedTarget = {
       turnStartedAtMs: 1000,

@@ -1,18 +1,17 @@
 import type { MorseSessionRecord } from '@morse/core';
 import { describe, expect, it, vi } from 'vitest';
+import { HotSession, type StoppedBackgroundTaskOverride } from './hot-session.js';
 import { EventChannel, type RuntimeEvent } from '../errors.js';
 import {
   applyDiskHistorySnapshot,
   diffActiveSegmentUpdate,
   hasBackgroundTasksChanged,
   mergeStoppedBackgroundTaskOverrides,
-  type StoppedBackgroundTaskOverride,
 } from './session-disk-sync.js';
 import {
   refreshHotSessionFromDisk,
   resumeColdSession,
   syncHotSessionFromDisk,
-  type ReconcileSessionState,
 } from './session-reconciler.js';
 
 function makeRecord(overrides: Partial<MorseSessionRecord> = {}): MorseSessionRecord {
@@ -29,16 +28,10 @@ function makeRecord(overrides: Partial<MorseSessionRecord> = {}): MorseSessionRe
   };
 }
 
-function makeManaged(record: MorseSessionRecord): ReconcileSessionState {
-  return {
-    record,
-    messages: [],
-    loadedFromSegment: 0,
-    activeSegmentStartIndex: 0,
-    segmentEstimatedCounts: [0],
-    events$: new EventChannel<RuntimeEvent>(),
-    streaming: false,
-  };
+function makeManaged(record: MorseSessionRecord): HotSession {
+  const managed = new HotSession({ record });
+  managed.segmentEstimatedCounts = [0];
+  return managed;
 }
 
 describe('session-reconciler', () => {
@@ -160,11 +153,10 @@ describe('session-reconciler', () => {
   });
 
   it('merges disk history usage with existing live usage fields', () => {
-    const target = {
-      messages: [],
-      activeSegmentStartIndex: 0,
-      usage: { contextTokens: 10, contextWindow: 1000 },
-    };
+    const target = new HotSession({
+      record: makeRecord({ id: 'merge-usage' }),
+    });
+    target.usage = { contextTokens: 10, contextWindow: 1000 };
     applyDiskHistorySnapshot(
       target,
       { usage: { inputTokens: 5, outputTokens: 2 } },
@@ -185,12 +177,58 @@ describe('session-reconciler', () => {
     });
   });
 
+  it('retries the same disk snapshot after an apply that throws before applying', async () => {
+    const managed = makeManaged(makeRecord());
+    const snapshot = {
+      messages: [
+        {
+          id: 'm1',
+          role: 'assistant' as const,
+          text: 'hello',
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      streaming: true,
+    };
+    const emitSessionUpsert = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw new Error('subscriber blew up');
+      })
+      .mockImplementation(() => {});
+
+    const deps = {
+      enginesService: {
+        readSessionHistory: vi.fn().mockResolvedValue(snapshot),
+      },
+      attachments: { hydrate: vi.fn().mockResolvedValue(undefined) },
+      store: { write: vi.fn().mockResolvedValue(undefined) },
+      queueManager: { peekRaw: () => undefined, drain: vi.fn() },
+      globalEvents$: new EventChannel<RuntimeEvent>(),
+      isShuttingDown: () => false,
+      syncRecordMessageCounts: vi.fn(),
+      emitActivity: vi.fn(),
+      emitUsage: vi.fn(),
+      emitSessionUpsert,
+    } as unknown as Parameters<typeof syncHotSessionFromDisk>[0];
+
+    await expect(syncHotSessionFromDisk(deps, managed)).rejects.toThrow(
+      'subscriber blew up',
+    );
+    expect(managed.messages).toHaveLength(0);
+
+    // Same snapshot instance: the failed attempt must not be treated as applied.
+    await expect(syncHotSessionFromDisk(deps, managed)).resolves.toBe(true);
+    expect(managed.messages.map((message) => message.id)).toEqual(['m1']);
+    expect(emitSessionUpsert).toHaveBeenCalledTimes(2);
+  });
+
   it('defers disk sync while an unsolicited ACP wake stream is actively flowing', async () => {
     const managed = makeManaged(makeRecord());
     managed.externalStreaming = true;
     managed.externalSource = 'acp';
     managed.lastExternalEventAt = Date.now();
-    managed.messages.push({
+    managed.appendMessage({
       id: 'live-wake',
       role: 'assistant',
       text: 'Streaming wake...',
@@ -236,7 +274,7 @@ describe('session-reconciler', () => {
 
   it('emits incremental session/message for silent mirror appends without turn/done, and fires turn/done for out-of-band assistant wakes', async () => {
     const managed = makeManaged(makeRecord({ engineRef: { engine: 'openclaw', sessionId: 'oc-1' } }));
-    managed.messages.push({
+    managed.appendMessage({
       id: 'u1',
       role: 'user',
       text: 'Hello',

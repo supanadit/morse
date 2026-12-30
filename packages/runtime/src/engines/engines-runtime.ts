@@ -61,9 +61,12 @@ export class EnginesRuntime {
     string,
     Promise<EngineModelsResponse>
   >();
+  private discoveryCache?: { value: EngineInfo[]; cachedAt: number };
+  private probingDiscovery?: Promise<EngineInfo[]>;
   private interactionHandler?: EngineInteractionHandler;
   private static readonly MODEL_CACHE_TTL_MS = 60_000;
   private static readonly QUOTA_CACHE_TTL_MS = 60_000;
+  private static readonly DISCOVERY_CACHE_TTL_MS = 15_000;
 
   setInteractionHandler(handler: EngineInteractionHandler | undefined): void {
     this.interactionHandler = handler;
@@ -82,17 +85,47 @@ export class EnginesRuntime {
     this.defaultCwd = options?.defaultCwd ?? (() => process.cwd());
   }
 
-  async listEngines(): Promise<EngineInfo[]> {
-    const discovered = await this.discovery.resolve();
-    return discovered.map((entry) => ({
-      id: entry.engine.id,
-      name: entry.engine.name,
-      transport: entry.engine.transport,
-      available: entry.available,
-      ...(entry.executablePath ? { executablePath: entry.executablePath } : {}),
-      ...(entry.error ? { error: entry.error } : {}),
-      capabilities: { ...entry.engine.capabilities },
-    }));
+  /**
+   * Engine availability. The probe walks every `PATH` directory per engine, so
+   * results are cached briefly and concurrent callers share one sweep; pass
+   * `refresh` to re-probe immediately (e.g. before a manual reconcile).
+   */
+  async listEngines(refresh = false): Promise<EngineInfo[]> {
+    const cached = this.discoveryCache;
+    if (
+      !refresh &&
+      cached &&
+      Date.now() - cached.cachedAt < EnginesRuntime.DISCOVERY_CACHE_TTL_MS
+    ) {
+      return [...cached.value];
+    }
+
+    const inflight = this.probingDiscovery;
+    if (inflight) {
+      return inflight;
+    }
+
+    const task = (async () => {
+      const discovered = await this.discovery.resolve();
+      const engines = discovered.map((entry) => ({
+        id: entry.engine.id,
+        name: entry.engine.name,
+        transport: entry.engine.transport,
+        available: entry.available,
+        ...(entry.executablePath
+          ? { executablePath: entry.executablePath }
+          : {}),
+        ...(entry.error ? { error: entry.error } : {}),
+        capabilities: { ...entry.engine.capabilities },
+      }));
+      this.discoveryCache = { value: engines, cachedAt: Date.now() };
+      return [...engines];
+    })().finally(() => {
+      this.probingDiscovery = undefined;
+    });
+
+    this.probingDiscovery = task;
+    return task;
   }
 
   async getOrStartEngine(engineId: string): Promise<Engine> {
@@ -334,6 +367,7 @@ export class EnginesRuntime {
   }
 
   async dispose(): Promise<void> {
+    this.discoveryCache = undefined;
     await Promise.all(
       [...this.running.values()].map((engine) => engine.stop()),
     );

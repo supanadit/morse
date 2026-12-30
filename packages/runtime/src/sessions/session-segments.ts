@@ -1,34 +1,21 @@
 import {
   recordSegments,
   type EngineEvent,
-  type EngineSession,
   type MorseSessionRecord,
   type SessionStore,
 } from '@morse/core';
 import type { SessionMessage } from '@morse/protocol';
 import type { EnginesRuntime } from '../engines/engines-runtime.js';
-import { EventChannel, type RuntimeEvent } from '../errors.js';
 import {
   createHandoffDividerMessage,
   decorateSegmentMessages,
 } from './session-handoff.js';
+import { HotSession } from './hot-session.js';
 import {
   computeActiveSegmentIndex,
   computeTotalVirtualMessageCount,
   computeUnloadedPrefixCount,
 } from './session-projection.js';
-
-export interface SegmentSessionState {
-  record: MorseSessionRecord;
-  engineSession?: EngineSession;
-  messages: SessionMessage[];
-  loadedFromSegment: number;
-  activeSegmentStartIndex: number;
-  segmentEstimatedCounts: number[];
-  events$: EventChannel<RuntimeEvent>;
-  unsubscribe: () => void;
-  streaming: boolean;
-}
 
 export interface SegmentDeps {
   enginesService: Pick<
@@ -38,7 +25,7 @@ export interface SegmentDeps {
   store: Pick<SessionStore, 'write'>;
   defaultCwd: () => string;
   applyReplayEvent: (
-    managed: SegmentSessionState,
+    managed: HotSession,
     event: EngineEvent,
   ) => void;
 }
@@ -49,7 +36,7 @@ export interface SegmentDeps {
  * exist.
  */
 export function initializeMultiSegmentPrefix(
-  managed: SegmentSessionState,
+  managed: HotSession,
 ): void {
   const segments = recordSegments(managed.record);
   const activeIdx = segments.length - 1;
@@ -63,7 +50,7 @@ export function initializeMultiSegmentPrefix(
       segments[activeIdx - 1]!,
       segments[activeIdx]!,
     );
-    managed.messages.push(divider);
+    managed.appendMessage(divider);
     managed.activeSegmentStartIndex = 1;
   } else {
     managed.activeSegmentStartIndex = 0;
@@ -74,7 +61,7 @@ export function initializeMultiSegmentPrefix(
  * Updates cached segment message counts and the total virtual message count on
  * the session record from the currently loaded active segment.
  */
-export function syncRecordMessageCounts(managed: SegmentSessionState): void {
+export function syncRecordMessageCounts(managed: HotSession): void {
   const activeLen = managed.messages.length - managed.activeSegmentStartIndex;
   const activeIdx = computeActiveSegmentIndex(managed.record);
   managed.segmentEstimatedCounts[activeIdx] = activeLen;
@@ -115,20 +102,14 @@ export async function readArchivedSegmentMessages(
       seg.sessionId,
       record.cwd || deps.defaultCwd(),
     );
-    const tempManaged: SegmentSessionState = {
+    const tempManaged = new HotSession({
       record: {
         ...record,
         engineRef: { engine: seg.engine, sessionId: seg.sessionId },
       },
       engineSession: loaded,
-      messages: [],
-      loadedFromSegment: segIdx,
-      activeSegmentStartIndex: 0,
-      segmentEstimatedCounts: [],
-      events$: new EventChannel<RuntimeEvent>(),
-      unsubscribe: () => {},
-      streaming: false,
-    };
+    });
+    tempManaged.loadedFromSegment = segIdx;
     for (const ev of loaded.replayEvents) {
       deps.applyReplayEvent(tempManaged, ev);
     }
@@ -145,7 +126,7 @@ export async function readArchivedSegmentMessages(
  */
 export async function loadPreviousSegment(
   deps: SegmentDeps,
-  managed: SegmentSessionState,
+  managed: HotSession,
 ): Promise<number> {
   if (managed.loadedFromSegment <= 0) {
     return 0;
@@ -170,7 +151,7 @@ export async function loadPreviousSegment(
   }
   toPrepend.push(...segMsgs);
 
-  managed.messages.unshift(...toPrepend);
+  managed.prependMessages(toPrepend);
   managed.activeSegmentStartIndex += toPrepend.length;
   managed.loadedFromSegment = targetIdx;
   managed.segmentEstimatedCounts[targetIdx] = segMsgs.length;
@@ -189,7 +170,7 @@ export async function loadPreviousSegment(
  */
 export async function loadAllRemainingSegments(
   deps: SegmentDeps,
-  managed: SegmentSessionState,
+  managed: HotSession,
 ): Promise<void> {
   while (managed.loadedFromSegment > 0) {
     await loadPreviousSegment(deps, managed);
@@ -201,7 +182,7 @@ export async function loadAllRemainingSegments(
  */
 export async function ensureSegmentsLoadedForPage(
   deps: SegmentDeps,
-  managed: SegmentSessionState,
+  managed: HotSession,
   options?: { limit?: number; before?: number; beforeId?: string },
 ): Promise<void> {
   if (managed.loadedFromSegment <= 0) {

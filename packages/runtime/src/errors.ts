@@ -1,3 +1,5 @@
+import { ListenerSet } from '@morse/core';
+
 export type RuntimeErrorCode =
   | 'BAD_REQUEST'
   | 'NOT_FOUND'
@@ -58,19 +60,14 @@ export interface RuntimeEvent<T = unknown> {
 }
 
 export class EventChannel<T = RuntimeEvent> {
-  private readonly listeners = new Set<(event: T) => void>();
+  private readonly listeners = new ListenerSet<T>();
 
   next(event: T): void {
-    for (const listener of [...this.listeners]) {
-      listener(event);
-    }
+    this.listeners.emit(event);
   }
 
   subscribe(listener: (event: T) => void): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
+    return this.listeners.add(listener);
   }
 
   complete(): void {

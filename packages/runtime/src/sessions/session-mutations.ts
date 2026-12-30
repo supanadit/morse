@@ -1,4 +1,5 @@
 import {
+  applyEnginePreferences,
   deriveSessionId,
   type EngineSession,
   type MorseSessionRecord,
@@ -15,33 +16,22 @@ import type {
 } from '@morse/protocol';
 import type { EnginesRuntime } from '../engines/engines-runtime.js';
 import { BadRequestError, NotFoundError } from '../errors.js';
+import type { HotSession } from './hot-session.js';
+import { assertSessionMutable } from './session-guards.js';
 import { stripSegmentIdPrefix } from './session-formatting.js';
-
-export interface MutationSessionState {
-  record: MorseSessionRecord;
-  engineSession?: EngineSession;
-  messages: SessionMessage[];
-  activeSegmentStartIndex: number;
-  unsubscribe: () => void;
-  streaming: boolean;
-  externalStreaming?: boolean;
-  currentModelId?: string;
-  currentModeId?: string;
-  currentThinkingLevel?: string;
-}
 
 export interface MutationDeps {
   enginesService: Pick<EnginesRuntime, 'getOrStartEngine'>;
   store: Pick<SessionStore, 'write'>;
   defaultCwd: () => string;
-  ensureHotSession: (id: string) => Promise<MutationSessionState>;
-  refreshHotSessionFromDisk: (managed: MutationSessionState) => Promise<void>;
+  ensureHotSession: (id: string) => Promise<HotSession>;
+  refreshHotSessionFromDisk: (managed: HotSession) => Promise<void>;
   attachHotSession: (
     record: MorseSessionRecord,
     engineSession: EngineSession,
-  ) => MutationSessionState;
-  emitSessionUpsert: (managed: MutationSessionState) => void;
-  toDetail: (managed: MutationSessionState) => SessionDetail;
+  ) => HotSession;
+  emitSessionUpsert: (managed: HotSession) => void;
+  toDetail: (managed: HotSession) => SessionDetail;
   sendPrompt: (id: string, dto: SendPromptRequest) => Promise<SessionMessage>;
 }
 
@@ -62,11 +52,7 @@ export async function forkSessionMessage(
 
   const managed = await deps.ensureHotSession(id);
   await deps.refreshHotSessionFromDisk(managed);
-  if (managed.streaming || managed.externalStreaming) {
-    throw new BadRequestError(
-      'Cannot fork while a turn is running in this session.',
-    );
-  }
+  assertSessionMutable(managed, 'fork');
 
   const targetIndex = managed.messages.findIndex(
     (msg) => msg.id === messageId && msg.role === 'user',
@@ -114,35 +100,17 @@ export async function forkSessionMessage(
   }
 
   const desiredModel = managed.currentModelId;
-  if (
-    desiredModel &&
-    desiredModel !== 'default' &&
-    forkedEngineSession.setModel &&
-    (forkedEngineSession.models.length === 0 ||
-      forkedEngineSession.models.some((m) => m.id === desiredModel))
-  ) {
-    await forkedEngineSession.setModel(desiredModel).catch(() => {});
-  }
-
   const desiredMode = managed.currentModeId;
-  if (
-    desiredMode &&
-    forkedEngineSession.setMode &&
-    forkedEngineSession.modes.some((m) => m.id === desiredMode)
-  ) {
-    await forkedEngineSession.setMode(desiredMode).catch(() => {});
-  }
-
   const desiredThinking = managed.currentThinkingLevel;
-  if (
-    desiredThinking &&
-    forkedEngineSession.setThinkingLevel &&
-    forkedEngineSession.thinkingLevels.some((t) => t.id === desiredThinking)
-  ) {
-    await forkedEngineSession
-      .setThinkingLevel(desiredThinking)
-      .catch(() => {});
-  }
+  await applyEnginePreferences(
+    forkedEngineSession,
+    {
+      modelId: desiredModel,
+      modeId: desiredMode,
+      thinkingLevel: desiredThinking,
+    },
+    'best-effort',
+  );
 
   const nowMs = Date.now();
   const engineRef = {
@@ -166,7 +134,7 @@ export async function forkSessionMessage(
 
   await deps.store.write(record);
   const forkedManaged = deps.attachHotSession(record, forkedEngineSession);
-  forkedManaged.messages.push(...structuredClone(prefixMessages));
+  forkedManaged.appendMessages(structuredClone(prefixMessages));
   if (desiredModel) forkedManaged.currentModelId = desiredModel;
   if (desiredMode) forkedManaged.currentModeId = desiredMode;
   if (desiredThinking) {
@@ -199,12 +167,7 @@ export async function editSessionMessage(
   const text = dto.text?.trim() ?? '';
 
   const managed = await deps.ensureHotSession(id);
-  if (managed.record.subagent === true) {
-    throw new BadRequestError('Subagent sessions are read-only.');
-  }
-  if (managed.streaming) {
-    throw new BadRequestError('A turn is already running in this session.');
-  }
+  assertSessionMutable(managed, 'edit');
 
   const engine = await deps.enginesService.getOrStartEngine(
     managed.record.engineRef.engine,
@@ -299,7 +262,10 @@ export async function editSessionMessage(
     throw new BadRequestError(`Failed to edit message: ${msg}`);
   }
 
-  managed.messages.splice(targetIndex);
+  managed.truncateFrom(targetIndex);
+  // The transcript now intentionally diverges from disk; force the next disk
+  // read to reconcile it instead of trusting the unchanged snapshot.
+  managed.lastDiskSnapshot = undefined;
   managed.record.messageCount = managed.messages.length;
   managed.record.updatedAt = Date.now();
   await deps.store.write(managed.record);

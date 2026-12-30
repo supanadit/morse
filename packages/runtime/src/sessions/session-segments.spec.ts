@@ -1,6 +1,7 @@
 import type { MorseSessionRecord } from '@morse/core';
 import type { SessionMessage } from '@morse/protocol';
 import { describe, expect, it, vi } from 'vitest';
+import { HotSession } from './hot-session.js';
 import { EventChannel, type RuntimeEvent } from '../errors.js';
 import {
   ensureSegmentsLoadedForPage,
@@ -8,7 +9,6 @@ import {
   loadPreviousSegment,
   syncRecordMessageCounts,
   type SegmentDeps,
-  type SegmentSessionState,
 } from './session-segments.js';
 
 function makeRecord(overrides: Partial<MorseSessionRecord> = {}): MorseSessionRecord {
@@ -41,17 +41,10 @@ function makeRecord(overrides: Partial<MorseSessionRecord> = {}): MorseSessionRe
 function makeManaged(
   record: MorseSessionRecord,
   messages: SessionMessage[] = [],
-): SegmentSessionState {
-  return {
-    record,
-    messages,
-    loadedFromSegment: 0,
-    activeSegmentStartIndex: 0,
-    segmentEstimatedCounts: [],
-    events$: new EventChannel<RuntimeEvent>(),
-    unsubscribe: () => {},
-    streaming: false,
-  };
+): HotSession {
+  const managed = new HotSession({ record });
+  managed.appendMessages(messages);
+  return managed;
 }
 
 function makeMessage(id: string, text: string): SessionMessage {
@@ -76,7 +69,7 @@ describe('session-segments', () => {
     const record = makeRecord();
     const managed = makeManaged(record);
     initializeMultiSegmentPrefix(managed);
-    managed.messages.push(makeMessage('u1', 'hi'), makeMessage('u2', 'there'));
+    managed.appendMessages([makeMessage('u1', 'hi'), makeMessage('u2', 'there')]);
 
     syncRecordMessageCounts(managed);
 
@@ -90,7 +83,7 @@ describe('session-segments', () => {
     record.segments![0]!.messageCount = 0;
     const managed = makeManaged(record);
     initializeMultiSegmentPrefix(managed);
-    managed.messages.push(makeMessage('active-1', 'current'));
+    managed.appendMessage(makeMessage('active-1', 'current'));
 
     const write = vi.fn().mockResolvedValue(undefined);
     const deps: SegmentDeps = {
@@ -119,7 +112,7 @@ describe('session-segments', () => {
     const record = makeRecord();
     const managed = makeManaged(record);
     initializeMultiSegmentPrefix(managed);
-    managed.messages.push(makeMessage('active-1', 'current'));
+    managed.appendMessage(makeMessage('active-1', 'current'));
 
     const deps: SegmentDeps = {
       enginesService: {

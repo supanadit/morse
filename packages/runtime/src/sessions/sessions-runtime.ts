@@ -1,6 +1,8 @@
 import {
   FileSessionStore,
   UNTITLED_SESSION,
+  applyEnginePreferences,
+  readSessionRecords,
   deriveSessionId,
   isInternalHandoffTitle,
   morseDataDir,
@@ -12,6 +14,7 @@ import {
   type EnginePromptMention,
   type EngineSession,
   type MorseSessionRecord,
+  type SessionSegmentRecord,
   type SessionStore,
 } from '@morse/core';
 import {
@@ -20,7 +23,6 @@ import {
   type EditMessageRequest,
   type EditMessageResponse,
   type EnqueuePromptRequest,
-  type FinalizedStepUpdate,
   type ForkMessageRequest,
   type ForkMessageResponse,
   type PrepareSwitchEngineRequest,
@@ -30,10 +32,8 @@ import {
   type ResolveInteractionRequest,
   type SendPromptRequest,
   type SessionActivity,
-  type SessionBackgroundTask,
   type SessionDetail,
   type SessionMessage,
-  type SessionMessageDelta,
   type SessionMessagesPage,
   type SessionQueueState,
   type SessionSummary,
@@ -64,9 +64,12 @@ import {
   wrapPromptWithHandoff,
 } from './session-handoff.js';
 import { SessionAttachmentStore } from './session-attachment-store.js';
-import { runTieredCompactionPipeline } from './session-compaction.js';
-import type { StoppedBackgroundTaskOverride } from './session-disk-sync.js';
-import { compactMessageForWire } from './session-event-parser.js';
+import {
+  finalizeTurnCompaction,
+  runTieredCompactionPipeline,
+  type CompactionDeps,
+} from './session-compaction.js';
+import { finalizeRunningSteps } from './session-event-parser.js';
 import {
   canonicalCwdKey,
   extractEnginePromptMedia,
@@ -78,12 +81,12 @@ import {
   buildSessionDetail,
   computeActiveSegmentIndex,
   computeSessionUsage,
-  computeTotalVirtualMessageCount,
-  computeUnloadedPrefixCount,
   recordSessionTurnSpeed,
   sliceVirtualMessages,
   toSessionSummary,
 } from './session-projection.js';
+import { HotSession } from './hot-session.js';
+import { assertSessionMutable } from './session-guards.js';
 import { SessionQueueManager } from './session-queue-manager.js';
 import {
   refreshHotSessionFromDisk as refreshHotFromDisk,
@@ -102,8 +105,7 @@ import {
   handleEngineEvent as handleSessionEngineEvent,
   handleEngineInteraction as handleSessionEngineInteraction,
   hasActiveRunningToolStep,
-  type ExternalStreamSource,
-  type PendingInteractionEntry,
+  type StreamHandlerDeps,
 } from './session-stream-handler.js';
 import {
   prepareSwitchEngineForSession,
@@ -142,59 +144,39 @@ export interface ListSessionsFilter {
   includeSubagents?: boolean;
 }
 
-interface ManagedSession {
-  record: MorseSessionRecord;
-  engineSession?: EngineSession;
-  messages: SessionMessage[];
-  /** Index of the earliest segment currently loaded into `messages`. */
-  loadedFromSegment: number;
-  /** Index inside `messages` where the active (last) segment begins. */
-  activeSegmentStartIndex: number;
-  /** Estimated message counts per segment for unloaded archived segments. */
-  segmentEstimatedCounts: number[];
-  events$: EventChannel<RuntimeEvent>;
-  unsubscribe: () => void;
-  streaming: boolean;
-  externalStreaming?: boolean;
-  externalSource?: ExternalStreamSource;
-  lastExternalEventAt?: number;
-  externalSettleTimer?: ReturnType<typeof setTimeout>;
-  backgroundActive?: boolean;
-  activeSubagents?: number;
-  backgroundTasks?: SessionBackgroundTask[];
-  stoppedBackgroundTasks?: Map<string, StoppedBackgroundTaskOverride>;
-  currentActivity?: SessionActivity;
-  diskWatchRefCount?: number;
-  diskWatchTimer?: ReturnType<typeof setInterval>;
-  diskSyncInFlight?: boolean;
-  currentModelId?: string;
-  currentModeId?: string;
-  currentThinkingLevel?: string;
-  usage?: Partial<SessionUsage>;
-  activeAssistantMessageId?: string;
-  activeUserMessageId?: string;
-  turnSeq?: number;
-  turnStartedAtMs?: number;
-  turnStartOutputTokens?: number;
-  speedTokensTotal?: number;
-  speedSecondsTotal?: number;
-  sawContextUsedInTurn?: boolean;
-  pendingInteractions?: Map<string, PendingInteractionEntry>;
-  /** Captures hidden assistant output during switch-engine handoff generation. */
-  handoffCapture?: { text: string };
+/** One in-flight prompt turn: the optimistic user message plus its dispatch state. */
+interface UserTurn {
+  readonly session: HotSession;
+  readonly userMessage: SessionMessage;
+  readonly rawText: string;
+  readonly enginePromptText: string;
+  readonly engineMedia: EnginePromptMedia[];
+  readonly pendingHandoffSummary: string | undefined;
+  readonly handoffSegment: SessionSegmentRecord | undefined;
+  readonly requestedModel: string | undefined;
+  readonly requestedMode: string | undefined;
+  readonly requestedThinkingLevel: string | undefined;
+  readonly turnSeq: number;
+  readonly wasCold: boolean;
 }
 
 export class SessionsRuntime {
   private readonly logger: RuntimeLogger;
   private readonly store: SessionStore;
   private readonly defaultCwd: () => string;
-  private readonly sessions = new Map<string, ManagedSession>();
-  private readonly resuming = new Map<string, Promise<ManagedSession>>();
+  private readonly sessions = new Map<string, HotSession>();
+  private readonly resuming = new Map<string, Promise<HotSession>>();
   private readonly attachingLive = new Map<string, Promise<EngineSession>>();
   private readonly globalEvents$ = new EventChannel<RuntimeEvent>();
   private readonly attachments: SessionAttachmentStore;
   private readonly queueManager: SessionQueueManager;
   private shuttingDown = false;
+  private cachedMutationDeps?: MutationDeps;
+  private cachedEngineSwitchDeps?: EngineSwitchDeps;
+  private cachedReconcilerDeps?: ReconcilerDeps;
+  private cachedSegmentDeps?: SegmentDeps;
+  private cachedStreamDeps?: StreamHandlerDeps;
+  private cachedCompactionDeps?: CompactionDeps;
   private reconcileInFlight?: Promise<ReconcileSessionsResponse>;
   private backgroundWatchTimer?: ReturnType<typeof setInterval>;
   private static readonly BACKGROUND_WATCH_INTERVAL_MS = 5_000;
@@ -261,7 +243,7 @@ export class SessionsRuntime {
           managed.externalStreaming = false;
           managed.externalSource = undefined;
           managed.lastExternalEventAt = undefined;
-          this.finalizeRunningSteps(managed, 'failed');
+          this.finalizeSteps(managed, 'failed');
           this.emitActivity(managed, { sessionId, status: 'idle' });
           this.emitSessionUpsert(managed);
           try {
@@ -303,7 +285,7 @@ export class SessionsRuntime {
   async listSessions(
     filter: ListSessionsFilter = {},
   ): Promise<SessionSummary[]> {
-    const records = await this.store.list();
+    const records = await readSessionRecords(this.store);
     const continuations = await this.store.continuations?.();
     const ownedNonRootIds = new Set<string>();
     const recordList: MorseSessionRecord[] = [...records];
@@ -472,19 +454,19 @@ export class SessionsRuntime {
   }
 
   private mutationDeps(): MutationDeps {
-    return {
+    return (this.cachedMutationDeps ??= {
       enginesService: this.enginesService,
       store: this.store,
       defaultCwd: this.defaultCwd,
       ensureHotSession: (id) => this.ensureHotSession(id),
       refreshHotSessionFromDisk: (m) =>
-        this.refreshHotSessionFromDisk(m as ManagedSession),
+        this.refreshHotSessionFromDisk(m),
       attachHotSession: (record, engineSession) =>
         this.attachHotSession(record, engineSession),
-      emitSessionUpsert: (m) => this.emitSessionUpsert(m as ManagedSession),
-      toDetail: (m) => this.toDetail(m as ManagedSession),
+      emitSessionUpsert: (m) => this.emitSessionUpsert(m),
+      toDetail: (m) => this.toDetail(m),
       sendPrompt: (id, dto) => this.sendPrompt(id, dto),
-    };
+    });
   }
 
   async forkMessage(
@@ -569,6 +551,20 @@ export class SessionsRuntime {
     id: string,
     dto: SendPromptRequest,
   ): Promise<SessionMessage> {
+    const turn = await this.beginUserTurn(id, dto);
+    const engineSession = await this.attachTurnEngine(turn);
+    await this.startTurnPrompt(turn, engineSession);
+    return turn.userMessage;
+  }
+
+  /**
+   * Validates the prompt, appends the optimistic user message and flips the
+   * session into a streaming turn.
+   */
+  private async beginUserTurn(
+    id: string,
+    dto: SendPromptRequest,
+  ): Promise<UserTurn> {
     const rawText = dto.text?.trim() ?? '';
     const attachments = dto.attachments ?? [];
     if (!rawText && attachments.length === 0) {
@@ -580,23 +576,14 @@ export class SessionsRuntime {
     let enginePromptText = formatEnginePrompt(rawText, attachments);
 
     const managed = await this.ensureHotSession(id);
-    if (managed.record.subagent === true) {
-      throw new BadRequestError('Subagent sessions are read-only.');
-    }
-    if (managed.streaming || managed.externalStreaming) {
-      throw new BadRequestError(
-        'A turn is already running in this session.',
-      );
-    }
+    assertSessionMutable(managed, 'prompt');
 
     // Sync any out-of-band disk appends (e.g. post-turn delivery mirrors or
     // wake notices) before appending the new user message so ordering stays exact,
     // without clobbering in-memory history if disk lags behind ACP.
     await this.refreshHotSessionFromDisk(managed, { onlyAppends: true });
     if (managed.streaming || managed.externalStreaming) {
-      throw new BadRequestError(
-        'A turn is already running in this session.',
-      );
+      throw new BadRequestError('A turn is already running in this session.');
     }
     this.clearExternalSettleTimer(managed);
     managed.externalSource = undefined;
@@ -630,7 +617,7 @@ export class SessionsRuntime {
       createdAt: nowIso,
     };
 
-    managed.messages.push(userMessage);
+    managed.appendMessage(userMessage);
     if (storedAttachments.length > 0) {
       const userIndex =
         managed.messages.filter((m) => m.role === 'user').length - 1;
@@ -647,7 +634,11 @@ export class SessionsRuntime {
       (managed.record.title === UNTITLED_SESSION ||
         managed.record.title === 'New Session')
     ) {
-      managed.record.title = (rawText || attachments[0]?.name || UNTITLED_SESSION).slice(0, 64);
+      managed.record.title = (
+        rawText ||
+        attachments[0]?.name ||
+        UNTITLED_SESSION
+      ).slice(0, 64);
     }
     managed.activeAssistantMessageId = undefined;
     managed.activeUserMessageId = undefined;
@@ -673,12 +664,35 @@ export class SessionsRuntime {
       detail: wasCold ? 'Attaching session...' : 'Waiting for response...',
     });
 
-    let engineSession: EngineSession;
+    return {
+      session: managed,
+      userMessage,
+      rawText,
+      enginePromptText,
+      engineMedia,
+      pendingHandoffSummary,
+      handoffSegment: activeSeg,
+      requestedModel: dto.model,
+      requestedMode: dto.mode,
+      requestedThinkingLevel: dto.thinkingLevel,
+      turnSeq: myTurn,
+      wasCold,
+    };
+  }
+
+  /**
+   * Attaches the live engine session, rejects unsupported prompt media, applies
+   * model/mode/thinking, and marks a pending handoff as injected. Rolls the
+   * optimistic turn back before rethrowing.
+   */
+  private async attachTurnEngine(turn: UserTurn): Promise<EngineSession> {
+    const managed = turn.session;
+    const id = managed.record.id;
     try {
-      engineSession = await this.ensureLiveEngineSession(managed);
+      const engineSession = await this.ensureLiveEngineSession(managed);
       const promptMediaCaps = engineSession.engine.capabilities.promptMedia;
-      if (promptMediaCaps && engineMedia.length > 0) {
-        for (const item of engineMedia) {
+      if (promptMediaCaps && turn.engineMedia.length > 0) {
+        for (const item of turn.engineMedia) {
           if (promptMediaCaps[item.kind] === false) {
             throw new BadRequestError(
               `${engineSession.engine.name} ACP agent does not support ${item.kind} input.`,
@@ -686,7 +700,7 @@ export class SessionsRuntime {
           }
         }
       }
-      if (wasCold && managed.streaming) {
+      if (turn.wasCold && managed.streaming) {
         this.emitActivity(managed, {
           sessionId: id,
           status: 'thinking',
@@ -694,45 +708,25 @@ export class SessionsRuntime {
         });
       }
 
-      const desiredModel = dto.model ?? managed.currentModelId;
-      if (
-        desiredModel &&
-        desiredModel !== 'default' &&
-        desiredModel !== engineSession.currentModelId &&
-        engineSession.setModel &&
-        (engineSession.models.length === 0 ||
-          engineSession.models.some((m) => m.id === desiredModel))
-      ) {
-        await engineSession.setModel(desiredModel);
-      }
+      await applyEnginePreferences(
+        engineSession,
+        {
+          modelId: turn.requestedModel ?? managed.currentModelId,
+          modeId: turn.requestedMode ?? managed.currentModeId,
+          thinkingLevel:
+            turn.requestedThinkingLevel ?? managed.currentThinkingLevel,
+        },
+        'strict',
+      );
 
-      const desiredMode = dto.mode ?? managed.currentModeId;
-      if (
-        desiredMode &&
-        desiredMode !== engineSession.currentModeId &&
-        engineSession.setMode &&
-        engineSession.modes.some((m) => m.id === desiredMode)
-      ) {
-        await engineSession.setMode(desiredMode);
-      }
-
-      const desiredThinking = dto.thinkingLevel ?? managed.currentThinkingLevel;
-      if (
-        desiredThinking &&
-        desiredThinking !== engineSession.currentThinkingLevel &&
-        engineSession.setThinkingLevel &&
-        engineSession.thinkingLevels.some((t) => t.id === desiredThinking)
-      ) {
-        await engineSession.setThinkingLevel(desiredThinking);
-      }
-
-      if (pendingHandoffSummary && activeSeg) {
-        delete activeSeg.pendingHandoff;
-        activeSeg.handoffInjected = true;
+      if (turn.pendingHandoffSummary && turn.handoffSegment) {
+        delete turn.handoffSegment.pendingHandoff;
+        turn.handoffSegment.handoffInjected = true;
         await this.store.write(managed.record);
       }
+      return engineSession;
     } catch (error: unknown) {
-      if (managed.turnSeq === myTurn) {
+      if (managed.turnSeq === turn.turnSeq) {
         managed.activeAssistantMessageId = undefined;
         managed.streaming = false;
         this.emitActivity(managed, { sessionId: id, status: 'idle' });
@@ -741,138 +735,77 @@ export class SessionsRuntime {
       }
       throw error;
     }
+  }
 
+  /**
+   * Resolves `@path` mentions, dispatches the prompt and settles the turn
+   * asynchronously so `sendPrompt` resolves with the user message immediately.
+   */
+  private async startTurnPrompt(
+    turn: UserTurn,
+    engineSession: EngineSession,
+  ): Promise<void> {
+    const managed = turn.session;
     const engineMentions = await resolvePromptMentions(
       managed.record.cwd,
-      rawText,
+      turn.rawText,
     );
 
     void this.runEnginePromptWithRetry(
       engineSession,
-      enginePromptText,
-      engineMedia,
+      turn.enginePromptText,
+      turn.engineMedia,
       engineMentions,
     )
-      .then(async () => {
-        if (managed.turnSeq !== myTurn) {
-          return;
-        }
-        const pendingAssistantId = managed.activeAssistantMessageId;
-        managed.activeAssistantMessageId = undefined;
-        managed.streaming = false;
-        this.recordTurnSpeed(managed);
-        const lastMsg = managed.messages[managed.messages.length - 1];
-        if (lastMsg?.role === 'assistant' && lastMsg.steps) {
-          const updates: FinalizedStepUpdate[] = [];
-          const nowMs = Date.now();
-          for (const step of lastMsg.steps) {
-            if (step.status === 'running') {
-              step.status = 'completed';
-              if (
-                step.startedAt !== undefined &&
-                step.durationMs === undefined
-              ) {
-                step.durationMs = Math.max(0, nowMs - step.startedAt);
-              }
-              updates.push({
-                id: step.id,
-                status: 'completed',
-                ...(step.durationMs !== undefined
-                  ? { durationMs: step.durationMs }
-                  : {}),
-              });
-            }
-          }
-          if (updates.length > 0) {
-            const delta: SessionMessageDelta = {
-              kind: 'finalize_steps',
-              messageId: lastMsg.id,
-              updates,
-            };
-            managed.events$.next({
-              type: 'session/message-delta',
-              data: delta,
-            });
-          }
-        }
-        managed.record.updatedAt = Date.now();
-        const compactPromptName =
-          /^\/([\w.-]+)(?:\s|$)/.exec(rawText.trimStart())?.[1];
-        const engineCompactCommand = resolveAcpCompactCommand(
-          managed.record.engineRef.engine,
-          managed.engineSession?.commands ?? [],
-        );
-        if (
-          compactPromptName === 'compact' ||
-          (engineCompactCommand !== undefined &&
-            compactPromptName === engineCompactCommand)
-        ) {
-          let emittedCompaction = false;
-          const local = await this.enginesService.readSessionHistory?.(
-            managed.record.engineRef.engine,
-            managed.record.engineRef.sessionId,
-            { file: managed.record.engineRef.file, cwd: managed.record.cwd },
-          );
-          if (local) {
-            const knownIds = new Set(managed.messages.map((m) => m.id));
-            for (const msg of local.messages) {
-              if (msg.role === 'compaction' && !knownIds.has(msg.id)) {
-                managed.messages.push(msg);
-                managed.events$.next({
-                  type: 'session/message',
-                  data: compactMessageForWire(msg),
-                });
-                emittedCompaction = true;
-              }
-            }
-            if (local.usage) {
-              managed.usage = { ...managed.usage, ...local.usage };
-            }
-          }
-          if (!emittedCompaction && pendingAssistantId) {
-            const existing = managed.messages.find(
-              (m) => m.id === pendingAssistantId,
-            );
-            const resolved =
-              await engineSession.engine.readCompactionSummary?.(
-                managed.record.engineRef.sessionId,
-                existing?.text,
-              );
-            if (resolved && existing) {
-              const idx = managed.messages.findIndex(
-                (m) => m.id === pendingAssistantId,
-              );
-              if (idx !== -1) {
-                const compacted: SessionMessage = {
-                  id: existing.id,
-                  role: 'compaction',
-                  text: resolved.summary?.trim() || existing.text,
-                  engineId: managed.record.engineRef.engine,
-                  segmentIndex: computeActiveSegmentIndex(managed.record),
-                  ...(resolved.tokensBefore !== undefined
-                    ? { tokensBefore: resolved.tokensBefore }
-                    : {}),
-                  createdAt: existing.createdAt,
-                };
-                managed.messages[idx] = compacted;
-                managed.events$.next({
-                  type: 'session/message',
-                  data: compactMessageForWire(compacted),
-                });
-              }
-            }
-          }
-        }
-        await this.completeTurn(managed);
-      })
+      .then(() => this.settleTurn(turn, engineSession))
       .catch((error: unknown) => {
-        if (this.shuttingDown || managed.turnSeq !== myTurn) {
+        if (this.shuttingDown || managed.turnSeq !== turn.turnSeq) {
           return;
         }
         this.failTurn(managed, error, 'Prompt failed', true);
       });
+  }
 
-    return userMessage;
+  /**
+   * Post-turn settlement: finalize trace steps, surface a `/compact` compaction
+   * prompt, then complete the turn.
+   */
+  private async settleTurn(
+    turn: UserTurn,
+    engineSession: EngineSession,
+  ): Promise<void> {
+    const managed = turn.session;
+    if (managed.turnSeq !== turn.turnSeq) {
+      return;
+    }
+    const pendingAssistantId = managed.activeAssistantMessageId;
+    managed.activeAssistantMessageId = undefined;
+    managed.streaming = false;
+    this.recordTurnSpeed(managed);
+    this.finalizeSteps(managed, 'completed');
+    managed.record.updatedAt = Date.now();
+
+    const compactPromptName =
+      /^\/([\w.-]+)(?:\s|$)/.exec(turn.rawText.trimStart())?.[1];
+    const engineCompactCommand = resolveAcpCompactCommand(
+      managed.record.engineRef.engine,
+      managed.engineSession?.commands ?? [],
+    );
+    if (
+      compactPromptName === 'compact' ||
+      (engineCompactCommand !== undefined &&
+        compactPromptName === engineCompactCommand)
+    ) {
+      await finalizeTurnCompaction(this.compactionDeps(), managed, {
+        assistantId: pendingAssistantId,
+        resolveSummary: async (assistantText) =>
+          engineSession.engine.readCompactionSummary?.(
+            managed.record.engineRef.sessionId,
+            assistantText,
+          ),
+      });
+    }
+    await this.completeTurn(managed);
   }
 
   async compactSession(
@@ -880,14 +813,7 @@ export class SessionsRuntime {
     instructions?: string,
   ): Promise<{ started: boolean }> {
     const managed = await this.ensureHotSession(id);
-    if (managed.record.subagent === true) {
-      throw new BadRequestError('Subagent sessions are read-only.');
-    }
-    if (managed.streaming || managed.externalStreaming) {
-      throw new BadRequestError(
-        'Cannot compact while a turn is currently running.',
-      );
-    }
+    assertSessionMutable(managed, 'compact');
 
     const myTurn = (managed.turnSeq ?? 0) + 1;
     managed.turnSeq = myTurn;
@@ -921,31 +847,27 @@ export class SessionsRuntime {
     return { started: true };
   }
 
+  private compactionDeps(): CompactionDeps {
+    return (this.cachedCompactionDeps ??= {
+      enginesService: this.enginesService,
+      logger: this.logger,
+      defaultCwd: this.defaultCwd,
+      activeSegmentIndex: (m) => computeActiveSegmentIndex(m.record),
+      ensureLiveEngineSession: (m) => this.ensureLiveEngineSession(m),
+      emitActivity: (m, activity) => this.emitActivity(m, activity),
+      runHiddenHandoffPrompt: (m, target, instructions, opts) =>
+        this.runHiddenHandoffPrompt(m, target, instructions, opts),
+      relayToEngineSegment: (m, dto) => this.relayToEngineSegment(m, dto),
+    });
+  }
+
   private async runTieredCompaction(
-    managed: ManagedSession,
+    managed: HotSession,
     myTurn: number,
     instructions?: string,
   ): Promise<void> {
     await runTieredCompactionPipeline(
-      {
-        enginesService: this.enginesService,
-        logger: this.logger,
-        defaultCwd: this.defaultCwd,
-        activeSegmentIndex: (m) => computeActiveSegmentIndex(m.record),
-        ensureLiveEngineSession: (m) =>
-          this.ensureLiveEngineSession(m as ManagedSession),
-        emitActivity: (m, activity) =>
-          this.emitActivity(m as ManagedSession, activity),
-        runHiddenHandoffPrompt: (m, target, instr, opts) =>
-          this.runHiddenHandoffPrompt(
-            m as ManagedSession,
-            target,
-            instr,
-            opts,
-          ),
-        relayToEngineSegment: (m, dto) =>
-          this.relayToEngineSegment(m as ManagedSession, dto),
-      },
+      this.compactionDeps(),
       managed,
       myTurn,
       instructions,
@@ -953,28 +875,28 @@ export class SessionsRuntime {
   }
 
   private engineSwitchDeps(): EngineSwitchDeps {
-    return {
+    return (this.cachedEngineSwitchDeps ??= {
       enginesService: this.enginesService,
       store: this.store,
       logger: this.logger,
       defaultCwd: this.defaultCwd,
       ensureHotSession: (id) => this.ensureHotSession(id),
       refreshHotSessionFromDisk: (m) =>
-        this.refreshHotSessionFromDisk(m as ManagedSession),
+        this.refreshHotSessionFromDisk(m),
       loadAllRemainingSegments: (m) =>
-        this.loadAllRemainingSegments(m as ManagedSession),
+        this.loadAllRemainingSegments(m),
       ensureLiveEngineSession: (m) =>
-        this.ensureLiveEngineSession(m as ManagedSession),
+        this.ensureLiveEngineSession(m),
       cancelPendingInteractions: (m) =>
-        this.cancelPendingInteractions(m as ManagedSession),
+        this.cancelPendingInteractions(m),
       handleEngineEvent: (m, ev) =>
-        this.handleEngineEvent(m as ManagedSession, ev),
+        this.handleEngineEvent(m, ev),
       syncRecordMessageCounts: (m) =>
-        this.syncRecordMessageCounts(m as ManagedSession),
-      emitUsage: (m) => this.emitUsage(m as ManagedSession),
-      emitSessionUpsert: (m) => this.emitSessionUpsert(m as ManagedSession),
-      toDetail: (m) => this.toDetail(m as ManagedSession),
-    };
+        this.syncRecordMessageCounts(m),
+      emitUsage: (m) => this.emitUsage(m),
+      emitSessionUpsert: (m) => this.emitSessionUpsert(m),
+      toDetail: (m) => this.toDetail(m),
+    });
   }
 
   async prepareSwitchEngine(
@@ -992,14 +914,14 @@ export class SessionsRuntime {
   }
 
   private async relayToEngineSegment(
-    managed: ManagedSession,
+    managed: HotSession,
     dto: SwitchEngineRequest,
   ): Promise<SessionMessage> {
     return relaySessionToEngineSegment(this.engineSwitchDeps(), managed, dto);
   }
 
   private async runHiddenHandoffPrompt(
-    managed: ManagedSession,
+    managed: HotSession,
     targetEngineId: string,
     instructions?: string,
     options?: { reuseTurn?: boolean },
@@ -1026,7 +948,7 @@ export class SessionsRuntime {
     managed.externalSource = undefined;
     managed.lastExternalEventAt = undefined;
     this.cancelPendingInteractions(managed);
-    this.finalizeRunningSteps(managed, 'failed');
+    this.finalizeSteps(managed, 'failed');
     this.emitActivity(managed, { sessionId: id, status: 'idle' });
     this.emitSessionUpsert(managed);
     await managed.engineSession?.abort();
@@ -1157,7 +1079,7 @@ export class SessionsRuntime {
   }
 
   private async requestAgentStopTask(
-    managed: ManagedSession,
+    managed: HotSession,
     text: string,
   ): Promise<void> {
     if (managed.streaming || managed.externalStreaming) {
@@ -1190,22 +1112,31 @@ export class SessionsRuntime {
     return { ok: true };
   }
 
+  private streamDeps(): StreamHandlerDeps {
+    return (this.cachedStreamDeps ??= {
+      enginesService: this.enginesService,
+      sessions: this.sessions,
+      globalEvents$: this.globalEvents$,
+      emitActivity: (m, activity) => this.emitActivity(m, activity),
+      emitUsage: (m) => this.emitUsage(m),
+      emitSessionUpsert: (m) => this.emitSessionUpsert(m),
+      scheduleExternalSettle: (m) => this.scheduleExternalSettle(m),
+    });
+  }
+
   private handleEngineInteraction(
     request: EngineInteractionRequest,
   ): Promise<ResolveInteractionRequest> {
-    return handleSessionEngineInteraction(
-      { sessions: this.sessions, globalEvents$: this.globalEvents$ },
-      request,
-    );
+    return handleSessionEngineInteraction(this.streamDeps(), request);
   }
 
   private findHotSessionByEngineSessionId(
     engineSessionId: string | undefined,
-  ): ManagedSession | undefined {
+  ): HotSession | undefined {
     return findHotSessionByEngId(this.sessions, engineSessionId);
   }
 
-  private cancelPendingInteractions(managed: ManagedSession): void {
+  private cancelPendingInteractions(managed: HotSession): void {
     cancelSessionInteractions(managed);
   }
 
@@ -1239,40 +1170,13 @@ export class SessionsRuntime {
     }
   }
 
-  private finalizeRunningSteps(
-    managed: ManagedSession,
+  private finalizeSteps(
+    managed: HotSession,
     finalStatus: TraceStepStatus,
   ): void {
-    const lastMsg = managed.messages[managed.messages.length - 1];
-    if (lastMsg?.role === 'assistant' && lastMsg.steps) {
-      const updates: FinalizedStepUpdate[] = [];
-      const nowMs = Date.now();
-      for (const step of lastMsg.steps) {
-        if (step.status === 'running') {
-          step.status = finalStatus;
-          if (step.startedAt !== undefined && step.durationMs === undefined) {
-            step.durationMs = Math.max(0, nowMs - step.startedAt);
-          }
-          updates.push({
-            id: step.id,
-            status: finalStatus,
-            ...(step.durationMs !== undefined
-              ? { durationMs: step.durationMs }
-              : {}),
-          });
-        }
-      }
-      if (updates.length > 0) {
-        const delta: SessionMessageDelta = {
-          kind: 'finalize_steps',
-          messageId: lastMsg.id,
-          updates,
-        };
-        managed.events$.next({
-          type: 'session/message-delta',
-          data: delta,
-        });
-      }
+    const delta = finalizeRunningSteps(managed.messages, finalStatus);
+    if (delta) {
+      managed.events$.next({ type: 'session/message-delta', data: delta });
     }
   }
 
@@ -1284,7 +1188,7 @@ export class SessionsRuntime {
     }
 
     const recordsById = new Map<string, MorseSessionRecord>();
-    for (const record of await this.store.list()) {
+    for (const record of await readSessionRecords(this.store)) {
       recordsById.set(record.id, record);
     }
     for (const [sessionId, managed] of this.sessions.entries()) {
@@ -1313,93 +1217,86 @@ export class SessionsRuntime {
     }
 
     // Delete descendants bottom-up before deleting the parent session.
-    for (let i = bfsOrder.length - 1; i >= 0; i -= 1) {
-      const targetId = bfsOrder[i]!;
-      await this.deleteSingleSession(targetId, recordsById.get(targetId));
-    }
-  }
-
-  private async deleteSingleSession(
-    id: string,
-    fallbackRecord?: MorseSessionRecord,
-  ): Promise<void> {
-    const managed = this.sessions.get(id);
-    const stored = managed?.record ?? fallbackRecord ?? (await this.store.read(id));
-    if (!stored) {
-      return;
-    }
-
-    if (managed) {
-      await this.closeHotSession(id);
-    }
-
-    for (const seg of recordSegments(stored)) {
-      try {
-        const engine = await this.enginesService.getOrStartEngine(seg.engine);
-        if (engine.deleteSession) {
-          await engine.deleteSession(seg.sessionId);
-        }
-      } catch {
-        // Best-effort engine delete; always remove from Morse index.
-      }
-      const segDerivedId = deriveSessionId({
-        engine: seg.engine,
-        sessionId: seg.sessionId,
-      });
-      await this.store.markDeleted(segDerivedId);
-    }
-
-    await this.store.remove(id);
-    await this.store.markDeleted(id);
-    await this.attachments.remove(id);
-    this.queueManager.forget(id);
-    this.globalEvents$.next({
-      type: 'session/deleted',
-      data: { id },
-    });
+    await this.deleteSessions(bfsOrder.reverse(), recordsById);
   }
 
   async deleteProject(
     cwd: string,
   ): Promise<{ deletedCount: number; deletedIds: string[] }> {
     const targetKey = canonicalCwdKey(cwd);
-    const all = await this.store.list();
-    const matching = all.filter(
+    const matching = (await readSessionRecords(this.store)).filter(
       (record) => canonicalCwdKey(record.cwd) === targetKey,
     );
-    const deletedIds: string[] = [];
+    const recordsById = new Map(
+      matching.map((record) => [record.id, record] as const),
+    );
+    const deletedIds = matching.map((record) => record.id);
 
-    for (const record of matching) {
-      if (this.sessions.has(record.id)) {
-        await this.closeHotSession(record.id);
+    await this.deleteSessions(deletedIds, recordsById);
+    return { deletedCount: deletedIds.length, deletedIds };
+  }
+
+  /**
+   * Deletes a batch of sessions: engine-side deletion per segment, then one
+   * tombstone write and one record removal for the whole batch, then per-session
+   * attachment/queue cleanup and `session/deleted` events.
+   */
+  private async deleteSessions(
+    ids: readonly string[],
+    recordsById: ReadonlyMap<string, MorseSessionRecord>,
+  ): Promise<void> {
+    const tombstones: string[] = [];
+    const removed: string[] = [];
+
+    for (const id of ids) {
+      const managed = this.sessions.get(id);
+      const stored =
+        managed?.record ?? recordsById.get(id) ?? (await this.store.read(id));
+      if (!stored) continue;
+
+      if (managed) {
+        await this.closeHotSession(id);
       }
-      for (const seg of recordSegments(record)) {
+
+      for (const seg of recordSegments(stored)) {
         try {
           const engine = await this.enginesService.getOrStartEngine(seg.engine);
-          if (engine.deleteSession) {
-            await engine.deleteSession(seg.sessionId);
-          }
+          await engine.deleteSession?.(seg.sessionId);
         } catch {
-          // Best-effort engine delete; always remove from Morse index.
+          // Best-effort engine delete; always remove from the Morse index.
         }
-        const segDerivedId = deriveSessionId({
-          engine: seg.engine,
-          sessionId: seg.sessionId,
-        });
-        await this.store.markDeleted(segDerivedId);
+        tombstones.push(
+          deriveSessionId({ engine: seg.engine, sessionId: seg.sessionId }),
+        );
       }
-      await this.store.remove(record.id);
-      await this.store.markDeleted(record.id);
-      await this.attachments.remove(record.id);
-      this.queueManager.forget(record.id);
-      deletedIds.push(record.id);
-      this.globalEvents$.next({
-        type: 'session/deleted',
-        data: { id: record.id },
-      });
+      tombstones.push(id);
+      removed.push(id);
     }
 
-    return { deletedCount: deletedIds.length, deletedIds };
+    if (this.store.markDeletedMany) {
+      await this.store.markDeletedMany(tombstones);
+    } else {
+      for (const id of tombstones) {
+        await this.store.markDeleted(id);
+      }
+    }
+
+    if (this.store.removeMany) {
+      await this.store.removeMany(removed);
+    } else {
+      for (const id of removed) {
+        await this.store.remove(id);
+      }
+    }
+
+    for (const id of removed) {
+      await this.attachments.remove(id);
+      this.queueManager.forget(id);
+      this.globalEvents$.next({
+        type: 'session/deleted',
+        data: { id },
+      });
+    }
   }
 
   subscribeGlobalEvents(
@@ -1482,7 +1379,7 @@ export class SessionsRuntime {
         managed.externalStreaming = false;
         managed.externalSource = undefined;
         managed.lastExternalEventAt = undefined;
-        this.finalizeRunningSteps(managed, 'failed');
+        this.finalizeSteps(managed, 'failed');
       }
       if (managed.diskWatchTimer) {
         clearInterval(managed.diskWatchTimer);
@@ -1496,7 +1393,7 @@ export class SessionsRuntime {
     await this.queueManager.flush();
   }
 
-  private emitSessionUpsert(managed: ManagedSession): void {
+  private emitSessionUpsert(managed: HotSession): void {
     this.globalEvents$.next({
       type: 'session/upsert',
       data: this.toSummary(managed.record, managed),
@@ -1504,7 +1401,7 @@ export class SessionsRuntime {
   }
 
   private reconcilerDeps(): ReconcilerDeps {
-    return {
+    return (this.cachedReconcilerDeps ??= {
       enginesService: this.enginesService,
       store: this.store,
       attachments: this.attachments,
@@ -1517,23 +1414,23 @@ export class SessionsRuntime {
       attachHotSession: (record, engineSession) =>
         this.attachHotSession(record, engineSession),
       initializeMultiSegmentPrefix: (m) =>
-        this.initializeMultiSegmentPrefix(m as ManagedSession),
+        this.initializeMultiSegmentPrefix(m),
       applyReplayEvent: (m, ev) =>
-        this.applyReplayEvent(m as ManagedSession, ev),
+        this.applyReplayEvent(m, ev),
       syncRecordMessageCounts: (m) =>
-        this.syncRecordMessageCounts(m as ManagedSession),
+        this.syncRecordMessageCounts(m),
       emitActivity: (m, activity) =>
-        this.emitActivity(m as ManagedSession, activity),
-      emitUsage: (m) => this.emitUsage(m as ManagedSession),
-      emitSessionUpsert: (m) => this.emitSessionUpsert(m as ManagedSession),
-    };
+        this.emitActivity(m, activity),
+      emitUsage: (m) => this.emitUsage(m),
+      emitSessionUpsert: (m) => this.emitSessionUpsert(m),
+    });
   }
 
   private async runReconcileAll(): Promise<ReconcileSessionsResponse> {
     return runReconcileAllSessions(this.reconcilerDeps());
   }
 
-  private async ensureHotSession(id: string): Promise<ManagedSession> {
+  private async ensureHotSession(id: string): Promise<HotSession> {
     const hot = this.sessions.get(id);
     if (hot) {
       return hot;
@@ -1557,14 +1454,14 @@ export class SessionsRuntime {
   }
 
   private async refreshHotSessionFromDisk(
-    managed: ManagedSession,
+    managed: HotSession,
     options?: { onlyAppends?: boolean },
   ): Promise<void> {
     return refreshHotFromDisk(this.reconcilerDeps(), managed, options);
   }
 
   private async syncHotSessionFromDisk(
-    managed: ManagedSession,
+    managed: HotSession,
     options?: SyncHotSessionOptions,
   ): Promise<boolean> {
     return syncHotFromDisk(this.reconcilerDeps(), managed, options);
@@ -1572,40 +1469,31 @@ export class SessionsRuntime {
 
   private async resumeColdSession(
     record: MorseSessionRecord,
-  ): Promise<ManagedSession> {
+  ): Promise<HotSession> {
     return resumeColdFromStore(
       this.reconcilerDeps(),
       record,
-    ) as Promise<ManagedSession>;
+    ) as Promise<HotSession>;
   }
 
   private segmentDeps(): SegmentDeps {
-    return {
+    return (this.cachedSegmentDeps ??= {
       enginesService: this.enginesService,
       store: this.store,
       defaultCwd: this.defaultCwd,
-      applyReplayEvent: (target, ev) =>
-        this.applyReplayEvent(target as ManagedSession, ev),
-    };
+      applyReplayEvent: (target, ev) => this.applyReplayEvent(target, ev),
+    });
   }
 
-  private initializeMultiSegmentPrefix(managed: ManagedSession): void {
+  private initializeMultiSegmentPrefix(managed: HotSession): void {
     initMultiSegmentPrefix(managed);
   }
 
-  private activeSegmentIndex(managed: ManagedSession): number {
+  private activeSegmentIndex(managed: HotSession): number {
     return computeActiveSegmentIndex(managed.record);
   }
 
-  private unloadedPrefixCount(managed: ManagedSession): number {
-    return computeUnloadedPrefixCount(managed);
-  }
-
-  private totalVirtualMessageCount(managed: ManagedSession): number {
-    return computeTotalVirtualMessageCount(managed);
-  }
-
-  private syncRecordMessageCounts(managed: ManagedSession): void {
+  private syncRecordMessageCounts(managed: HotSession): void {
     syncManagedRecordCounts(managed);
   }
 
@@ -1616,32 +1504,32 @@ export class SessionsRuntime {
     return readArchivedSegMessages(this.segmentDeps(), record, segIdx);
   }
 
-  private async loadPreviousSegment(managed: ManagedSession): Promise<number> {
+  private async loadPreviousSegment(managed: HotSession): Promise<number> {
     return loadPrevArchivedSegment(this.segmentDeps(), managed);
   }
 
   private async loadAllRemainingSegments(
-    managed: ManagedSession,
+    managed: HotSession,
   ): Promise<void> {
     return loadAllArchivedSegments(this.segmentDeps(), managed);
   }
 
   private async ensureSegmentsLoadedForPage(
-    managed: ManagedSession,
+    managed: HotSession,
     options?: { limit?: number; before?: number; beforeId?: string },
   ): Promise<void> {
     return ensureSegmentsLoadedForPage(this.segmentDeps(), managed, options);
   }
 
   private sliceManagedMessages(
-    managed: ManagedSession,
+    managed: HotSession,
     options?: { limit?: number; before?: number; beforeId?: string },
   ): SessionMessagesPage {
     return sliceVirtualMessages(managed, options);
   }
 
   private async ensureLiveEngineSession(
-    managed: ManagedSession,
+    managed: HotSession,
   ): Promise<EngineSession> {
     if (managed.engineSession) {
       return managed.engineSession;
@@ -1677,30 +1565,22 @@ export class SessionsRuntime {
   private attachHotSession(
     record: MorseSessionRecord,
     engineSession: EngineSession | undefined,
-  ): ManagedSession {
-    const events$ = new EventChannel<RuntimeEvent>();
+  ): HotSession {
     const clonedSegments = record.segments?.map((seg) => ({
       ...seg,
       ...(seg.handoff ? { handoff: { ...seg.handoff } } : {}),
     }));
-    const managed: ManagedSession = {
+    const managed = new HotSession({
       record: {
         ...record,
         engineRef: { ...record.engineRef },
         ...(clonedSegments ? { segments: clonedSegments } : {}),
       },
       engineSession,
-      messages: [],
-      loadedFromSegment: 0,
-      activeSegmentStartIndex: 0,
-      segmentEstimatedCounts: [],
-      events$,
-      unsubscribe: () => {},
-      streaming: false,
-      currentModelId: engineSession?.currentModelId,
-      currentModeId: engineSession?.currentModeId,
-      currentThinkingLevel: engineSession?.currentThinkingLevel,
-    };
+    });
+    managed.currentModelId = engineSession?.currentModelId;
+    managed.currentModeId = engineSession?.currentModeId;
+    managed.currentThinkingLevel = engineSession?.currentThinkingLevel;
 
     if (engineSession) {
       managed.unsubscribe = engineSession.onEvent((event) => {
@@ -1745,14 +1625,14 @@ export class SessionsRuntime {
     this.backgroundWatchTimer.unref?.();
   }
 
-  private clearExternalSettleTimer(managed: ManagedSession): void {
+  private clearExternalSettleTimer(managed: HotSession): void {
     if (managed.externalSettleTimer) {
       clearTimeout(managed.externalSettleTimer);
       managed.externalSettleTimer = undefined;
     }
   }
 
-  private scheduleExternalSettle(managed: ManagedSession): void {
+  private scheduleExternalSettle(managed: HotSession): void {
     if (this.shuttingDown) {
       return;
     }
@@ -1767,7 +1647,7 @@ export class SessionsRuntime {
     managed.externalSettleTimer.unref?.();
   }
 
-  private async settleExternalAcpTurn(managed: ManagedSession): Promise<void> {
+  private async settleExternalAcpTurn(managed: HotSession): Promise<void> {
     if (
       this.shuttingDown ||
       managed.streaming ||
@@ -1803,7 +1683,7 @@ export class SessionsRuntime {
     managed.externalStreaming = false;
     managed.externalSource = undefined;
     managed.lastExternalEventAt = undefined;
-    this.finalizeRunningSteps(managed, 'completed');
+    this.finalizeSteps(managed, 'completed');
     managed.record.updatedAt = Date.now();
     this.syncRecordMessageCounts(managed);
     await this.store.write(managed.record);
@@ -1840,28 +1720,28 @@ export class SessionsRuntime {
 
   private toSummary(
     record: MorseSessionRecord,
-    managed?: ManagedSession,
+    managed?: HotSession,
   ): SessionSummary {
     return toSessionSummary(record, managed);
   }
 
-  private computeUsage(managed: ManagedSession): SessionUsage {
+  private computeUsage(managed: HotSession): SessionUsage {
     return computeSessionUsage(managed);
   }
 
-  private emitUsage(managed: ManagedSession): void {
+  private emitUsage(managed: HotSession): void {
     managed.events$.next({
       type: 'session/usage',
       data: this.computeUsage(managed),
     });
   }
 
-  private recordTurnSpeed(managed: ManagedSession): void {
+  private recordTurnSpeed(managed: HotSession): void {
     recordSessionTurnSpeed(managed);
   }
 
   private toDetail(
-    managed: ManagedSession,
+    managed: HotSession,
     options?: { limit?: number; before?: number; beforeId?: string },
   ): SessionDetail {
     return buildSessionDetail(managed, {
@@ -1873,7 +1753,7 @@ export class SessionsRuntime {
     });
   }
 
-  private async completeTurn(managed: ManagedSession): Promise<void> {
+  private async completeTurn(managed: HotSession): Promise<void> {
     const id = managed.record.id;
     this.syncRecordMessageCounts(managed);
     await this.store.write(managed.record);
@@ -1892,16 +1772,16 @@ export class SessionsRuntime {
   }
 
   private failTurn(
-    managed: ManagedSession,
+    managed: HotSession,
     error: unknown,
     fallbackMessage: string,
-    finalizeSteps: boolean,
+    shouldFinalizeSteps: boolean,
   ): void {
     const id = managed.record.id;
     managed.activeAssistantMessageId = undefined;
     managed.streaming = false;
-    if (finalizeSteps) {
-      this.finalizeRunningSteps(managed, 'failed');
+    if (shouldFinalizeSteps) {
+      this.finalizeSteps(managed, 'failed');
     }
     this.emitActivity(managed, { sessionId: id, status: 'idle' });
     this.emitSessionUpsert(managed);
@@ -1917,7 +1797,7 @@ export class SessionsRuntime {
     this.queueManager.consumeStopAndPause(id);
   }
 
-  private requireHotSession(id: string): ManagedSession {
+  private requireHotSession(id: string): HotSession {
     const managed = this.sessions.get(id);
     if (!managed) {
       throw new NotFoundError(`Session not found: ${id}`);
@@ -1926,7 +1806,7 @@ export class SessionsRuntime {
   }
 
   private emitActivity(
-    managed: ManagedSession,
+    managed: HotSession,
     activity: SessionActivity,
   ): void {
     const prev = managed.currentActivity;
@@ -1941,21 +1821,21 @@ export class SessionsRuntime {
     });
   }
 
-  private applyReplayEvent(managed: ManagedSession, event: EngineEvent): void {
+  private applyReplayEvent(managed: HotSession, event: EngineEvent): void {
     applySessionReplayEvent(managed, event);
   }
 
-  private handleEngineEvent(managed: ManagedSession, event: EngineEvent): void {
+  private handleEngineEvent(managed: HotSession, event: EngineEvent): void {
     handleSessionEngineEvent(
       {
         enginesService: this.enginesService,
         emitActivity: (m, activity) =>
-          this.emitActivity(m as ManagedSession, activity),
-        emitUsage: (m) => this.emitUsage(m as ManagedSession),
+          this.emitActivity(m, activity),
+        emitUsage: (m) => this.emitUsage(m),
         emitSessionUpsert: (m) =>
-          this.emitSessionUpsert(m as ManagedSession),
+          this.emitSessionUpsert(m),
         scheduleExternalSettle: (m) =>
-          this.scheduleExternalSettle(m as ManagedSession),
+          this.scheduleExternalSettle(m),
       },
       managed,
       event,

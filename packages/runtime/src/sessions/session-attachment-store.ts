@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PromptAttachment, SessionMessage } from '@morse/protocol';
 
@@ -12,8 +12,15 @@ export interface SavedUserAttachmentEntry {
  * Persists user-submitted image attachments per session (on disk when
  * `attachmentsDir` is configured, or in-memory for tests/ephemeral stores).
  */
+interface CachedAttachmentFile {
+  mtimeMs: number;
+  size: number;
+  entries: SavedUserAttachmentEntry[];
+}
+
 export class SessionAttachmentStore {
   private readonly memory = new Map<string, SavedUserAttachmentEntry[]>();
+  private readonly files = new Map<string, CachedAttachmentFile>();
 
   constructor(private readonly attachmentsDir?: string) {}
 
@@ -21,16 +28,34 @@ export class SessionAttachmentStore {
     if (!this.attachmentsDir) {
       return this.memory.get(sessionId) ?? [];
     }
+    const path = join(this.attachmentsDir, `${sessionId}.json`);
+    let identity: { mtimeMs: number; size: number };
     try {
-      const raw = await readFile(
-        join(this.attachmentsDir, `${sessionId}.json`),
-        'utf8',
-      );
-      const parsed = JSON.parse(raw) as unknown;
-      return Array.isArray(parsed)
+      const info = await stat(path);
+      identity = { mtimeMs: info.mtimeMs, size: info.size };
+    } catch {
+      this.files.delete(sessionId);
+      return [];
+    }
+
+    const cached = this.files.get(sessionId);
+    if (
+      cached &&
+      cached.mtimeMs === identity.mtimeMs &&
+      cached.size === identity.size
+    ) {
+      return cached.entries;
+    }
+
+    try {
+      const parsed: unknown = JSON.parse(await readFile(path, 'utf8'));
+      const entries = Array.isArray(parsed)
         ? (parsed as SavedUserAttachmentEntry[])
         : [];
+      this.files.set(sessionId, { ...identity, entries });
+      return entries;
     } catch {
+      this.files.delete(sessionId);
       return [];
     }
   }
@@ -55,6 +80,7 @@ export class SessionAttachmentStore {
         JSON.stringify(next),
         'utf8',
       );
+      this.files.delete(sessionId);
     } catch {
       // Best-effort local attachment persistence
     }
@@ -65,6 +91,7 @@ export class SessionAttachmentStore {
       this.memory.delete(sessionId);
       return;
     }
+    this.files.delete(sessionId);
     try {
       await rm(join(this.attachmentsDir, `${sessionId}.json`), { force: true });
     } catch {

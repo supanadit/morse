@@ -5,6 +5,7 @@ import type {
   SessionTraceStep,
   SessionUsage,
 } from '@morse/protocol';
+import type { HotSession, StoppedBackgroundTaskOverride } from './hot-session.js';
 
 export type ActiveSegmentDiff =
   | { kind: 'none' }
@@ -230,12 +231,6 @@ export function hasBackgroundTasksChanged(
   return false;
 }
 
-export interface StoppedBackgroundTaskOverride {
-  status: 'killed' | 'completed';
-  completedAt: string;
-  note?: string;
-}
-
 /**
  * Merges local stop/kill overrides onto a fresh disk background-task snapshot
  * so stopped tasks do not flip back to "running" when the engine transcript
@@ -290,27 +285,12 @@ export function mergeStoppedBackgroundTaskOverrides(
   };
 }
 
-export interface DiskHistoryTarget {
-  messages: SessionMessage[];
-  activeSegmentStartIndex: number;
-  currentModelId?: string;
-  currentModeId?: string;
-  currentThinkingLevel?: string;
-  usage?: EngineSessionHistory['usage'];
-  backgroundActive?: boolean;
-  activeSubagents?: number;
-  backgroundTasks?: SessionBackgroundTask[];
-  stoppedBackgroundTasks?: Map<string, StoppedBackgroundTaskOverride>;
-  activeAssistantMessageId?: string;
-  activeUserMessageId?: string;
-}
-
 /**
  * Splices updated active-segment messages and copies metadata from a local
  * disk history snapshot into a hot managed session.
  */
 export function applyDiskHistorySnapshot(
-  target: DiskHistoryTarget,
+  target: HotSession,
   local: Pick<
     EngineSessionHistory,
     | 'currentModelId'
@@ -323,11 +303,10 @@ export function applyDiskHistorySnapshot(
   >,
   nextActiveMessages: readonly SessionMessage[],
 ): void {
-  const activePrevLen = target.messages.length - target.activeSegmentStartIndex;
-  target.messages.splice(
+  target.replaceMessageRange(
     target.activeSegmentStartIndex,
-    activePrevLen,
-    ...nextActiveMessages,
+    target.messages.length - target.activeSegmentStartIndex,
+    nextActiveMessages,
   );
   if (local.currentModelId) target.currentModelId = local.currentModelId;
   if (local.currentModeId) target.currentModeId = local.currentModeId;

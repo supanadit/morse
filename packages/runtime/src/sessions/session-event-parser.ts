@@ -2,13 +2,16 @@ import { randomUUID } from 'node:crypto';
 import {
   appendAssistantStepSegment,
   appendAssistantTextSegment,
+  formatToolTitle,
   trailingThoughtStep,
 } from '@morse/core';
 import type {
   CompletedThoughtDelta,
+  FinalizedStepUpdate,
   PromptAttachment,
   SessionActivity,
   SessionMessage,
+  SessionMessageDelta,
   SessionTraceStep,
   SessionUsage,
   TraceStepStatus,
@@ -17,6 +20,43 @@ import type {
 export interface UsageUpdateTarget {
   usage?: Partial<SessionUsage>;
   sawContextUsedInTurn?: boolean;
+}
+
+/**
+ * Flips every `running` trace step of the trailing assistant message to
+ * `status` and returns the delta that patches already-sent steps, or
+ * `undefined` when nothing was running.
+ */
+export function finalizeRunningSteps(
+  messages: readonly SessionMessage[],
+  status: TraceStepStatus,
+  nowMs = Date.now(),
+): SessionMessageDelta | undefined {
+  const last = messages.at(-1);
+  if (last?.role !== 'assistant' || !last.steps) {
+    return undefined;
+  }
+
+  const updates: FinalizedStepUpdate[] = [];
+  for (const step of last.steps) {
+    if (step.status !== 'running') continue;
+    step.status = status;
+    if (step.startedAt !== undefined && step.durationMs === undefined) {
+      step.durationMs = Math.max(0, nowMs - step.startedAt);
+    }
+    updates.push({
+      id: step.id,
+      status,
+      ...(step.durationMs !== undefined
+        ? { durationMs: step.durationMs }
+        : {}),
+    });
+  }
+
+  if (updates.length === 0) {
+    return undefined;
+  }
+  return { kind: 'finalize_steps', messageId: last.id, updates };
 }
 
 export function extractUpdateKind(payload: unknown): string | undefined {
@@ -383,7 +423,7 @@ function extractToolTitleAndPreview(record: Record<string, unknown>): {
   const rawKind = asNonEmptyString(record['kind']);
   const inputSummary = extractToolInputSummary(record['rawInput']);
 
-  const shortKind = rawName ?? mapToolKindLabel(rawKind);
+  const shortKind = rawName ?? (rawKind ? formatToolTitle(rawKind) : undefined);
 
   if (rawTitle && (rawTitle.length > 28 || rawTitle.includes(' '))) {
     const firstWord = rawTitle.split(/\s+/)[0] ?? '';
@@ -422,21 +462,6 @@ function extractToolTitleAndPreview(record: Record<string, unknown>): {
     ...(title ? { title: capitalize(title) } : {}),
     ...(preview ? { preview } : {}),
   };
-}
-
-function mapToolKindLabel(kind: string | undefined): string | undefined {
-  if (!kind) return undefined;
-  const map: Record<string, string> = {
-    execute: 'Run',
-    shell: 'Run',
-    bash: 'Run',
-    read: 'Read',
-    edit: 'Edit',
-    write: 'Write',
-    search: 'Search',
-    fetch: 'Fetch',
-  };
-  return map[kind.toLowerCase()] ?? capitalize(kind);
 }
 
 function capitalize(value: string): string {

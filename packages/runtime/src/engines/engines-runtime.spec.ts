@@ -8,7 +8,8 @@ import {
   type EngineSessionOptions,
   type EngineSessionSummary,
 } from '@morse/core';
-import { describe, expect, it } from 'vitest';
+import type { CliEngineDiscoveryBatch } from '@morse/engines';
+import { describe, expect, it, vi } from 'vitest';
 import { EnginesRuntime } from './engines-runtime.js';
 
 class StubEngine extends Engine {
@@ -106,5 +107,41 @@ describe('EnginesRuntime.listEngineSessions', () => {
     ]);
     expect(engine.startCalls).toBe(1);
     expect(engine.listCalls).toBe(1);
+  });
+});
+
+describe('EnginesRuntime.listEngines', () => {
+  it('caches availability, shares an in-flight probe, and re-probes on refresh', async () => {
+    const engine = new StubEngine('codex', 'Codex', undefined);
+    const registry = new EngineRegistry();
+    registry.register('codex', () => engine);
+
+    const resolve = vi.fn(async () => [
+      { engine, available: true, executablePath: '/usr/bin/codex' },
+    ]);
+    const discovery = { resolve } as unknown as CliEngineDiscoveryBatch;
+    const runtime = new EnginesRuntime({ registry, discovery });
+
+    const [first, concurrent] = await Promise.all([
+      runtime.listEngines(),
+      runtime.listEngines(),
+    ]);
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(first).toEqual([
+      expect.objectContaining({
+        id: 'codex',
+        available: true,
+        executablePath: '/usr/bin/codex',
+      }),
+    ]);
+    expect(concurrent).toEqual(first);
+
+    const second = await runtime.listEngines();
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(second).toEqual(first);
+    expect(second).not.toBe(first);
+
+    await runtime.listEngines(true);
+    expect(resolve).toHaveBeenCalledTimes(2);
   });
 });

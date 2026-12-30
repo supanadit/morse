@@ -1,9 +1,9 @@
 import {
+  applyEnginePreferences,
   deriveSessionId,
   recordSegments,
   type EngineEvent,
   type EngineSession,
-  type MorseSessionRecord,
   type SessionHandoffTier,
   type SessionSegmentRecord,
   type SessionStore,
@@ -14,7 +14,6 @@ import type {
   PrepareSwitchEngineResponse,
   SessionDetail,
   SessionMessage,
-  SessionUsage,
   SwitchEngineContextMode,
   SwitchEngineRequest,
   SwitchEngineResponse,
@@ -22,10 +21,10 @@ import type {
 import type { EnginesRuntime } from '../engines/engines-runtime.js';
 import {
   BadRequestError,
-  type EventChannel,
-  type RuntimeEvent,
   type RuntimeLogger,
 } from '../errors.js';
+import type { HotSession } from './hot-session.js';
+import { assertSessionMutable } from './session-guards.js';
 import { cloneMessage } from './session-event-parser.js';
 import {
   buildCompactDigest,
@@ -39,51 +38,30 @@ import {
   scanCompactions,
 } from './session-handoff.js';
 
-export interface EngineSwitchSessionState {
-  record: MorseSessionRecord;
-  engineSession?: EngineSession;
-  messages: SessionMessage[];
-  loadedFromSegment: number;
-  activeSegmentStartIndex: number;
-  segmentEstimatedCounts: number[];
-  events$: EventChannel<RuntimeEvent>;
-  unsubscribe: () => void;
-  streaming: boolean;
-  externalStreaming?: boolean;
-  currentModelId?: string;
-  currentModeId?: string;
-  currentThinkingLevel?: string;
-  usage?: Partial<SessionUsage>;
-  activeAssistantMessageId?: string;
-  activeUserMessageId?: string;
-  turnSeq?: number;
-  handoffCapture?: { text: string };
-}
-
 export interface EngineSwitchDeps {
   enginesService: Pick<EnginesRuntime, 'getOrStartEngine'>;
   store: Pick<SessionStore, 'write' | 'read' | 'remove' | 'markContinuation'>;
   logger: RuntimeLogger;
   defaultCwd: () => string;
-  ensureHotSession: (id: string) => Promise<EngineSwitchSessionState>;
+  ensureHotSession: (id: string) => Promise<HotSession>;
   refreshHotSessionFromDisk: (
-    managed: EngineSwitchSessionState,
+    managed: HotSession,
   ) => Promise<void>;
   loadAllRemainingSegments: (
-    managed: EngineSwitchSessionState,
+    managed: HotSession,
   ) => Promise<void>;
   ensureLiveEngineSession: (
-    managed: EngineSwitchSessionState,
+    managed: HotSession,
   ) => Promise<EngineSession>;
-  cancelPendingInteractions: (managed: EngineSwitchSessionState) => void;
+  cancelPendingInteractions: (managed: HotSession) => void;
   handleEngineEvent: (
-    managed: EngineSwitchSessionState,
+    managed: HotSession,
     event: EngineEvent,
   ) => void;
-  syncRecordMessageCounts: (managed: EngineSwitchSessionState) => void;
-  emitUsage: (managed: EngineSwitchSessionState) => void;
-  emitSessionUpsert: (managed: EngineSwitchSessionState) => void;
-  toDetail: (managed: EngineSwitchSessionState) => SessionDetail;
+  syncRecordMessageCounts: (managed: HotSession) => void;
+  emitUsage: (managed: HotSession) => void;
+  emitSessionUpsert: (managed: HotSession) => void;
+  toDetail: (managed: HotSession) => SessionDetail;
 }
 
 export async function prepareSwitchEngineForSession(
@@ -98,14 +76,7 @@ export async function prepareSwitchEngineForSession(
 
   const managed = await deps.ensureHotSession(id);
   await deps.refreshHotSessionFromDisk(managed);
-  if (managed.record.subagent === true) {
-    throw new BadRequestError('Subagent sessions are read-only.');
-  }
-  if (managed.streaming || managed.externalStreaming) {
-    throw new BadRequestError(
-      'Cannot switch engine while a turn is currently running.',
-    );
-  }
+  assertSessionMutable(managed, 'switch');
 
   const contextMode: SwitchEngineContextMode = dto.contextMode ?? 'auto';
   const fromEngineId = managed.record.engineRef.engine;
@@ -242,14 +213,7 @@ export async function switchEngineForSession(
 
   const managed = await deps.ensureHotSession(id);
   await deps.refreshHotSessionFromDisk(managed);
-  if (managed.record.subagent === true) {
-    throw new BadRequestError('Subagent sessions are read-only.');
-  }
-  if (managed.streaming || managed.externalStreaming) {
-    throw new BadRequestError(
-      'Cannot switch engine while a turn is currently running.',
-    );
-  }
+  assertSessionMutable(managed, 'switch');
 
   const handoffMessage = await relayToEngineSegment(deps, managed, {
     ...dto,
@@ -264,7 +228,7 @@ export async function switchEngineForSession(
 
 export async function relayToEngineSegment(
   deps: EngineSwitchDeps,
-  managed: EngineSwitchSessionState,
+  managed: HotSession,
   dto: SwitchEngineRequest,
 ): Promise<SessionMessage> {
   const id = managed.record.id;
@@ -274,35 +238,15 @@ export async function relayToEngineSegment(
     await deps.enginesService.getOrStartEngine(targetEngineId);
   const newEngineSession = await targetEngine.createSession({ cwd });
 
-  try {
-    if (
-      dto.model &&
-      dto.model !== 'default' &&
-      newEngineSession.setModel &&
-      (newEngineSession.models.length === 0 ||
-        newEngineSession.models.some((m) => m.id === dto.model))
-    ) {
-      await newEngineSession.setModel(dto.model);
-    }
-    if (
-      dto.mode &&
-      newEngineSession.setMode &&
-      newEngineSession.modes.some((m) => m.id === dto.mode)
-    ) {
-      await newEngineSession.setMode(dto.mode);
-    }
-    if (
-      dto.thinkingLevel &&
-      newEngineSession.setThinkingLevel &&
-      newEngineSession.thinkingLevels.some(
-        (t) => t.id === dto.thinkingLevel,
-      )
-    ) {
-      await newEngineSession.setThinkingLevel(dto.thinkingLevel);
-    }
-  } catch {
-    // Best-effort initial preference selection on the target engine.
-  }
+  await applyEnginePreferences(
+    newEngineSession,
+    {
+      modelId: dto.model,
+      modeId: dto.mode,
+      thinkingLevel: dto.thinkingLevel,
+    },
+    'best-effort',
+  );
 
   const nowMs = Date.now();
   const trimmedSummary = dto.summary?.trim() ?? '';
@@ -369,6 +313,8 @@ export async function relayToEngineSegment(
     engine: targetEngine.id,
     sessionId: newEngineSession.id,
   };
+  // A different engine segment owns a different transcript file.
+  managed.lastDiskSnapshot = undefined;
   managed.record.segments = existingSegments;
   managed.record.updatedAt = nowMs;
   managed.segmentEstimatedCounts = existingSegments.map((seg) =>
@@ -380,7 +326,7 @@ export async function relayToEngineSegment(
     outgoingSegment,
     incomingSegment,
   );
-  managed.messages.push(handoffMessage);
+  managed.appendMessage(handoffMessage);
   managed.activeSegmentStartIndex = managed.messages.length;
 
   managed.currentModelId = newEngineSession.currentModelId ?? incomingModelId;
@@ -446,7 +392,7 @@ export async function registerSegmentContinuation(
 
 export async function runHiddenHandoffPrompt(
   deps: Pick<EngineSwitchDeps, 'ensureLiveEngineSession'>,
-  managed: EngineSwitchSessionState,
+  managed: HotSession,
   targetEngineId: string,
   instructions?: string,
   options?: { reuseTurn?: boolean },

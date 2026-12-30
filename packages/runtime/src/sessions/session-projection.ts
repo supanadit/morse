@@ -1,11 +1,8 @@
-import { recordSegments, type EngineSession, type MorseSessionRecord } from '@morse/core';
+import { recordSegments, type MorseSessionRecord } from '@morse/core';
 import { extractLegacyPiUuid } from '@morse/engines';
 import type {
-  PendingInteraction,
   QueuedPromptItem,
   QueuePauseReason,
-  SessionActivity,
-  SessionBackgroundTask,
   SessionDetail,
   SessionMessage,
   SessionMessagesPage,
@@ -16,31 +13,8 @@ import type {
   SlashCommandOption,
 } from '@morse/protocol';
 import { compactMessageForWire } from './session-event-parser.js';
+import type { HotSession } from './hot-session.js';
 import { formatTurnPreview } from './session-formatting.js';
-
-export interface ProjectableSessionState {
-  record: MorseSessionRecord;
-  engineSession?: EngineSession;
-  messages: SessionMessage[];
-  loadedFromSegment: number;
-  activeSegmentStartIndex: number;
-  segmentEstimatedCounts: number[];
-  streaming: boolean;
-  externalStreaming?: boolean;
-  backgroundActive?: boolean;
-  activeSubagents?: number;
-  backgroundTasks?: SessionBackgroundTask[];
-  currentActivity?: SessionActivity;
-  currentModelId?: string;
-  currentModeId?: string;
-  currentThinkingLevel?: string;
-  usage?: Partial<SessionUsage>;
-  turnStartedAtMs?: number;
-  turnStartOutputTokens?: number;
-  speedTokensTotal?: number;
-  speedSecondsTotal?: number;
-  pendingInteractions?: Map<string, { interaction: PendingInteraction }>;
-}
 
 export function computeActiveSegmentIndex(
   record: Pick<MorseSessionRecord, 'segments'>,
@@ -51,7 +25,7 @@ export function computeActiveSegmentIndex(
 
 export function computeUnloadedPrefixCount(
   state: Pick<
-    ProjectableSessionState,
+    HotSession,
     'loadedFromSegment' | 'segmentEstimatedCounts'
   >,
 ): number {
@@ -69,7 +43,7 @@ export function computeUnloadedPrefixCount(
 
 export function computeTotalVirtualMessageCount(
   state: Pick<
-    ProjectableSessionState,
+    HotSession,
     'loadedFromSegment' | 'segmentEstimatedCounts' | 'messages'
   >,
 ): number {
@@ -78,7 +52,7 @@ export function computeTotalVirtualMessageCount(
 
 export function sliceVirtualMessages(
   state: Pick<
-    ProjectableSessionState,
+    HotSession,
     'loadedFromSegment' | 'segmentEstimatedCounts' | 'messages'
   >,
   options?: { limit?: number; before?: number; beforeId?: string },
@@ -128,7 +102,7 @@ export function sliceVirtualMessages(
 export function toSessionSummary(
   record: MorseSessionRecord,
   managed?: Pick<
-    ProjectableSessionState,
+    HotSession,
     | 'loadedFromSegment'
     | 'segmentEstimatedCounts'
     | 'messages'
@@ -197,36 +171,70 @@ export function toSessionSummary(
   };
 }
 
+interface TranscriptAggregate {
+  userMessages: number;
+  assistantMessages: number;
+  toolCalls: number;
+}
+
+const aggregateCache = new WeakMap<
+  readonly SessionMessage[],
+  { key: string; value: TranscriptAggregate }
+>();
+
+/**
+ * Message counts for the usage panel.
+ *
+ * Called on every `usage_update` event, so the O(n) walk is memoized per
+ * transcript array. {@link HotSession.transcriptVersion} covers structural
+ * mutations (any range replace/truncate), while length, trailing id/role and
+ * trailing step count cover a rewritten or extended tail.
+ */
 export function computeSessionUsage(
-  managed: Pick<ProjectableSessionState, 'messages' | 'usage'>,
+  managed: Pick<HotSession, 'messages' | 'usage'> & {
+    transcriptVersion?: number;
+  },
 ): SessionUsage {
-  let userMessages = 0;
-  let assistantMessages = 0;
-  let toolCalls = 0;
-  for (const msg of managed.messages) {
-    if (msg.role === 'user') {
-      userMessages += 1;
-    } else if (msg.role === 'assistant') {
-      assistantMessages += 1;
-      if (msg.steps) {
-        for (const step of msg.steps) {
-          if (step.kind === 'tool') toolCalls += 1;
+  const { messages } = managed;
+  const last = messages.at(-1);
+  const key = `${managed.transcriptVersion ?? -1}:${messages.length}:${
+    last?.id ?? ''
+  }:${last?.role ?? ''}:${last?.steps?.length ?? 0}`;
+
+  const cached = aggregateCache.get(messages);
+  let aggregate: TranscriptAggregate;
+  if (cached?.key === key) {
+    aggregate = cached.value;
+  } else {
+    let userMessages = 0;
+    let assistantMessages = 0;
+    let toolCalls = 0;
+    for (const msg of messages) {
+      if (msg.role === 'user') {
+        userMessages += 1;
+      } else if (msg.role === 'assistant') {
+        assistantMessages += 1;
+        if (msg.steps) {
+          for (const step of msg.steps) {
+            if (step.kind === 'tool') toolCalls += 1;
+          }
         }
       }
     }
+    aggregate = { userMessages, assistantMessages, toolCalls };
+    aggregateCache.set(messages, { key, value: aggregate });
   }
+
   return {
     ...managed.usage,
-    totalMessages: managed.messages.length,
-    userMessages,
-    assistantMessages,
-    toolCalls,
+    totalMessages: messages.length,
+    ...aggregate,
   };
 }
 
 export function recordSessionTurnSpeed(
   managed: Pick<
-    ProjectableSessionState,
+    HotSession,
     | 'turnStartedAtMs'
     | 'turnStartOutputTokens'
     | 'usage'
@@ -276,7 +284,7 @@ export function recordSessionTurnSpeed(
 }
 
 export function buildSessionDetail(
-  managed: ProjectableSessionState,
+  managed: HotSession,
   extras: {
     cachedCommands?: SlashCommandOption[];
     queue?: { queue: QueuedPromptItem[]; paused?: QueuePauseReason };
