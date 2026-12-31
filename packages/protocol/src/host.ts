@@ -50,13 +50,26 @@ export interface HostConfirmRequest {
   danger?: boolean;
 }
 
-export type HostSurface = 'browser' | 'sidebar' | 'tab';
+export type HostSurface = 'browser' | 'sidebar' | 'tab' | 'promptTab';
+
+export type HostNativeView = 'sessions' | 'prompts';
+
+export type HostSessionsViewMode = 'native' | 'drawer';
+
+export type HostPromptTabTarget =
+  | { kind: 'template'; templateId: string }
+  | { kind: 'new' }
+  | { kind: 'import' };
 
 export interface HostEnvironmentContext {
   host: 'browser' | 'vscode';
   surface: HostSurface;
   /** When `surface === 'tab'`, the session id pinned to this editor tab. */
   sessionId?: string;
+  /** When `surface === 'promptTab'`, the prompt template target pinned to this editor tab. */
+  promptTarget?: HostPromptTabTarget;
+  /** Whether VS Code shows Sessions in a native TreeView or an in-chat drawer. */
+  sessionsView?: HostSessionsViewMode;
   /** Primary active workspace folder path, if any. */
   workspaceCwd?: string;
   /** All open workspace folder paths. */
@@ -316,6 +329,28 @@ export type WebviewToHostMessage =
       title?: string;
     }
   | {
+      type: 'host/focusView';
+      view: HostNativeView;
+    }
+  | {
+      type: 'host/openPromptTab';
+      target: HostPromptTabTarget;
+      title?: string;
+    }
+  | {
+      type: 'host/usePromptTemplate';
+      template: PromptTemplate;
+    }
+  | {
+      type: 'host/promptTabStateChanged';
+      target: HostPromptTabTarget;
+      title: string;
+      dirty?: boolean;
+    }
+  | {
+      type: 'host/closeSelf';
+    }
+  | {
       type: 'host/openExternal';
       url: string;
     };
@@ -372,4 +407,11 @@ export type HostToWebviewMessage =
   | {
       type: 'host/dismissNotification';
       id: string;
+    }
+  | {
+      type: 'host/usePromptTemplate';
+      template: PromptTemplate;
+    }
+  | {
+      type: 'host/promptsChanged';
     };

@@ -1,9 +1,12 @@
 import * as vscode from 'vscode';
 import type {
+  HostNativeView,
+  HostPromptTabTarget,
   HostToWebviewMessage,
   MorseRpcMethod,
   MorseRpcParams,
   MorseRpcResult,
+  PromptTemplate,
   WebviewToHostMessage,
 } from '@morse/protocol';
 import {
@@ -23,6 +26,16 @@ export interface WebviewHostCallbacks {
   onReady?: () => void;
   onActiveSessionChanged?: (sessionId?: string, title?: string) => void;
   onOpenSessionInTab?: (sessionId: string, title?: string) => void;
+  onFocusView?: (view: HostNativeView) => void;
+  onOpenPromptTab?: (target: HostPromptTabTarget, title?: string) => void;
+  onUsePromptTemplate?: (template: PromptTemplate) => void;
+  onPromptTabStateChanged?: (
+    target: HostPromptTabTarget,
+    title: string,
+    dirty?: boolean,
+  ) => void;
+  onCloseSelf?: () => void;
+  onPromptsChanged?: () => void;
 }
 
 /**
@@ -103,6 +116,25 @@ export class WebviewRpcBridge implements vscode.Disposable {
         break;
       case 'host/openSessionInTab':
         this.callbacks.onOpenSessionInTab?.(msg.sessionId, msg.title);
+        break;
+      case 'host/focusView':
+        this.callbacks.onFocusView?.(msg.view);
+        break;
+      case 'host/openPromptTab':
+        this.callbacks.onOpenPromptTab?.(msg.target, msg.title);
+        break;
+      case 'host/usePromptTemplate':
+        this.callbacks.onUsePromptTemplate?.(msg.template);
+        break;
+      case 'host/promptTabStateChanged':
+        this.callbacks.onPromptTabStateChanged?.(
+          msg.target,
+          msg.title,
+          msg.dirty,
+        );
+        break;
+      case 'host/closeSelf':
+        this.callbacks.onCloseSelf?.();
         break;
       case 'host/openExternal':
         if (typeof msg.url === 'string' && /^https?:\/\//i.test(msg.url)) {
@@ -344,8 +376,18 @@ export class WebviewRpcBridge implements vscode.Disposable {
       'sessions/deleteProject': (params) =>
         this.runtime.sessions.deleteProject(String(params.cwd ?? '')),
       'prompts/list': (params) => this.runtime.prompts.list(params?.cwd),
-      'prompts/save': (params) => this.runtime.prompts.save(params),
-      'prompts/delete': (params) => this.runtime.prompts.delete(params),
+      'prompts/save': (params) => {
+        const saved = this.runtime.prompts.save(params);
+        this.callbacks.onPromptsChanged?.();
+        return saved;
+      },
+      'prompts/delete': (params) => {
+        const result = this.runtime.prompts.delete(params);
+        if (result.deleted) {
+          this.callbacks.onPromptsChanged?.();
+        }
+        return result;
+      },
       'prompts/parse': (params) => this.runtime.prompts.parse(params),
       'prompts/discover': (params) => this.runtime.prompts.discover(params?.cwd),
       'ui-state/get': () => this.runtime.uiState.get(),

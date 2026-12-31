@@ -1,6 +1,11 @@
 import * as vscode from 'vscode';
+import type { HostNativeView, PromptTemplate } from '@morse/protocol';
 import { MorseRuntime } from '@morse/runtime';
-import { readPrimaryWorkspaceCwd, readWorkspaceRoots } from './host/config';
+import {
+  readPrimaryWorkspaceCwd,
+  readSessionsViewMode,
+  readWorkspaceRoots,
+} from './host/config';
 import { resolveEngineEnv } from './host/env';
 import { OutputChannelLogger } from './host/logger';
 import { RuntimeNotifications } from './host/notifications';
@@ -14,9 +19,23 @@ import {
   ChatSidebarProvider,
 } from './views/chat-sidebar-provider';
 import {
+  PROMPT_TAB_VIEW_TYPE,
+  PromptTabManager,
+} from './views/prompt-tab-manager';
+import {
+  PROMPTS_VIEW_ID,
+  PromptTemplatesTreeProvider,
+  type PromptTreeNode,
+} from './views/prompt-templates-tree-provider';
+import {
   SESSION_TAB_VIEW_TYPE,
   SessionTabManager,
 } from './views/session-tab-manager';
+import {
+  SESSIONS_VIEW_ID,
+  SessionsTreeProvider,
+  type SessionTreeNode,
+} from './views/sessions-tree-provider';
 
 let activeRuntime: MorseRuntime | undefined;
 
@@ -70,11 +89,59 @@ async function startHost(
     activeRuntime = runtime;
     runtime.init();
 
+    const sessionsTree = new SessionsTreeProvider({
+      runtime,
+      getWorkspaceRoots: readWorkspaceRoots,
+    });
+
+    const promptsTree = new PromptTemplatesTreeProvider({
+      runtime,
+      getWorkspaceCwd: () => readWorkspaceRoots()[0],
+    });
+
+    const focusNativeView = (view: HostNativeView): void => {
+      if (view === 'sessions' && readSessionsViewMode() === 'drawer') {
+        void sidebar.reveal();
+        return;
+      }
+      const viewId = view === 'prompts' ? PROMPTS_VIEW_ID : SESSIONS_VIEW_ID;
+      void vscode.commands.executeCommand(`${viewId}.focus`);
+    };
+
+    const broadcastPromptsChanged = (): void => {
+      promptsTree.refresh();
+      sidebar.notifyPromptsChanged();
+      tabManager.notifyPromptsChanged();
+      promptTabManager.notifyPromptsChanged();
+    };
+
+    const routeUsePromptTemplate = (template: PromptTemplate): void => {
+      if (tabManager.usePromptTemplateInActiveTab(template)) {
+        return;
+      }
+      void sidebar.usePromptTemplate(template);
+    };
+
+    const promptTabManager = new PromptTabManager({
+      runtime,
+      logger,
+      webviewRoot,
+      iconPath,
+      onPromptsChanged: broadcastPromptsChanged,
+      onUsePromptTemplate: routeUsePromptTemplate,
+      onFocusView: focusNativeView,
+    });
+
     const tabManager = new SessionTabManager({
       runtime,
       logger,
       webviewRoot,
       iconPath,
+      onFocusView: focusNativeView,
+      onOpenPromptTab: (target, title) => {
+        void promptTabManager.openPromptTab(target, title);
+      },
+      onPromptsChanged: broadcastPromptsChanged,
     });
 
     const sidebar = new ChatSidebarProvider({
@@ -84,6 +151,24 @@ async function startHost(
       onOpenSessionInTab: (sessionId, title) => {
         void tabManager.openSessionTab(sessionId, title);
       },
+      onActiveSessionChanged: (sessionId) => {
+        sessionsTree.setActiveSession(sessionId);
+      },
+      onFocusView: focusNativeView,
+      onOpenPromptTab: (target, title) => {
+        void promptTabManager.openPromptTab(target, title);
+      },
+      onPromptsChanged: broadcastPromptsChanged,
+    });
+
+    const sessionsTreeView = vscode.window.createTreeView(SESSIONS_VIEW_ID, {
+      treeDataProvider: sessionsTree,
+      showCollapseAll: true,
+    });
+
+    const promptsTreeView = vscode.window.createTreeView(PROMPTS_VIEW_ID, {
+      treeDataProvider: promptsTree,
+      showCollapseAll: true,
     });
 
     const selectionTracker = new SelectionPreviewTracker((selection) => {
@@ -116,6 +201,11 @@ async function startHost(
     context.subscriptions.push(
       sidebar,
       tabManager,
+      promptTabManager,
+      sessionsTree,
+      promptsTree,
+      sessionsTreeView,
+      promptsTreeView,
       selectionTracker,
       notifications,
       registerSelectionActions(),
@@ -126,14 +216,22 @@ async function startHost(
         SESSION_TAB_VIEW_TYPE,
         tabManager,
       ),
+      vscode.window.registerWebviewPanelSerializer(
+        PROMPT_TAB_VIEW_TYPE,
+        promptTabManager,
+      ),
       vscode.workspace.onDidChangeWorkspaceFolders(() => {
         sidebar.pushContextUpdate();
         tabManager.pushContextUpdate();
+        promptTabManager.pushContextUpdate();
+        sessionsTree.refresh();
+        promptsTree.refresh();
       }),
       vscode.workspace.onDidChangeConfiguration((event) => {
         if (event.affectsConfiguration('morse')) {
           sidebar.pushContextUpdate();
           tabManager.pushContextUpdate();
+          promptTabManager.pushContextUpdate();
         }
       }),
       vscode.commands.registerCommand('morse.openChat', async () => {
@@ -142,6 +240,79 @@ async function startHost(
       vscode.commands.registerCommand('morse.newSession', async () => {
         await sidebar.startNewSession();
       }),
+      vscode.commands.registerCommand('morse.newSessionTab', async () => {
+        await tabManager.openNewSessionTab();
+      }),
+      vscode.commands.registerCommand(
+        'morse.openSession',
+        async (target?: string | SessionTreeNode) => {
+          const sessionId =
+            typeof target === 'string'
+              ? target
+              : target?.kind === 'session'
+                ? target.session.id
+                : undefined;
+          if (!sessionId) {
+            return;
+          }
+          await sidebar.openSession(sessionId);
+        },
+      ),
+      vscode.commands.registerCommand(
+        'morse.openSessionInTabFromTree',
+        async (node?: SessionTreeNode) => {
+          if (!node || node.kind !== 'session') {
+            return;
+          }
+          await tabManager.openSessionTab(node.session.id, node.session.title);
+        },
+      ),
+      vscode.commands.registerCommand('morse.reconcileSessions', async () => {
+        try {
+          await runtime.sessions.reconcileAllSessions();
+        } finally {
+          sessionsTree.refresh();
+        }
+      }),
+      vscode.commands.registerCommand(
+        'morse.renameSession',
+        async (node?: SessionTreeNode) => {
+          if (!node || node.kind !== 'session' || node.session.subagent) {
+            return;
+          }
+          const nextTitle = await vscode.window.showInputBox({
+            prompt: 'Rename Morse session',
+            value: node.session.title,
+            validateInput: (val) =>
+              val.trim().length === 0 ? 'Title cannot be empty' : undefined,
+          });
+          if (!nextTitle?.trim()) {
+            return;
+          }
+          await runtime.sessions.renameSession(node.session.id, {
+            title: nextTitle.trim(),
+          });
+          sessionsTree.refresh();
+        },
+      ),
+      vscode.commands.registerCommand(
+        'morse.deleteSession',
+        async (node?: SessionTreeNode) => {
+          if (!node || node.kind !== 'session') {
+            return;
+          }
+          const choice = await vscode.window.showWarningMessage(
+            `Delete session "${node.session.title || node.session.id}"?`,
+            { modal: true },
+            'Delete',
+          );
+          if (choice !== 'Delete') {
+            return;
+          }
+          await runtime.sessions.deleteSession(node.session.id);
+          sessionsTree.refresh();
+        },
+      ),
       vscode.commands.registerCommand(
         'morse.openSessionTab',
         async (sessionId?: string, title?: string) => {
@@ -154,6 +325,78 @@ async function startHost(
             return;
           }
           await tabManager.openSessionTab(targetId, targetTitle);
+        },
+      ),
+      vscode.commands.registerCommand('morse.newPromptTemplate', async () => {
+        await promptTabManager.openPromptTab({ kind: 'new' });
+      }),
+      vscode.commands.registerCommand('morse.importPromptTemplate', async () => {
+        await promptTabManager.openPromptTab({ kind: 'import' });
+      }),
+      vscode.commands.registerCommand('morse.refreshPromptTemplates', () => {
+        broadcastPromptsChanged();
+      }),
+      vscode.commands.registerCommand(
+        'morse.editPromptTemplate',
+        async (target?: PromptTemplate | PromptTreeNode) => {
+          const template = resolvePromptTemplateArg(target);
+          if (!template) {
+            return;
+          }
+          await promptTabManager.openPromptTab(
+            { kind: 'template', templateId: template.id },
+            `/${template.name}`,
+          );
+        },
+      ),
+      vscode.commands.registerCommand(
+        'morse.usePromptTemplate',
+        (target?: PromptTemplate | PromptTreeNode) => {
+          const template = resolvePromptTemplateArg(target);
+          if (!template) {
+            return;
+          }
+          routeUsePromptTemplate(template);
+        },
+      ),
+      vscode.commands.registerCommand(
+        'morse.openPromptTemplateFile',
+        async (target?: PromptTemplate | PromptTreeNode) => {
+          const template = resolvePromptTemplateArg(target);
+          if (!template?.filePath) {
+            return;
+          }
+          const doc = await vscode.workspace.openTextDocument(
+            vscode.Uri.file(template.filePath),
+          );
+          await vscode.window.showTextDocument(doc);
+        },
+      ),
+      vscode.commands.registerCommand(
+        'morse.deletePromptTemplate',
+        async (target?: PromptTemplate | PromptTreeNode) => {
+          const template = resolvePromptTemplateArg(target);
+          if (!template) {
+            return;
+          }
+          const choice = await vscode.window.showWarningMessage(
+            `Delete prompt template "/${template.name}" (${template.scope})?`,
+            { modal: true },
+            'Delete',
+          );
+          if (choice !== 'Delete') {
+            return;
+          }
+          runtime.prompts.delete({
+            name: template.name,
+            scope: template.scope,
+            cwd:
+              template.scope === 'project'
+                ? readWorkspaceRoots()[0]
+                : undefined,
+          });
+          promptTabManager.closeTemplateTab(template.id);
+          broadcastPromptsChanged();
         },
       ),
       vscode.commands.registerCommand('morse.attachSelection', async () => {
@@ -198,4 +441,16 @@ export async function deactivate(): Promise<void> {
   if (runtime) {
     await runtime.dispose();
   }
+}
+
+function resolvePromptTemplateArg(
+  target: PromptTemplate | PromptTreeNode | undefined,
+): PromptTemplate | undefined {
+  if (!target) {
+    return undefined;
+  }
+  if ('kind' in target) {
+    return target.kind === 'template' ? target.template : undefined;
+  }
+  return target;
 }

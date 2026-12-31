@@ -1,10 +1,13 @@
-import { Injectable, OnDestroy } from '@angular/core';
+import { Injectable, OnDestroy, signal } from '@angular/core';
 import type {
   EditorSelectionPayload,
   HostEnvironmentContext,
+  HostNativeView,
   HostNotificationPayload,
+  HostPromptTabTarget,
   HostToWebviewMessage,
   MorseRpcMethod,
+  PromptTemplate,
   WebviewToHostMessage,
 } from '@morse/protocol';
 
@@ -35,6 +38,7 @@ interface ActiveStream {
 
 const RPC_TIMEOUT_MS = 120_000;
 const SESSION_TAB_STATE_KEY = 'morse.view.sessionTab';
+const PROMPT_TAB_STATE_KEY = 'morse.view.promptTab';
 
 let cachedVsCodeApi: VsCodeApi | null | undefined;
 
@@ -81,8 +85,16 @@ export class VsCodeBridgeService implements OnDestroy {
   private readonly dismissNotificationListeners = new Set<
     (id: string) => void
   >();
+  private readonly usePromptTemplateListeners = new Set<
+    (template: PromptTemplate) => void
+  >();
+  private readonly promptsChangedListeners = new Set<() => void>();
   private nextSeq = 1;
-  private hostContext: HostEnvironmentContext;
+  private readonly _hostContext = signal<HostEnvironmentContext>({
+    host: 'browser',
+    surface: 'browser',
+  });
+  readonly hostContext = this._hostContext.asReadonly();
 
   private readonly onWindowMessage = (event: MessageEvent<unknown>): void => {
     const msg = event.data as HostToWebviewMessage | undefined;
@@ -118,7 +130,7 @@ export class VsCodeBridgeService implements OnDestroy {
         break;
       }
       case 'host/context': {
-        this.hostContext = msg.context;
+        this._hostContext.set(msg.context);
         this.persistSessionTabState(msg.context);
         for (const listener of [...this.contextListeners]) {
           listener(msg.context);
@@ -155,17 +167,30 @@ export class VsCodeBridgeService implements OnDestroy {
         }
         break;
       }
+      case 'host/usePromptTemplate': {
+        for (const listener of [...this.usePromptTemplateListeners]) {
+          listener(msg.template);
+        }
+        break;
+      }
+      case 'host/promptsChanged': {
+        for (const listener of [...this.promptsChangedListeners]) {
+          listener();
+        }
+        break;
+      }
     }
   };
 
   constructor() {
     const injected =
       typeof window !== 'undefined' ? window.__MORSE_HOST_CONTEXT__ : undefined;
-    this.hostContext = injected ?? {
+    const initialContext: HostEnvironmentContext = injected ?? {
       host: this.vscodeApi ? 'vscode' : 'browser',
       surface: this.vscodeApi ? 'sidebar' : 'browser',
     };
-    this.persistSessionTabState(this.hostContext);
+    this._hostContext.set(initialContext);
+    this.persistSessionTabState(initialContext);
 
     if (this.vscodeApi && typeof window !== 'undefined') {
       window.addEventListener('message', this.onWindowMessage);
@@ -177,7 +202,7 @@ export class VsCodeBridgeService implements OnDestroy {
   }
 
   get context(): HostEnvironmentContext {
-    return this.hostContext;
+    return this._hostContext();
   }
 
   notifyReady(): void {
@@ -185,7 +210,7 @@ export class VsCodeBridgeService implements OnDestroy {
   }
 
   notifyActiveSession(sessionId?: string, title?: string): void {
-    if (this.hostContext.surface === 'tab' && sessionId) {
+    if (this.context.surface === 'tab' && sessionId) {
       this.setPinnedSessionState(sessionId);
     }
     this.post({ type: 'host/activeSessionChanged', sessionId, title });
@@ -193,6 +218,33 @@ export class VsCodeBridgeService implements OnDestroy {
 
   requestOpenSessionInTab(sessionId: string, title?: string): void {
     this.post({ type: 'host/openSessionInTab', sessionId, title });
+  }
+
+  focusView(view: HostNativeView): void {
+    this.post({ type: 'host/focusView', view });
+  }
+
+  openPromptTab(target: HostPromptTabTarget, title?: string): void {
+    this.post({ type: 'host/openPromptTab', target, title });
+  }
+
+  requestUsePromptTemplate(template: PromptTemplate): void {
+    this.post({ type: 'host/usePromptTemplate', template });
+  }
+
+  notifyPromptTabStateChanged(
+    target: HostPromptTabTarget,
+    title: string,
+    dirty?: boolean,
+  ): void {
+    if (this.context.surface === 'promptTab') {
+      this.setStateValue(PROMPT_TAB_STATE_KEY, target);
+    }
+    this.post({ type: 'host/promptTabStateChanged', target, title, dirty });
+  }
+
+  closeSelf(): void {
+    this.post({ type: 'host/closeSelf' });
   }
 
   openExternal(url: string): void {
@@ -251,6 +303,22 @@ export class VsCodeBridgeService implements OnDestroy {
     this.dismissNotificationListeners.add(listener);
     return () => {
       this.dismissNotificationListeners.delete(listener);
+    };
+  }
+
+  onUsePromptTemplate(
+    listener: (template: PromptTemplate) => void,
+  ): () => void {
+    this.usePromptTemplateListeners.add(listener);
+    return () => {
+      this.usePromptTemplateListeners.delete(listener);
+    };
+  }
+
+  onPromptsChanged(listener: () => void): () => void {
+    this.promptsChangedListeners.add(listener);
+    return () => {
+      this.promptsChangedListeners.delete(listener);
     };
   }
 
@@ -337,6 +405,8 @@ export class VsCodeBridgeService implements OnDestroy {
   private persistSessionTabState(context: HostEnvironmentContext): void {
     if (context.surface === 'tab' && context.sessionId) {
       this.setPinnedSessionState(context.sessionId);
+    } else if (context.surface === 'promptTab' && context.promptTarget) {
+      this.setStateValue(PROMPT_TAB_STATE_KEY, context.promptTarget);
     }
   }
 

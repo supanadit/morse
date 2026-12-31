@@ -18,6 +18,9 @@ import {
   type EditorSelectionPayload,
   type EngineQuota,
   type EngineTuiAction,
+  type HostNativeView,
+  type HostPromptTabTarget,
+  type HostSessionsViewMode,
   type HostSurface,
   type SessionMessage,
 } from '@morse/protocol';
@@ -368,7 +371,7 @@ export class App implements OnInit, OnDestroy {
       const rightPanel = this.layout.rightPanel();
       const gitLogOpen = this.layout.gitLogOpen();
       const gitDrawerTab = this.layout.gitDrawerTab();
-      if (!this.uiState.ready() || this.isEmbeddedTab()) return;
+      if (!this.showWebChrome() || !this.uiState.ready() || this.isEmbeddedTab()) return;
       untracked(() => {
         if (this.restoringTabLayout) return;
         const chipOwner = this.workspaceTabs.chipOwner(rawTabId);
@@ -417,7 +420,7 @@ export class App implements OnInit, OnDestroy {
     // Persist tabs, open file chips, unsaved prompt drafts, layout, and
     // per-tab state to the server (`~/.morse/ui-state.json`).
     effect(() => {
-      if (!this.uiState.ready() || this.isEmbeddedTab()) return;
+      if (!this.showWebChrome() || !this.uiState.ready() || this.isEmbeddedTab()) return;
       this.persistence.scheduleUiStateSave();
     });
 
@@ -430,7 +433,24 @@ export class App implements OnInit, OnDestroy {
     });
 
     effect(() => {
-      if (!this.vscode.isVsCode) return;
+      if (!this.vscode.isVsCode || !this.isPromptTab()) return;
+      const tab = this.activePromptTab();
+      if (!tab) return;
+      const target: HostPromptTabTarget = tab.template
+        ? { kind: 'template', templateId: tab.template.id }
+        : tab.mode === 'import'
+          ? { kind: 'import' }
+          : { kind: 'new' };
+      const title = tab.template
+        ? `/${tab.template.name}`
+        : tab.draft.name.trim()
+          ? `/${tab.draft.name.trim().replace(/^\/+/, '')}`
+          : tab.title;
+      this.vscode.notifyPromptTabStateChanged(target, title, tab.draft.dirty);
+    });
+
+    effect(() => {
+      if (!this.vscode.isVsCode || this.isPromptTab()) return;
       const active = this.activeSession();
       if (
         !active ||
@@ -459,12 +479,22 @@ export class App implements OnInit, OnDestroy {
   protected readonly hostSurface = signal<HostSurface>(
     this.vscode.context.surface,
   );
+  protected readonly hostSessionsView = signal<HostSessionsViewMode>(
+    this.vscode.context.sessionsView ?? 'native',
+  );
+  protected readonly isPromptTab = computed(
+    () => this.hostSurface() === 'promptTab',
+  );
   protected readonly isEmbeddedTab = computed(
-    () => this.hostSurface() === 'tab',
+    () => this.hostSurface() === 'tab' || this.hostSurface() === 'promptTab',
   );
   protected readonly showWebChrome = computed(() => !this.isVsCode);
   protected readonly showCompactSidebarBar = computed(
     () => this.isVsCode && this.hostSurface() === 'sidebar',
+  );
+  protected readonly showVsCodeSessionDrawer = computed(
+    () =>
+      this.showCompactSidebarBar() && this.hostSessionsView() === 'drawer',
   );
 
   protected readonly liveSelection = signal<EditorSelectionPayload | null>(null);
@@ -853,6 +883,8 @@ export class App implements OnInit, OnDestroy {
       tuiActions: this.activeTuiActions(),
       openTuiAction: (action) => this.engineController.openTuiAction(action),
       isEmbeddedTab: this.isEmbeddedTab(),
+      canToggleSidebar:
+        this.showWebChrome() || this.showVsCodeSessionDrawer(),
       sidebarOpen: this.sidebarOpen(),
       toggleSidebar: () => this.toggleSidebar(),
       showWebChrome: this.showWebChrome(),
@@ -943,29 +975,35 @@ export class App implements OnInit, OnDestroy {
   }
 
   async ngOnInit(): Promise<void> {
-    this.sessionStream.start({
-      getActiveSessionId: () => this.activeRealSessionId(),
-      isStreaming: () => this.streaming(),
-      onGlobalEvent: (event) => this.sessionStore.handleGlobalSessionEvent(event),
-      onGlobalReconnect: () => {
-        void this.sessionStore.loadSessions();
-        if (this.showWebChrome()) {
-          void this.terminalWorkbench.refresh();
-        }
-        const activeId = this.activeRealSessionId();
-        if (activeId) {
-          void this.onSelectSession(activeId, true);
-        }
-      },
-      onReloadSessions: () => void this.sessionStore.loadSessions(),
-      onSessionEvent: (id, event) =>
-        this.sessionStore.handleSessionStreamEvent(id, event),
-      onRefreshActiveSession: (id) =>
-        void this.sessionStore.refreshActiveSessionQuietly(id),
-    });
+    const isPromptEditorTab =
+      this.vscode.isVsCode && this.vscode.context.surface === 'promptTab';
+    if (!isPromptEditorTab) {
+      this.sessionStream.start({
+        getActiveSessionId: () => this.activeRealSessionId(),
+        isStreaming: () => this.streaming(),
+        onGlobalEvent: (event) =>
+          this.sessionStore.handleGlobalSessionEvent(event),
+        onGlobalReconnect: () => {
+          void this.sessionStore.loadSessions();
+          if (this.showWebChrome()) {
+            void this.terminalWorkbench.refresh();
+          }
+          const activeId = this.activeRealSessionId();
+          if (activeId) {
+            void this.onSelectSession(activeId, true);
+          }
+        },
+        onReloadSessions: () => void this.sessionStore.loadSessions(),
+        onSessionEvent: (id, event) =>
+          this.sessionStore.handleSessionStreamEvent(id, event),
+        onRefreshActiveSession: (id) =>
+          void this.sessionStore.refreshActiveSessionQuietly(id),
+      });
+    }
     if (this.vscode.isVsCode) {
       const ctx = this.vscode.context;
       this.hostSurface.set(ctx.surface);
+      this.hostSessionsView.set(ctx.sessionsView ?? 'native');
       if (ctx.workspaceCwd && !this.selectedCwd()) {
         this.selectedCwd.set(ctx.workspaceCwd);
       }
@@ -973,12 +1011,23 @@ export class App implements OnInit, OnDestroy {
       this.vscodeDisposables.push(
         this.vscode.onContext((nextCtx) => {
           this.hostSurface.set(nextCtx.surface);
+          const nextSessionsView = nextCtx.sessionsView ?? 'native';
+          this.hostSessionsView.set(nextSessionsView);
+          if (nextSessionsView !== 'drawer') {
+            this.sidebarOpen.set(false);
+          }
           if (nextCtx.workspaceCwd && !this.selectedCwd()) {
             this.selectedCwd.set(nextCtx.workspaceCwd);
           }
           if (nextCtx.surface === 'tab' && nextCtx.sessionId) {
             this.sidebarOpen.set(false);
             void this.onSelectSession(nextCtx.sessionId, true);
+          } else if (
+            nextCtx.surface === 'promptTab' &&
+            nextCtx.promptTarget &&
+            !this.activePromptTab()
+          ) {
+            void this.openHostPromptTarget(nextCtx.promptTarget);
           }
         }),
         this.vscode.onCommand((command, sessionId) => {
@@ -1010,8 +1059,24 @@ export class App implements OnInit, OnDestroy {
         this.vscode.onDismissNotification((id) => {
           this.notifications.dismiss(id);
         }),
+        this.vscode.onUsePromptTemplate((template) => {
+          this.onUsePromptTemplate(template);
+        }),
+        this.vscode.onPromptsChanged(() => {
+          void this.promptTemplatesStore.load(this.activeWorkspaceCwd());
+        }),
       );
       this.vscode.notifyReady();
+
+      if (ctx.surface === 'promptTab' && ctx.promptTarget) {
+        try {
+          this.initStatus.set('Loading prompt template...');
+          await this.openHostPromptTarget(ctx.promptTarget);
+        } finally {
+          this.initializing.set(false);
+        }
+        return;
+      }
     }
 
     try {
@@ -1021,23 +1086,23 @@ export class App implements OnInit, OnDestroy {
         this.sessionStore.loadSessions(),
       ]);
       this.initStatus.set('Restoring workspace...');
-      const pinnedSessionId =
-        this.vscode.isVsCode && this.vscode.context.surface === 'tab'
-          ? this.vscode.context.sessionId
-          : undefined;
-      if (pinnedSessionId) {
-        await this.onSelectSession(pinnedSessionId, true);
-      } else {
+      if (this.vscode.isVsCode && this.vscode.context.surface === 'tab') {
+        if (this.vscode.context.sessionId) {
+          await this.onSelectSession(this.vscode.context.sessionId, true);
+        } else {
+          this.onNewSession(this.vscode.context.workspaceCwd);
+        }
+      } else if (this.showWebChrome()) {
         const persisted = await this.persistence.load();
         await this.restorePersistedTabs(persisted);
-        if (this.showWebChrome()) {
-          await this.terminalWorkbench.load(persisted?.activeTerminalId);
-          if (this.terminalOpen() && this.terminalAvailable()) {
-            void this.terminalWorkbench.ensureAtLeastOne(
-              this.activeWorkspaceCwd(),
-            );
-          }
+        await this.terminalWorkbench.load(persisted?.activeTerminalId);
+        if (this.terminalOpen() && this.terminalAvailable()) {
+          void this.terminalWorkbench.ensureAtLeastOne(
+            this.activeWorkspaceCwd(),
+          );
         }
+      } else {
+        await this.restoreVsCodeSidebarSession();
       }
     } finally {
       this.initializing.set(false);
@@ -1059,7 +1124,15 @@ export class App implements OnInit, OnDestroy {
 
   protected toggleSidebar(): void {
     if (this.isEmbeddedTab()) return;
+    if (this.isVsCode && !this.showVsCodeSessionDrawer()) {
+      return;
+    }
     this.layout.toggleSidebar();
+  }
+
+  protected focusNativeView(view: HostNativeView): void {
+    if (!this.isVsCode) return;
+    this.vscode.focusView(view);
   }
 
   protected onUsageSelectEngine(engineId: string): void {
@@ -1082,6 +1155,10 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected focusSearch(): void {
+    if (this.isVsCode && !this.showVsCodeSessionDrawer()) {
+      this.focusNativeView('sessions');
+      return;
+    }
     if (!this.sidebarOpen()) {
       this.sidebarOpen.set(true);
     }
@@ -1530,6 +1607,10 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected openPromptManager(): void {
+    if (this.isVsCode) {
+      this.focusNativeView('prompts');
+      return;
+    }
     void this.promptTemplatesStore.load(this.activeWorkspaceCwd());
     this.layout.openRailView('prompts');
   }
@@ -1540,6 +1621,13 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected openPromptTemplateTab(tpl: PromptTemplate): void {
+    if (this.isVsCode && !this.isPromptTab()) {
+      this.vscode.openPromptTab(
+        { kind: 'template', templateId: tpl.id },
+        `/${tpl.name}`,
+      );
+      return;
+    }
     this.saveTranscriptScroll();
     const tab = this.promptTabs.openTemplate(tpl);
     this.ensureTabOpen(tab.id);
@@ -1555,6 +1643,10 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected openNewPromptTab(): void {
+    if (this.isVsCode && !this.isPromptTab()) {
+      this.vscode.openPromptTab({ kind: 'new' });
+      return;
+    }
     this.saveTranscriptScroll();
     const tab = this.promptTabs.openNew();
     this.ensureTabOpen(tab.id);
@@ -1570,6 +1662,10 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected openImportPromptTab(): void {
+    if (this.isVsCode && !this.isPromptTab()) {
+      this.vscode.openPromptTab({ kind: 'import' });
+      return;
+    }
     this.saveTranscriptScroll();
     const tab = this.promptTabs.openImport();
     this.ensureTabOpen(tab.id);
@@ -1614,6 +1710,10 @@ export class App implements OnInit, OnDestroy {
     tabId: string;
     template: PromptTemplate;
   }): void {
+    if (this.isPromptTab()) {
+      this.vscode.closeSelf();
+      return;
+    }
     this.onCloseTab(event.tabId);
   }
 
@@ -1625,6 +1725,10 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected onUsePromptTemplate(tpl: PromptTemplate): void {
+    if (this.isPromptTab()) {
+      this.vscode.requestUsePromptTemplate(tpl);
+      return;
+    }
     this.layout.closeSidebarDrawer();
     if (tpl.args.length > 0) {
       this.overlays.openPromptTemplateArgs({
@@ -1935,6 +2039,46 @@ export class App implements OnInit, OnDestroy {
 
   private setOpenTabIds(ids: string[]): void {
     this.sessionTabs.setOpenTabIds(ids);
+  }
+
+  private async openHostPromptTarget(
+    target: HostPromptTabTarget,
+  ): Promise<void> {
+    const templates = await this.promptTemplatesStore.load(
+      this.activeWorkspaceCwd(),
+    );
+    let tab;
+    if (target.kind === 'template') {
+      const tpl = templates.find((item) => item.id === target.templateId);
+      if (!tpl) {
+        this.errorMessage.set(
+          `Prompt template "${target.templateId}" was not found.`,
+        );
+        return;
+      }
+      tab = this.promptTabs.openTemplate(tpl);
+    } else if (target.kind === 'import') {
+      tab = this.promptTabs.openImport();
+    } else {
+      tab = this.promptTabs.openNew();
+    }
+    this.activeTabId.set(tab.id);
+    if (!this.useRightPanelDrawer() && !this.promptInspectorOpen()) {
+      this.layout.toggleRightPanel('prompt');
+    }
+  }
+
+  private async restoreVsCodeSidebarSession(): Promise<void> {
+    const knownIds = new Set(this.sessions().map((s) => s.id));
+    const targetId = this.sessionTabs.restorePersistedTabs(knownIds);
+    if (!targetId) {
+      return;
+    }
+    if (targetId.startsWith(DRAFT_TAB_PREFIX)) {
+      this.activateDraftTab(targetId);
+    } else {
+      await this.onSelectSession(targetId);
+    }
   }
 
   private async restorePersistedTabs(

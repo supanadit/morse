@@ -68,6 +68,23 @@ function createBridgeHarness(options?: {
       },
       subscribeSessionEvents: () => () => {},
     },
+    prompts: {
+      list: () => [],
+      save: (req: { name: string; scope: 'global' | 'project'; body: string }) => ({
+        id: `${req.scope}:${req.name}`,
+        name: req.name,
+        scope: req.scope,
+        body: req.body,
+        args: [],
+        source: 'morse',
+        editable: true,
+      }),
+      delete: () => ({ deleted: true }),
+      parse: () => {
+        throw new Error('not implemented');
+      },
+      discover: () => [],
+    },
     browseDirectories: async () => ({
       path: '/tmp',
       directories: [],
@@ -206,7 +223,7 @@ suite('WebviewRpcBridge', () => {
     assert.strictEqual(h.posted.length, countBefore);
   });
 
-  test('forwards host lifecycle callbacks', async () => {
+  test('forwards host lifecycle and native view callbacks', async () => {
     const events: string[] = [];
     const h = createBridgeHarness({
       callbacks: {
@@ -214,6 +231,14 @@ suite('WebviewRpcBridge', () => {
         onActiveSessionChanged: (id, title) =>
           events.push(`active:${id}:${title}`),
         onOpenSessionInTab: (id, title) => events.push(`tab:${id}:${title}`),
+        onFocusView: (view) => events.push(`focus:${view}`),
+        onOpenPromptTab: (target, title) =>
+          events.push(`promptTab:${target.kind}:${title ?? ''}`),
+        onUsePromptTemplate: (tpl) => events.push(`use:${tpl.name}`),
+        onPromptTabStateChanged: (target, title, dirty) =>
+          events.push(`promptState:${target.kind}:${title}:${Boolean(dirty)}`),
+        onCloseSelf: () => events.push('closeSelf'),
+        onPromptsChanged: () => events.push('promptsChanged'),
       },
     });
 
@@ -228,11 +253,55 @@ suite('WebviewRpcBridge', () => {
       sessionId: 's1',
       title: 'Alpha',
     });
+    await h.send({ type: 'host/focusView', view: 'prompts' });
+    await h.send({
+      type: 'host/openPromptTab',
+      target: { kind: 'new' },
+      title: 'New Prompt',
+    });
+    await h.send({
+      type: 'host/usePromptTemplate',
+      template: {
+        id: 'global:fix',
+        name: 'fix',
+        args: [],
+        body: 'Fix bug',
+        source: 'morse',
+        scope: 'global',
+        editable: true,
+      },
+    });
+    await h.send({
+      type: 'host/promptTabStateChanged',
+      target: { kind: 'template', templateId: 'global:fix' },
+      title: '/fix',
+      dirty: true,
+    });
+    await h.send({ type: 'host/closeSelf' });
+    await h.send({
+      type: 'rpc/request',
+      id: 'req-save',
+      method: 'prompts/save',
+      params: { name: 'fix', scope: 'global', args: [], body: 'Fix bug' },
+    });
+    await h.send({
+      type: 'rpc/request',
+      id: 'req-del',
+      method: 'prompts/delete',
+      params: { name: 'fix', scope: 'global' },
+    });
 
     assert.deepStrictEqual(events, [
       'ready',
       'active:s1:Alpha',
       'tab:s1:Alpha',
+      'focus:prompts',
+      'promptTab:new:New Prompt',
+      'use:fix',
+      'promptState:template:/fix:true',
+      'closeSelf',
+      'promptsChanged',
+      'promptsChanged',
     ]);
     h.bridge.dispose();
   });

@@ -1,6 +1,11 @@
 import { homedir } from 'node:os';
 import * as vscode from 'vscode';
-import type { HostEnvironmentContext, HostSurface } from '@morse/protocol';
+import type {
+  HostEnvironmentContext,
+  HostPromptTabTarget,
+  HostSessionsViewMode,
+  HostSurface,
+} from '@morse/protocol';
 
 function normalizeWorkspacePath(fsPath: string): string {
   // VS Code's Uri.fsPath uses a lowercase drive letter on Windows (`f:\...`),
@@ -42,15 +47,26 @@ export function readDefaultEngine(): string | undefined {
   return value && value.length > 0 ? value : undefined;
 }
 
+export function readSessionsViewMode(): HostSessionsViewMode {
+  const value = vscode.workspace
+    .getConfiguration('morse')
+    .get<string>('sessionsView')
+    ?.trim();
+  return value === 'drawer' ? 'drawer' : 'native';
+}
+
 export function buildHostContext(
   surface: HostSurface,
   sessionId?: string,
+  promptTarget?: HostPromptTabTarget,
 ): HostEnvironmentContext {
   const roots = readWorkspaceRoots();
   return {
     host: 'vscode',
     surface,
     ...(sessionId ? { sessionId } : {}),
+    ...(promptTarget ? { promptTarget } : {}),
+    sessionsView: readSessionsViewMode(),
     workspaceCwd: roots[0],
     workspaceRoots: roots,
     defaultEngine: readDefaultEngine(),

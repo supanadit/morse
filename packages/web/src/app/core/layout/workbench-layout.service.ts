@@ -60,12 +60,25 @@ export class WorkbenchLayoutService {
       ? window.matchMedia(COMPACT_VIEWPORT_MEDIA).matches
       : false,
   );
-  readonly useSidebarDrawer = computed(
-    () => this.vscode.isVsCode || this.isCompactViewport(),
+  readonly allowVsCodeSessionDrawer = computed(() => {
+    if (!this.vscode.isVsCode) return false;
+    const ctx = this.vscode.hostContext
+      ? this.vscode.hostContext()
+      : this.vscode.context;
+    return ctx.surface === 'sidebar' && ctx.sessionsView === 'drawer';
+  });
+  readonly useSidebarDrawer = computed(() =>
+    this.vscode.isVsCode
+      ? this.allowVsCodeSessionDrawer()
+      : this.isCompactViewport(),
   );
-  readonly useRightPanelDrawer = computed(
-    () => this.vscode.isVsCode || this.isCompactViewport(),
-  );
+  readonly useRightPanelDrawer = computed(() => {
+    if (!this.vscode.isVsCode) return this.isCompactViewport();
+    const ctx = this.vscode.hostContext
+      ? this.vscode.hostContext()
+      : this.vscode.context;
+    return ctx.surface === 'sidebar' || this.isCompactViewport();
+  });
   readonly rightPanelDrawerDragging = signal(false);
 
   readonly activeRailView = signal<LeftRailView>(readStoredRailView());
@@ -170,6 +183,9 @@ export class WorkbenchLayoutService {
   }
 
   toggleSidebar(): void {
+    if (this.vscode.isVsCode && !this.allowVsCodeSessionDrawer()) {
+      return;
+    }
     this.sidebarOpen.update((open) => {
       const next = !open;
       if (next && this.useRightPanelDrawer()) {
@@ -184,6 +200,9 @@ export class WorkbenchLayoutService {
    * sidebar; clicking a different view switches to it and opens the sidebar.
    */
   selectRailView(view: LeftRailView): void {
+    if (this.vscode.isVsCode) {
+      return;
+    }
     if (this.sidebarOpen() && this.activeRailView() === view) {
       this.sidebarOpen.set(false);
       return;
@@ -192,6 +211,9 @@ export class WorkbenchLayoutService {
   }
 
   openRailView(view: LeftRailView): void {
+    if (this.vscode.isVsCode) {
+      return;
+    }
     this.activeRailView.set(view);
     writeStorage(STORAGE_ACTIVE_RAIL_VIEW_KEY, view);
     this.sidebarOpen.set(true);
@@ -258,7 +280,7 @@ export class WorkbenchLayoutService {
       );
       this.setTerminalHeight(clamped);
     }
-    if (!this.useSidebarDrawer()) {
+    if (!this.vscode.isVsCode && !this.useSidebarDrawer()) {
       this.sidebarOpen.set(state.sidebarOpen);
     }
     if (!this.useRightPanelDrawer()) {

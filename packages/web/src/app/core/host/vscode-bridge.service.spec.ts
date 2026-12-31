@@ -28,6 +28,22 @@ describe('VsCodeBridgeService', () => {
     expect(bridge.context.sessionId).toBe('s-1');
   });
 
+  it('uses injected promptTab host context when provided', () => {
+    window.__MORSE_HOST_CONTEXT__ = {
+      host: 'vscode',
+      surface: 'promptTab',
+      workspaceCwd: '/repo',
+      promptTarget: { kind: 'template', templateId: 'global:review' },
+    };
+    TestBed.configureTestingModule({});
+    const bridge = TestBed.inject(VsCodeBridgeService);
+    expect(bridge.context.surface).toBe('promptTab');
+    expect(bridge.context.promptTarget).toEqual({
+      kind: 'template',
+      templateId: 'global:review',
+    });
+  });
+
   it('registers and disposes event listeners cleanly', () => {
     TestBed.configureTestingModule({});
     const bridge = TestBed.inject(VsCodeBridgeService);
@@ -37,14 +53,22 @@ describe('VsCodeBridgeService', () => {
     const offPreview = bridge.onSelectionPreview(() => {});
     const offNotify = bridge.onNotify(() => {});
     const offDismiss = bridge.onDismissNotification(() => {});
+    const offUsePrompt = bridge.onUsePromptTemplate(() => {});
+    const offPromptsChanged = bridge.onPromptsChanged(() => {});
 
     expect(() => {
+      bridge.focusView('prompts');
+      bridge.openPromptTab({ kind: 'new' });
+      bridge.notifyPromptTabStateChanged({ kind: 'new' }, 'New Prompt', false);
+      bridge.closeSelf();
       offContext();
       offCommand();
       offSelection();
       offPreview();
       offNotify();
       offDismiss();
+      offUsePrompt();
+      offPromptsChanged();
     }).not.toThrow();
   });
 });

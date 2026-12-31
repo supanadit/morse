@@ -47,7 +47,10 @@
   "activationEvents": [
     "onStartupFinished",
     "onView:morse.chat",
-    "onWebviewPanel:morse.sessionTab"
+    "onView:morse.sessions",
+    "onView:morse.prompts",
+    "onWebviewPanel:morse.sessionTab",
+    "onWebviewPanel:morse.promptTab"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -78,9 +81,30 @@
           "name": "Chat",
           "type": "webview",
           "contextualTitle": "Morse"
+        },
+        {
+          "id": "morse.sessions",
+          "name": "Sessions",
+          "contextualTitle": "Morse",
+          "when": "config.morse.sessionsView == 'native'"
+        },
+        {
+          "id": "morse.prompts",
+          "name": "Prompt Templates",
+          "contextualTitle": "Morse"
         }
       ]
     },
+    "viewsWelcome": [
+      {
+        "view": "morse.sessions",
+        "contents": "No Morse sessions in this workspace yet.\n[New Session](command:morse.newSession)\n[New Session in Editor Tab](command:morse.newSessionTab)\n[Refresh Sessions](command:morse.reconcileSessions)"
+      },
+      {
+        "view": "morse.prompts",
+        "contents": "No prompt templates yet.\n[New Prompt Template](command:morse.newPromptTemplate)\n[Import Template](command:morse.importPromptTemplate)"
+      }
+    ],
     "commands": [
       {
         "command": "morse.openChat",
@@ -93,9 +117,73 @@
         "icon": "$(add)"
       },
       {
+        "command": "morse.newSessionTab",
+        "title": "Morse: New Session in Editor Tab",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "morse.openSession",
+        "title": "Open Session"
+      },
+      {
         "command": "morse.openSessionTab",
         "title": "Morse: Open Session in Editor Tab",
         "icon": "$(open-preview)"
+      },
+      {
+        "command": "morse.openSessionInTabFromTree",
+        "title": "Open Session in Editor Tab",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "morse.reconcileSessions",
+        "title": "Morse: Refresh Sessions",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "morse.renameSession",
+        "title": "Rename Session",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "morse.deleteSession",
+        "title": "Delete Session",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "morse.newPromptTemplate",
+        "title": "Morse: New Prompt Template",
+        "icon": "$(add)"
+      },
+      {
+        "command": "morse.importPromptTemplate",
+        "title": "Morse: Import Prompt Template",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "morse.refreshPromptTemplates",
+        "title": "Morse: Refresh Prompt Templates",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "morse.editPromptTemplate",
+        "title": "Edit Prompt Template",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "morse.usePromptTemplate",
+        "title": "Use Prompt Template in Chat",
+        "icon": "$(play)"
+      },
+      {
+        "command": "morse.openPromptTemplateFile",
+        "title": "Open Markdown File",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "morse.deletePromptTemplate",
+        "title": "Delete Prompt Template",
+        "icon": "$(trash)"
       },
       {
         "command": "morse.attachSelection",
@@ -118,6 +206,88 @@
           "command": "morse.openSessionTab",
           "when": "view == morse.chat",
           "group": "navigation"
+        },
+        {
+          "command": "morse.newSession",
+          "when": "view == morse.sessions",
+          "group": "navigation@1"
+        },
+        {
+          "command": "morse.newSessionTab",
+          "when": "view == morse.sessions",
+          "group": "navigation@2"
+        },
+        {
+          "command": "morse.reconcileSessions",
+          "when": "view == morse.sessions",
+          "group": "navigation@3"
+        },
+        {
+          "command": "morse.newPromptTemplate",
+          "when": "view == morse.prompts",
+          "group": "navigation@1"
+        },
+        {
+          "command": "morse.importPromptTemplate",
+          "when": "view == morse.prompts",
+          "group": "navigation@2"
+        },
+        {
+          "command": "morse.refreshPromptTemplates",
+          "when": "view == morse.prompts",
+          "group": "navigation@3"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "morse.openSessionInTabFromTree",
+          "when": "view == morse.sessions && (viewItem == session || viewItem == session.subagent)",
+          "group": "inline@1"
+        },
+        {
+          "command": "morse.openSessionInTabFromTree",
+          "when": "view == morse.sessions && (viewItem == session || viewItem == session.subagent)",
+          "group": "1_open@1"
+        },
+        {
+          "command": "morse.renameSession",
+          "when": "view == morse.sessions && viewItem == session",
+          "group": "2_edit@1"
+        },
+        {
+          "command": "morse.deleteSession",
+          "when": "view == morse.sessions && (viewItem == session || viewItem == session.subagent)",
+          "group": "3_delete@1"
+        },
+        {
+          "command": "morse.usePromptTemplate",
+          "when": "view == morse.prompts && (viewItem == promptTemplate || viewItem == promptTemplate.withFile)",
+          "group": "inline@1"
+        },
+        {
+          "command": "morse.editPromptTemplate",
+          "when": "view == morse.prompts && (viewItem == promptTemplate || viewItem == promptTemplate.withFile)",
+          "group": "inline@2"
+        },
+        {
+          "command": "morse.usePromptTemplate",
+          "when": "view == morse.prompts && (viewItem == promptTemplate || viewItem == promptTemplate.withFile)",
+          "group": "1_run@1"
+        },
+        {
+          "command": "morse.editPromptTemplate",
+          "when": "view == morse.prompts && (viewItem == promptTemplate || viewItem == promptTemplate.withFile)",
+          "group": "1_run@2"
+        },
+        {
+          "command": "morse.openPromptTemplateFile",
+          "when": "view == morse.prompts && viewItem == promptTemplate.withFile",
+          "group": "1_run@3"
+        },
+        {
+          "command": "morse.deletePromptTemplate",
+          "when": "view == morse.prompts && (viewItem == promptTemplate || viewItem == promptTemplate.withFile)",
+          "group": "2_delete@1"
         }
       ],
       "editor/context": [
@@ -131,6 +301,38 @@
         {
           "command": "morse.attachSelection",
           "when": "editorHasSelection"
+        },
+        {
+          "command": "morse.openSession",
+          "when": "false"
+        },
+        {
+          "command": "morse.openSessionInTabFromTree",
+          "when": "false"
+        },
+        {
+          "command": "morse.renameSession",
+          "when": "false"
+        },
+        {
+          "command": "morse.deleteSession",
+          "when": "false"
+        },
+        {
+          "command": "morse.editPromptTemplate",
+          "when": "false"
+        },
+        {
+          "command": "morse.usePromptTemplate",
+          "when": "false"
+        },
+        {
+          "command": "morse.openPromptTemplateFile",
+          "when": "false"
+        },
+        {
+          "command": "morse.deletePromptTemplate",
+          "when": "false"
         }
       ]
     },
@@ -175,6 +377,19 @@
           ],
           "default": "",
           "markdownDescription": "Preferred default coding engine for new Morse sessions. Leave empty to pick the first available engine."
+        },
+        "morse.sessionsView": {
+          "type": "string",
+          "enum": [
+            "native",
+            "drawer"
+          ],
+          "enumDescriptions": [
+            "Show Sessions as a native VS Code TreeView and remove the in-chat drawer button.",
+            "Show Sessions as a slide-out drawer inside the Chat view (like the web UI) and hide the native Sessions view."
+          ],
+          "default": "native",
+          "markdownDescription": "Choose how Morse displays the Sessions list: as a native VS Code sidebar view (`native`) or as a slide-out drawer inside Chat (`drawer`). Prompt Templates always remain a native VS Code view."
         }
       }
     }

@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it, beforeEach } from 'vitest';
+import { VsCodeBridgeService } from '@core/host/vscode-bridge.service';
 import {
   DEFAULT_GIT_LOG_HEIGHT,
   DEFAULT_RIGHT_PANEL_WIDTH,
@@ -64,5 +65,110 @@ describe('WorkbenchLayoutService', () => {
     layout.closeGitLog();
     expect(layout.gitLogOpen()).toBe(false);
     expect(layout.gitLogMaximized()).toBe(false);
+  });
+
+  it('never opens webview sidebar or rail drawers when hosted in VS Code with native sessions view', () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: VsCodeBridgeService,
+          useValue: {
+            isVsCode: true,
+            context: {
+              host: 'vscode',
+              surface: 'sidebar',
+              sessionsView: 'native',
+            },
+          },
+        },
+      ],
+    });
+    const layout = TestBed.inject(WorkbenchLayoutService);
+
+    expect(layout.sidebarOpen()).toBe(false);
+    expect(layout.useSidebarDrawer()).toBe(false);
+    expect(layout.useRightPanelDrawer()).toBe(true);
+
+    layout.toggleSidebar();
+    layout.selectRailView('prompts');
+    layout.openRailView('prompts');
+    layout.applyPersistedState({
+      version: 1,
+      openTabIds: [],
+      activeTabId: null,
+      draftTabs: {},
+      promptTabs: {},
+      fileTabs: [],
+      activeRailView: 'prompts',
+      sidebarOpen: true,
+      sidebarWidth: 280,
+      rightPanel: null,
+      rightPanelWidth: 300,
+      gitLogOpen: false,
+      gitDrawerTab: 'log',
+      gitLogHeight: 310,
+      tabStates: {},
+    });
+
+    expect(layout.sidebarOpen()).toBe(false);
+  });
+
+  it('allows toggling the sessions drawer in VS Code drawer mode while keeping prompt rail native', () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: VsCodeBridgeService,
+          useValue: {
+            isVsCode: true,
+            context: {
+              host: 'vscode',
+              surface: 'sidebar',
+              sessionsView: 'drawer',
+            },
+          },
+        },
+      ],
+    });
+    const layout = TestBed.inject(WorkbenchLayoutService);
+
+    expect(layout.sidebarOpen()).toBe(false);
+    expect(layout.useSidebarDrawer()).toBe(true);
+
+    layout.toggleSidebar();
+    expect(layout.sidebarOpen()).toBe(true);
+
+    // Rail switching remains disabled in VS Code (Prompt Templates stay native).
+    layout.selectRailView('prompts');
+    expect(layout.activeRailView()).not.toBe('prompts');
+
+    layout.toggleSidebar();
+    expect(layout.sidebarOpen()).toBe(false);
+  });
+
+  it('allows docked right inspector in wide VS Code promptTab editor surfaces', () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: VsCodeBridgeService,
+          useValue: {
+            isVsCode: true,
+            context: {
+              host: 'vscode',
+              surface: 'promptTab',
+              promptTarget: { kind: 'new' },
+            },
+          },
+        },
+      ],
+    });
+    const layout = TestBed.inject(WorkbenchLayoutService);
+    layout.isCompactViewport.set(false);
+    expect(layout.useRightPanelDrawer()).toBe(false);
+
+    layout.isCompactViewport.set(true);
+    expect(layout.useRightPanelDrawer()).toBe(true);
   });
 });

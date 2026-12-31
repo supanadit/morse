@@ -44,6 +44,7 @@ export interface BuildPaletteItemsInput {
   tuiActions: readonly EngineTuiAction[];
   openTuiAction: (action: EngineTuiAction) => void;
   isEmbeddedTab: boolean;
+  canToggleSidebar?: boolean;
   sidebarOpen: boolean;
   toggleSidebar: () => void;
   showWebChrome: boolean;
@@ -131,7 +132,7 @@ export function buildPaletteItems(input: BuildPaletteItemsInput): PaletteItem[] 
       run: () => input.openTuiAction(action),
     });
   }
-  if (!input.isEmbeddedTab) {
+  if ((input.canToggleSidebar ?? input.showWebChrome) && !input.isEmbeddedTab) {
     items.push({
       id: 'command:sidebar.toggle',
       kind: 'command',

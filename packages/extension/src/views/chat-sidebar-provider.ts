@@ -1,7 +1,10 @@
 import * as vscode from 'vscode';
 import type {
   EditorSelectionPayload,
+  HostNativeView,
   HostNotificationPayload,
+  HostPromptTabTarget,
+  PromptTemplate,
 } from '@morse/protocol';
 import type { MorseRuntime } from '@morse/runtime';
 import { buildHostContext } from '../host/config';
@@ -16,6 +19,10 @@ export interface ChatSidebarDeps {
   logger: OutputChannelLogger;
   webviewRoot: vscode.Uri;
   onOpenSessionInTab: (sessionId: string, title?: string) => void;
+  onActiveSessionChanged?: (sessionId?: string, title?: string) => void;
+  onFocusView?: (view: HostNativeView) => void;
+  onOpenPromptTab?: (target: HostPromptTabTarget, title?: string) => void;
+  onPromptsChanged?: () => void;
 }
 
 export class ChatSidebarProvider
@@ -63,9 +70,19 @@ export class ChatSidebarProvider
         onActiveSessionChanged: (sessionId, title) => {
           this.activeSessionId = sessionId;
           this.activeSessionTitle = title;
+          this.deps.onActiveSessionChanged?.(sessionId, title);
         },
         onOpenSessionInTab: (sessionId, title) => {
           this.deps.onOpenSessionInTab(sessionId, title);
+        },
+        onFocusView: (view) => {
+          this.deps.onFocusView?.(view);
+        },
+        onOpenPromptTab: (target, title) => {
+          this.deps.onOpenPromptTab?.(target, title);
+        },
+        onPromptsChanged: () => {
+          this.deps.onPromptsChanged?.();
         },
       },
     );
@@ -114,6 +131,28 @@ export class ChatSidebarProvider
     this.whenReady(() => {
       this.bridge?.post({ type: 'host/command', command: 'newSession' });
     });
+  }
+
+  async openSession(sessionId: string): Promise<void> {
+    await this.reveal();
+    this.whenReady(() => {
+      this.bridge?.post({
+        type: 'host/command',
+        command: 'openSession',
+        sessionId,
+      });
+    });
+  }
+
+  async usePromptTemplate(template: PromptTemplate): Promise<void> {
+    await this.reveal();
+    this.whenReady(() => {
+      this.bridge?.post({ type: 'host/usePromptTemplate', template });
+    });
+  }
+
+  notifyPromptsChanged(): void {
+    this.bridge?.post({ type: 'host/promptsChanged' });
   }
 
   async attachSelection(selection: EditorSelectionPayload): Promise<void> {

@@ -204,16 +204,19 @@
     </header>
   } @else if (showCompactSidebarBar()) {
     <header class="vscode-bar">
-      <button
-        type="button"
-        class="vscode-bar-btn"
-        [class.active]="sidebarOpen()"
-        title="Sessions"
-        (click)="toggleSidebar()"
-      >
-        <span aria-hidden="true">☰</span>
-        <span class="vscode-bar-count">{{ sessions().length }}</span>
-      </button>
+      @if (showVsCodeSessionDrawer()) {
+        <button
+          type="button"
+          class="vscode-bar-btn"
+          [class.active]="sidebarOpen()"
+          title="Sessions"
+          aria-label="Toggle Sessions drawer"
+          (click)="toggleSidebar()"
+        >
+          <span aria-hidden="true">☰</span>
+          <span class="vscode-bar-count">{{ sessions().length }}</span>
+        </button>
+      }
       <span
         class="vscode-bar-title"
         [title]="activeSession()?.title || 'New chat'"
@@ -344,7 +347,7 @@
       />
     }
 
-    @if (sidebarOpen() && !isEmbeddedTab()) {
+    @if ((showWebChrome() || showVsCodeSessionDrawer()) && sidebarOpen() && !isEmbeddedTab()) {
       @if (useSidebarDrawer()) {
         <button
           type="button"
@@ -359,7 +362,7 @@
         [class.resizing]="resizingSidebar()"
         [style.width.px]="useSidebarDrawer() ? null : sidebarWidth()"
       >
-        @if (useSidebarDrawer() && showWebChrome()) {
+        @if (showWebChrome() && useSidebarDrawer()) {
           <app-activity-rail
             [items]="railItems()"
             [activeId]="activeRailView()"
@@ -368,23 +371,7 @@
           />
         }
         <div class="sidebar-pane-body">
-          @if (useSidebarDrawer() && !showWebChrome()) {
-            <div class="drawer-rail-tabs" role="tablist" aria-label="Sidebar view">
-              @for (item of railItems(); track item.id) {
-                <button
-                  type="button"
-                  role="tab"
-                  class="drawer-rail-tab"
-                  [class.active]="activeRailView() === item.id"
-                  [attr.aria-selected]="activeRailView() === item.id"
-                  (click)="onSelectRailView(item.id)"
-                >
-                  {{ item.label }}
-                </button>
-              }
-            </div>
-          }
-          @if (activeRailView() === 'prompts') {
+          @if (showWebChrome() && activeRailView() === 'prompts') {
             <app-prompt-sidebar
               [activeTemplateId]="activePromptTemplateId()"
               [workspaceCwd]="activeWorkspaceCwd()"
@@ -581,7 +568,7 @@
                 </button>
               }
             </div>
-          } @else if (!showWebChrome() || openTabs().length > 0) {
+          } @else if ((!showWebChrome() && !isPromptTab()) || openTabs().length > 0) {
             <app-chat-composer
               class="floating-composer"
               [engines]="engines()"
