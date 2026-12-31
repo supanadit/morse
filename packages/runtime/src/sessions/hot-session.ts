@@ -54,6 +54,7 @@ export class HotSession {
   readonly events$ = new EventChannel<RuntimeEvent>();
   unsubscribe: () => void = () => {};
   streaming = false;
+  lastEngineEventAt?: number;
   externalStreaming?: boolean;
   externalSource?: ExternalStreamSource;
   lastExternalEventAt?: number;

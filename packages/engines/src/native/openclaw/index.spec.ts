@@ -15,6 +15,7 @@ import {
   parseOpenClawGatewaySessionsOutput,
   parseOpenClawModelsOutput,
   readOpenClawSessionHistory,
+  readOpenClawSessionHistoryFromDb,
   resolveOpenClawStateDir,
   sanitizeOpenClawReplayEvents,
   sanitizeOpenClawSessionTitle,
@@ -990,5 +991,78 @@ describe('OpenClawNative', () => {
       status: 'completed',
       exitCode: 0,
     });
+  });
+
+  it('detects active runs from session_nodes.lifecycleRunId when session_windows.status is null', () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec(`
+      CREATE TABLE session_windows (
+        session_id TEXT,
+        session_key TEXT,
+        status TEXT,
+        model_provider TEXT,
+        model TEXT,
+        updated_at INTEGER
+      );
+      CREATE TABLE session_nodes (
+        session_key TEXT,
+        current_session_id TEXT,
+        entry_json TEXT
+      );
+      CREATE TABLE session_transcript_active_events (
+        session_id TEXT,
+        event_seq INTEGER,
+        active_position INTEGER
+      );
+      CREATE TABLE transcript_events (
+        session_id TEXT,
+        seq INTEGER,
+        event_json TEXT,
+        event_zstd BLOB
+      );
+    `);
+
+    const sessionKey = 'agent:main:acp-bridge:5daab257-eb99-409f-9647-7d028de381d9';
+    db.prepare(
+      'INSERT INTO session_windows VALUES (?, ?, ?, ?, ?, ?)',
+    ).run('internal-1', sessionKey, null, 'llm-eigen', 'deepseek-v4-flash', 1000);
+    db.prepare(
+      'INSERT INTO session_nodes VALUES (?, ?, ?)',
+    ).run(
+      sessionKey,
+      'internal-1',
+      JSON.stringify({
+        activeWriterRunId: '6317cb08-1b92-4d87-a859-9ccd25771e07',
+        lifecycleRunId: '6317cb08-1b92-4d87-a859-9ccd25771e07',
+      }),
+    );
+    db.prepare(
+      'INSERT INTO transcript_events VALUES (?, ?, ?, ?)',
+    ).run(
+      'internal-1',
+      1,
+      JSON.stringify({
+        type: 'message',
+        id: 'm1',
+        message: { role: 'user', content: 'Hello ?', timestamp: 1000 },
+      }),
+      null,
+    );
+
+    const active = readOpenClawSessionHistoryFromDb(db, sessionKey);
+    expect(active?.streaming).toBe(true);
+
+    // Once lifecycleRunId clears, activeWriterRunId alone must NOT keep streaming true.
+    db.prepare(
+      'UPDATE session_nodes SET entry_json = ? WHERE session_key = ?',
+    ).run(
+      JSON.stringify({
+        activeWriterRunId: '6317cb08-1b92-4d87-a859-9ccd25771e07',
+      }),
+      sessionKey,
+    );
+    const settled = readOpenClawSessionHistoryFromDb(db, sessionKey);
+    expect(settled?.streaming).toBe(false);
+    db.close();
   });
 });

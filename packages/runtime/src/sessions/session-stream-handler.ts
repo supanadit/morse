@@ -29,6 +29,7 @@ import { computeActiveSegmentIndex } from './session-projection.js';
 
 export const ACP_EXTERNAL_QUIESCENCE_MS = 2_500;
 export const ACP_EXTERNAL_TOOL_MAX_QUIET_MS = 120_000;
+export const SILENT_ACP_STREAM_QUIET_MS = 10_000;
 
 export interface StreamHandlerDeps {
   enginesService: Pick<EnginesRuntime, 'cacheEngineCommands'>;
@@ -76,6 +77,30 @@ export function isAcpExternalActive(
     return true;
   }
   return hasActiveRunningToolStep(managed) && quietMs < ACP_EXTERNAL_TOOL_MAX_QUIET_MS;
+}
+
+/**
+ * Returns true when an active OpenClaw ACP turn has received no live
+ * content/tool/thought chunks for longer than `quietMs` (for example when
+ * OpenClaw Gateway steers the prompt into an existing background wake run and
+ * stops streaming live events to `openclaw acp`).
+ */
+export function isSilentStreamingTurn(
+  managed: Pick<
+    HotSession,
+    'streaming' | 'record' | 'lastEngineEventAt' | 'turnStartedAtMs'
+  >,
+  nowMs = Date.now(),
+  quietMs = SILENT_ACP_STREAM_QUIET_MS,
+): boolean {
+  if (!managed.streaming || managed.record.engineRef.engine !== 'openclaw') {
+    return false;
+  }
+  const lastAt = managed.lastEngineEventAt ?? managed.turnStartedAtMs;
+  if (lastAt === undefined) {
+    return false;
+  }
+  return nowMs - lastAt >= quietMs;
 }
 
 /**
@@ -371,6 +396,16 @@ export function handleEngineEvent(
       });
     }
     return;
+  }
+
+  if (
+    !isUnsolicited &&
+    (updateKind === 'agent_message_chunk' ||
+      updateKind === 'agent_thought_chunk' ||
+      updateKind === 'tool_call' ||
+      updateKind === 'tool_call_update')
+  ) {
+    managed.lastEngineEventAt = nowMs;
   }
 
   if (updateKind === 'agent_message_chunk') {

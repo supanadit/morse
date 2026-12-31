@@ -32,7 +32,10 @@ import {
 import { decorateSegmentMessages } from './session-handoff.js';
 import { computeActiveSegmentIndex } from './session-projection.js';
 import type { SessionQueueManager } from './session-queue-manager.js';
-import { isAcpExternalActive } from './session-stream-handler.js';
+import {
+  isAcpExternalActive,
+  isSilentStreamingTurn,
+} from './session-stream-handler.js';
 
 export interface ReconcilerDeps {
   enginesService: Pick<
@@ -288,8 +291,9 @@ export async function syncHotSessionFromDisk(
   managed: HotSession,
   options?: SyncHotSessionOptions,
 ): Promise<boolean> {
+  const silentStreaming = managed.streaming && isSilentStreamingTurn(managed);
   if (
-    managed.streaming ||
+    (managed.streaming && !silentStreaming) ||
     managed.diskSyncInFlight ||
     deps.isShuttingDown()
   ) {
@@ -341,6 +345,13 @@ export async function syncHotSessionFromDisk(
       activeIdx,
       managed.record.engineRef.engine,
     );
+    const prevActiveLen = Math.max(
+      0,
+      managed.messages.length - managed.activeSegmentStartIndex,
+    );
+    if (silentStreaming && nextActiveMessages.length < prevActiveLen) {
+      return true;
+    }
     const nextLast = nextActiveMessages.at(-1);
     const diff =
       nextActiveMessages.length > 0
@@ -373,12 +384,17 @@ export async function syncHotSessionFromDisk(
     managed.activeSubagents = nextSubagents;
     managed.backgroundTasks = nextTasks;
 
-    if (nextExternal && !prevExternal) {
+    if (!silentStreaming && nextExternal && !prevExternal) {
       managed.externalStreaming = true;
       managed.externalSource = 'disk';
       deps.emitSessionUpsert(managed);
       deps.emitActivity(managed, deriveExternalActivity(id, nextLast));
-    } else if (nextExternal && prevExternal && options?.allowDuringAcpSettle) {
+    } else if (
+      !silentStreaming &&
+      nextExternal &&
+      prevExternal &&
+      options?.allowDuringAcpSettle
+    ) {
       managed.externalSource = 'disk';
     }
 
@@ -408,7 +424,7 @@ export async function syncHotSessionFromDisk(
         });
       }
       deps.emitUsage(managed);
-      if (nextExternal) {
+      if (nextExternal || silentStreaming) {
         deps.emitActivity(managed, deriveExternalActivity(id, nextLast));
       }
       deps.emitSessionUpsert(managed);
@@ -417,6 +433,7 @@ export async function syncHotSessionFromDisk(
       // observed as streaming=true), emit turn/done only when real assistant
       // output arrived — never for silent system/delivery-mirror notices.
       if (
+        !silentStreaming &&
         !prevExternal &&
         !nextExternal &&
         diff.kind === 'append' &&
@@ -444,7 +461,7 @@ export async function syncHotSessionFromDisk(
       }
     }
 
-    if (!nextExternal && prevExternal) {
+    if (!silentStreaming && !nextExternal && prevExternal) {
       managed.externalStreaming = false;
       managed.externalSource = undefined;
       managed.lastExternalEventAt = undefined;

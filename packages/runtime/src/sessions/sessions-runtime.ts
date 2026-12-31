@@ -105,6 +105,7 @@ import {
   handleEngineEvent as handleSessionEngineEvent,
   handleEngineInteraction as handleSessionEngineInteraction,
   hasActiveRunningToolStep,
+  isSilentStreamingTurn,
   type StreamHandlerDeps,
 } from './session-stream-handler.js';
 import {
@@ -643,6 +644,7 @@ export class SessionsRuntime {
     managed.activeAssistantMessageId = undefined;
     managed.activeUserMessageId = undefined;
     managed.streaming = true;
+    managed.lastEngineEventAt = undefined;
     const myTurn = (managed.turnSeq ?? 0) + 1;
     managed.turnSeq = myTurn;
     managed.turnStartedAtMs = nowMs;
@@ -781,6 +783,7 @@ export class SessionsRuntime {
     const pendingAssistantId = managed.activeAssistantMessageId;
     managed.activeAssistantMessageId = undefined;
     managed.streaming = false;
+    managed.lastEngineEventAt = undefined;
     this.recordTurnSpeed(managed);
     this.finalizeSteps(managed, 'completed');
     managed.record.updatedAt = Date.now();
@@ -944,6 +947,7 @@ export class SessionsRuntime {
     this.clearExternalSettleTimer(managed);
     managed.turnSeq = (managed.turnSeq ?? 0) + 1;
     managed.streaming = false;
+    managed.lastEngineEventAt = undefined;
     managed.externalStreaming = false;
     managed.externalSource = undefined;
     managed.lastExternalEventAt = undefined;
@@ -1321,7 +1325,10 @@ export class SessionsRuntime {
     managed.diskWatchRefCount = (managed.diskWatchRefCount ?? 0) + 1;
     if (!managed.diskWatchTimer) {
       managed.diskWatchTimer = setInterval(() => {
-        if (!managed.streaming && !this.shuttingDown) {
+        if (
+          (!managed.streaming || isSilentStreamingTurn(managed)) &&
+          !this.shuttingDown
+        ) {
           void this.syncHotSessionFromDisk(managed);
         }
       }, 1500);
@@ -1604,7 +1611,7 @@ export class SessionsRuntime {
       const nowMs = Date.now();
       for (const managed of this.sessions.values()) {
         if (
-          managed.streaming ||
+          (managed.streaming && !isSilentStreamingTurn(managed)) ||
           managed.diskWatchTimer ||
           managed.diskSyncInFlight
         ) {
@@ -1614,6 +1621,7 @@ export class SessionsRuntime {
           nowMs - managed.record.updatedAt <
           SessionsRuntime.BACKGROUND_RECENT_WINDOW_MS;
         if (
+          managed.streaming ||
           managed.externalStreaming ||
           managed.backgroundActive ||
           recentlyActive
@@ -1780,6 +1788,7 @@ export class SessionsRuntime {
     const id = managed.record.id;
     managed.activeAssistantMessageId = undefined;
     managed.streaming = false;
+    managed.lastEngineEventAt = undefined;
     if (shouldFinalizeSteps) {
       this.finalizeSteps(managed, 'failed');
     }

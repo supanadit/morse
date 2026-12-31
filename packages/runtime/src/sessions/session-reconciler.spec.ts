@@ -499,4 +499,109 @@ describe('session-reconciler', () => {
       completedAt: '2026-12-29T00:00:00.000Z',
     });
   });
+
+  it('syncs disk progress during a silent OpenClaw streaming turn without ending the turn', async () => {
+    const managed = makeManaged(
+      makeRecord({
+        engineRef: { engine: 'openclaw', sessionId: '5daab257' },
+      }),
+    );
+    managed.streaming = true;
+    managed.turnStartedAtMs = Date.now() - 20_000;
+    managed.appendMessage({
+      id: 'u1',
+      role: 'user',
+      text: 'Hello ?',
+      createdAt: '2026-12-31T09:33:51.000Z',
+    });
+
+    const emitted: Array<{ type: string }> = [];
+    managed.events$.subscribe((ev) => emitted.push({ type: ev.type }));
+    const globalEvents$ = new EventChannel<RuntimeEvent>();
+    const globalEmitted: Array<{ type: string }> = [];
+    globalEvents$.subscribe((ev) => globalEmitted.push({ type: ev.type }));
+    const emitActivity = vi.fn();
+
+    await syncHotSessionFromDisk(
+      {
+        enginesService: {
+          readSessionHistory: vi.fn().mockResolvedValue({
+            streaming: true,
+            messages: [
+              {
+                id: 'u1',
+                role: 'user',
+                text: 'Hello ?',
+                createdAt: '2026-12-31T09:33:51.000Z',
+              },
+              {
+                id: 'a1',
+                role: 'assistant',
+                text: 'Still here — the health check is mid-flight.',
+                createdAt: '2026-12-31T09:33:54.000Z',
+              },
+            ],
+          }),
+        },
+        attachments: { hydrate: vi.fn().mockResolvedValue(undefined) },
+        store: { write: vi.fn().mockResolvedValue(undefined) },
+        queueManager: { peekRaw: vi.fn(), drain: vi.fn() },
+        globalEvents$,
+        isShuttingDown: () => false,
+        syncRecordMessageCounts: vi.fn(),
+        emitActivity,
+        emitUsage: vi.fn(),
+        emitSessionUpsert: vi.fn(),
+      },
+      managed,
+    );
+
+    expect(managed.messages).toHaveLength(2);
+    expect(managed.messages[1]?.text).toContain('Still here');
+    expect(managed.streaming).toBe(true);
+    expect(managed.externalStreaming).toBeFalsy();
+    expect(emitted.map((e) => e.type)).toEqual(['session/message']);
+    expect(globalEmitted).toEqual([]);
+    expect(emitActivity).toHaveBeenCalled();
+  });
+
+  it('skips silent OpenClaw disk sync if disk snapshot is behind the optimistic user message', async () => {
+    const managed = makeManaged(
+      makeRecord({
+        engineRef: { engine: 'openclaw', sessionId: '5daab257' },
+      }),
+    );
+    managed.streaming = true;
+    managed.turnStartedAtMs = Date.now() - 20_000;
+    managed.appendMessage({
+      id: 'u1',
+      role: 'user',
+      text: 'Hello ?',
+      createdAt: '2026-12-31T09:33:51.000Z',
+    });
+
+    await syncHotSessionFromDisk(
+      {
+        enginesService: {
+          readSessionHistory: vi.fn().mockResolvedValue({
+            streaming: true,
+            messages: [],
+          }),
+        },
+        attachments: { hydrate: vi.fn().mockResolvedValue(undefined) },
+        store: { write: vi.fn().mockResolvedValue(undefined) },
+        queueManager: { peekRaw: vi.fn(), drain: vi.fn() },
+        globalEvents$: new EventChannel<RuntimeEvent>(),
+        isShuttingDown: () => false,
+        syncRecordMessageCounts: vi.fn(),
+        emitActivity: vi.fn(),
+        emitUsage: vi.fn(),
+        emitSessionUpsert: vi.fn(),
+      },
+      managed,
+    );
+
+    expect(managed.messages).toHaveLength(1);
+    expect(managed.messages[0]?.text).toBe('Hello ?');
+  });
 });

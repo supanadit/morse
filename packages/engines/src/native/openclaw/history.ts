@@ -1041,8 +1041,39 @@ export function readOpenClawSessionHistoryFromDb(
     dbPath,
   );
 
+  let hasLifecycleRun = false;
+  if (window.status !== 'running') {
+    const nodeCols = dbPath
+      ? getOpenClawColumnNames(db, dbPath, 'session_nodes')
+      : readColumnNames(db, 'session_nodes');
+    if (
+      nodeCols.has('session_key') &&
+      nodeCols.has('current_session_id') &&
+      nodeCols.has('entry_json')
+    ) {
+      const node = db
+        .prepare(
+          `SELECT entry_json
+           FROM session_nodes
+           WHERE session_key = ? AND current_session_id = ?
+           LIMIT 1`,
+        )
+        .get(window.session_key, window.session_id) as
+        | { entry_json: string | null }
+        | undefined;
+      if (node?.entry_json) {
+        try {
+          const parsed = asObject(JSON.parse(node.entry_json));
+          hasLifecycleRun = Boolean(asString(parsed?.['lifecycleRunId']));
+        } catch {
+          // Ignore malformed entry_json.
+        }
+      }
+    }
+  }
+
   return buildOpenClawSessionHistoryFromEvents(events, {
-    streaming: window.status === 'running',
+    streaming: window.status === 'running' || hasLifecycleRun,
     ...(window.model_provider
       ? { modelProvider: window.model_provider }
       : {}),

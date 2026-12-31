@@ -8,6 +8,8 @@ import {
   findHotSessionByEngineSessionId,
   handleEngineEvent,
   isAcpExternalActive,
+  isSilentStreamingTurn,
+  SILENT_ACP_STREAM_QUIET_MS,
 } from './session-stream-handler.js';
 
 function makeSession(id: string, streaming = false): HotSession {
@@ -246,5 +248,39 @@ describe('session-stream-handler', () => {
     });
     expect(scheduleExternalSettle).toHaveBeenCalledTimes(1);
     expect(emitted.map((e) => e.type)).toEqual(['session/message']);
+  });
+
+  it('detects silent OpenClaw streaming turns and resets on live chunks', () => {
+    const managed = makeSession('oc', true);
+    managed.record.engineRef.engine = 'openclaw';
+    managed.turnStartedAtMs = 1_000;
+
+    expect(isSilentStreamingTurn(managed, 1_000 + SILENT_ACP_STREAM_QUIET_MS - 1)).toBe(false);
+    expect(isSilentStreamingTurn(managed, 1_000 + SILENT_ACP_STREAM_QUIET_MS)).toBe(true);
+
+    // Non-OpenClaw engines do not trigger silent disk fallback.
+    const codex = makeSession('cx', true);
+    codex.turnStartedAtMs = 1_000;
+    expect(isSilentStreamingTurn(codex, 1_000 + SILENT_ACP_STREAM_QUIET_MS * 2)).toBe(false);
+
+    // Receiving a live chunk updates lastEngineEventAt and clears silence.
+    handleEngineEvent(
+      {
+        enginesService: {},
+        emitActivity: vi.fn(),
+        emitUsage: vi.fn(),
+      },
+      managed,
+      {
+        type: 'session/update',
+        sessionId: 'eng-oc',
+        payload: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'Working...' },
+        },
+      },
+    );
+    expect(managed.lastEngineEventAt).toBeDefined();
+    expect(isSilentStreamingTurn(managed, managed.lastEngineEventAt! + 1_000)).toBe(false);
   });
 });
