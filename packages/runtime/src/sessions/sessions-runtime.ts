@@ -131,6 +131,8 @@ import {
   type SegmentDeps,
 } from './session-segments.js';
 import { resolvePromptMentions } from '../workspace/workspace-mentions.js';
+import { WorkspaceChangeDetector } from '../workspace/workspace-change-detector.js';
+import { clearWorkspaceFilesCache } from '../workspace/workspace-files.js';
 
 export interface SessionsRuntimeOptions {
   store?: SessionStore;
@@ -171,6 +173,7 @@ export class SessionsRuntime {
   private readonly attachingLive = new Map<string, Promise<EngineSession>>();
   private readonly globalEvents$ = new EventChannel<RuntimeEvent>();
   private readonly toolEvents$ = new EventChannel<ToolTraceEvent>();
+  private readonly workspaceChanges: WorkspaceChangeDetector;
   private readonly attachments: SessionAttachmentStore;
   private readonly queueManager: SessionQueueManager;
   private shuttingDown = false;
@@ -192,10 +195,22 @@ export class SessionsRuntime {
   ) {
     this.logger = options?.logger ?? defaultRuntimeLogger;
     this.defaultCwd = options?.defaultCwd ?? (() => process.cwd());
-    // Built-in tool-trace interceptor: refresh live background tasks/subagents
-    // immediately whenever an engine starts or updates a tool call.
-    this.toolEvents$.subscribe(({ session }) => {
-      void this.syncHotSessionBackgroundTasks(session);
+    // Built-in tool-trace interceptors: refresh live background tasks/subagents
+    // and emit coalesced workspace change signals on file/git mutations.
+    this.workspaceChanges = new WorkspaceChangeDetector({
+      onChange: (change) => {
+        if (change.scopes.includes('fs')) {
+          clearWorkspaceFilesCache(change.cwd);
+        }
+        this.globalEvents$.next({
+          type: 'workspace/changed',
+          data: change,
+        });
+      },
+    });
+    this.toolEvents$.subscribe((event) => {
+      void this.syncHotSessionBackgroundTasks(event.session);
+      this.workspaceChanges.observe(event);
     });
     const store = options?.store;
     const queuesFile =
@@ -1349,6 +1364,7 @@ export class SessionsRuntime {
         managed.diskWatchTimer = undefined;
       }
     }
+    this.workspaceChanges.dispose();
     this.toolEvents$.complete();
     this.globalEvents$.complete();
     await Promise.all(

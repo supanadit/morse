@@ -98,6 +98,7 @@ import {
   type LeftRailView,
 } from '@core/layout/workbench-layout.service';
 import { WorkbenchUiStateService } from '@core/state/workbench-ui-state.service';
+import { WorkspaceChangesService } from '@features/workspace/services/workspace-changes.service';
 import {
   MESSAGE_PAGE_SIZE,
   PENDING_SESSION_PREFIX,
@@ -210,6 +211,7 @@ export class App implements OnInit, OnDestroy {
   protected readonly notifications = inject(NotificationService);
   protected readonly codeBlockModal = inject(CodeBlockModalService);
   protected readonly workspaceTabs = inject(WorkspaceTabsService);
+  private readonly workspaceChanges = inject(WorkspaceChangesService);
   protected readonly codePins = inject(CodePinsService);
   protected readonly gitPanel = inject(GitPanelService);
   protected readonly layout = inject(WorkbenchLayoutService);
@@ -981,8 +983,13 @@ export class App implements OnInit, OnDestroy {
       this.sessionStream.start({
         getActiveSessionId: () => this.activeRealSessionId(),
         isStreaming: () => this.streaming(),
-        onGlobalEvent: (event) =>
-          this.sessionStore.handleGlobalSessionEvent(event),
+        onGlobalEvent: (event) => {
+          if (event.type === 'workspace/changed') {
+            this.workspaceChanges.notify(event.change);
+            return;
+          }
+          this.sessionStore.handleGlobalSessionEvent(event);
+        },
         onGlobalReconnect: () => {
           void this.sessionStore.loadSessions();
           if (this.showWebChrome()) {

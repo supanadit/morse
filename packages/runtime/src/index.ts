@@ -97,6 +97,15 @@ export {
   searchWorkspaceText,
 } from './workspace/workspace-search.js';
 export {
+  WorkspaceChangeDetector,
+  type WorkspaceChangeDetectorOptions,
+} from './workspace/workspace-change-detector.js';
+export {
+  classifyToolWorkspaceMutation,
+  type ClassifiedWorkspaceMutation,
+} from './workspace/workspace-tool-classifier.js';
+export type { ToolTraceEvent } from './sessions/session-stream-handler.js';
+export {
   addGitWorktree,
   checkoutGitBranch,
   commitGit,

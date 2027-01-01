@@ -92,3 +92,18 @@ export interface WorkspaceSearchResponse {
   /** True when stopped early because `maxMatches` was reached. */
   truncated: boolean;
 }
+
+export type WorkspaceChangeScope = 'fs' | 'git-status' | 'git-history';
+
+export interface WorkspaceChangedEvent {
+  /** Canonical workspace root `cwd` (matches session `cwd`). */
+  cwd: string;
+  /** Affected UI domains for this coalesced batch. */
+  scopes: WorkspaceChangeScope[];
+  /** Relative POSIX parent directories touched (omitted when broad/unknown). */
+  dirs?: string[];
+  /** Relative POSIX file paths touched (capped, omitted when broad/unknown). */
+  paths?: string[];
+  /** Origin session that triggered the change, when known. */
+  sessionId?: string;
+}

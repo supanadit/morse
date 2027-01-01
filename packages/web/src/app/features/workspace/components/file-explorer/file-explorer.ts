@@ -13,6 +13,10 @@ import type { WorkspaceDirItem } from '@morse/protocol';
 import { WorkspaceApiService } from '@core/api/workspace-api.service';
 import { WorkspaceTabsService } from '@features/workspace/services/workspace-tabs.service';
 import {
+  WorkspaceChangesService,
+  workspaceChangeMatches,
+} from '@features/workspace/services/workspace-changes.service';
+import {
   fileBaseName,
   fileDirName,
   fileIconKind,
@@ -68,6 +72,7 @@ export class FileExplorer {
 
   private readonly api = inject(WorkspaceApiService);
   private readonly workspaceTabs = inject(WorkspaceTabsService);
+  private readonly workspaceChanges = inject(WorkspaceChangesService);
 
   protected readonly searchQuery = signal('');
   protected readonly changesOnly = signal(false);
@@ -161,6 +166,26 @@ export class FileExplorer {
     effect(() => {
       const cwd = this.cwd();
       untracked(() => this.resetForCwd(cwd));
+    });
+    effect(() => {
+      const seq = this.workspaceChanges.seq();
+      if (seq === 0) return;
+      const event = this.workspaceChanges.latest();
+      if (!event) return;
+      untracked(() => {
+        const cwd = this.cwd();
+        if (!cwd || !workspaceChangeMatches(event, cwd, 'fs')) return;
+        const expanded = this.expandedDirs();
+        const dirsToReload = event.dirs?.length
+          ? event.dirs.filter((dir) => dir === '' || expanded.has(dir))
+          : ['', ...expanded];
+        for (const dir of dirsToReload) {
+          void this.loadDir(cwd, dir, dir === '');
+        }
+        if (this.showingFlatList()) {
+          void this.workspaceTabs.refreshFilesIndex(cwd);
+        }
+      });
     });
   }
 

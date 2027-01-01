@@ -146,10 +146,28 @@ export class CodexAppServerSession extends BaseEngineSession {
       if (method === 'item/started') {
         const title =
           asString(item['command']) ?? asString(item['tool']) ?? itemType;
+        const kind =
+          itemType === 'fileChange'
+            ? 'edit'
+            : itemType === 'commandExecution'
+              ? 'execute'
+              : undefined;
+        const rawInput =
+          itemType === 'fileChange'
+            ? Array.isArray(item['changes'])
+              ? { changes: item['changes'] }
+              : undefined
+            : itemType === 'commandExecution'
+              ? asString(item['command'])
+                ? { command: asString(item['command']) }
+                : undefined
+              : undefined;
         this.dispatchUpdate({
           sessionUpdate: 'tool_call',
           toolCallId,
           title,
+          ...(kind ? { kind } : {}),
+          ...(rawInput !== undefined ? { rawInput } : {}),
           status: 'in_progress',
         });
       } else {

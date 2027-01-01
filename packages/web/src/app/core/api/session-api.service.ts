@@ -32,6 +32,7 @@ import type {
   StopBackgroundTaskResponse,
   SwitchEngineRequest,
   SwitchEngineResponse,
+  WorkspaceChangedEvent,
 } from '@morse/protocol';
 import { HostDialogService } from '@core/host/host-dialog.service';
 import { HostTransportService, safeParseSse } from '@core/host/host-transport.service';
@@ -59,7 +60,8 @@ export type GlobalSessionEvent =
   | { type: 'interaction/requested'; interaction: PendingInteraction }
   | { type: 'interaction/resolved'; sessionId: string; interactionId: string }
   | { type: 'turn/done'; sessionId: string }
-  | { type: 'turn/error'; sessionId: string; message: string };
+  | { type: 'turn/error'; sessionId: string; message: string }
+  | { type: 'workspace/changed'; change: WorkspaceChangedEvent };
 
 @Injectable({ providedIn: 'root' })
 export class SessionApiService {
@@ -456,6 +458,13 @@ export class SessionApiService {
               }
               break;
             }
+            case 'workspace/changed': {
+              const change = raw.data as WorkspaceChangedEvent | undefined;
+              if (change?.cwd && Array.isArray(change.scopes)) {
+                onEvent({ type: 'workspace/changed', change });
+              }
+              break;
+            }
           }
         },
       });
@@ -530,6 +539,13 @@ export class SessionApiService {
           sessionId: data.sessionId,
           message: data.message ?? 'Prompt failed',
         });
+      }
+    });
+
+    source.addEventListener('workspace/changed', (ev) => {
+      const change = safeParseSse<WorkspaceChangedEvent>(ev);
+      if (change?.cwd && Array.isArray(change.scopes)) {
+        onEvent({ type: 'workspace/changed', change });
       }
     });
 

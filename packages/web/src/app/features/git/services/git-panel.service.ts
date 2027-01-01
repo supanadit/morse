@@ -1,4 +1,4 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import type { GitBranches, GitStatus, GitSync } from '@morse/protocol';
 import { extractApiErrorMessage } from '@core/utils/api-error';
 import {
@@ -10,6 +10,10 @@ import { GitLogService } from './git-log.service';
 import { GitReposService } from './git-repos.service';
 import { WorkspaceApiService } from '@core/api/workspace-api.service';
 import { WorkspaceTabsService } from '@features/workspace/services/workspace-tabs.service';
+import {
+  WorkspaceChangesService,
+  workspaceChangeMatches,
+} from '@features/workspace/services/workspace-changes.service';
 
 const EMPTY_BRANCHES: GitBranches = {
   isRepo: false,
@@ -34,6 +38,7 @@ export class GitPanelService {
   private readonly workspaceTabs = inject(WorkspaceTabsService);
   private readonly gitLog = inject(GitLogService);
   private readonly gitRepos = inject(GitReposService);
+  private readonly workspaceChanges = inject(WorkspaceChangesService);
 
   readonly cwd = signal<string | undefined>(undefined);
   readonly status = signal<GitStatus | undefined>(undefined);
@@ -53,6 +58,23 @@ export class GitPanelService {
 
   private readonly draftMessages = signal<ReadonlyMap<string, string>>(new Map());
   private loadSeq = 0;
+  private quietInFlight = false;
+  private quietDirty = false;
+  private quietIncludeMeta = false;
+
+  constructor() {
+    effect(() => {
+      const seq = this.workspaceChanges.seq();
+      if (seq === 0) return;
+      const event = this.workspaceChanges.latest();
+      if (!event) return;
+      untracked(() => {
+        if (workspaceChangeMatches(event, this.cwd(), 'git-status')) {
+          void this.refreshQuiet(event.scopes.includes('git-history'));
+        }
+      });
+    });
+  }
 
   readonly isRepo = computed(() => this.status()?.isRepo === true);
 
@@ -187,6 +209,64 @@ export class GitPanelService {
       if (seq === this.loadSeq) {
         this.loading.set(false);
       }
+    }
+  }
+
+  /**
+   * Quietly refresh working-tree status (and sync/branches when git history
+   * changed) without flashing the loading spinner. Coalesces overlapping calls.
+   */
+  async refreshQuiet(includeMeta = false): Promise<void> {
+    const dir = this.cwd();
+    if (!dir) return;
+    if (this.quietInFlight) {
+      this.quietDirty = true;
+      this.quietIncludeMeta = this.quietIncludeMeta || includeMeta;
+      return;
+    }
+    this.quietInFlight = true;
+    let nextMeta = includeMeta;
+    try {
+      do {
+        this.quietDirty = false;
+        const withMeta = nextMeta;
+        this.quietIncludeMeta = false;
+        const currentDir = this.cwd();
+        if (!currentDir) return;
+        const seq = this.loadSeq;
+        if (withMeta) {
+          const [status, sync, branches] = await Promise.all([
+            this.api.gitStatus(currentDir),
+            this.api.gitSync(currentDir),
+            this.api.gitBranches(currentDir),
+          ]);
+          if (seq !== this.loadSeq || this.cwd() !== currentDir) return;
+          this.status.set(status);
+          this.sync.set(sync);
+          this.branches.set(branches);
+          this.workspaceTabs.setGitStatus(currentDir, status);
+          this.gitRepos.updateRepoMeta(currentDir, {
+            branch: status.branch ?? branches.current,
+            changedCount: status.files.length,
+          });
+          this.loaded.set(true);
+        } else {
+          const status = await this.api.gitStatus(currentDir);
+          if (seq !== this.loadSeq || this.cwd() !== currentDir) return;
+          this.status.set(status);
+          this.workspaceTabs.setGitStatus(currentDir, status);
+          this.gitRepos.updateRepoMeta(currentDir, {
+            branch: status.branch ?? this.branches().current,
+            changedCount: status.files.length,
+          });
+          this.loaded.set(true);
+        }
+        nextMeta = this.quietIncludeMeta;
+      } while (this.quietDirty);
+    } catch {
+      // Quiet background refresh keeps existing view on transient errors.
+    } finally {
+      this.quietInFlight = false;
     }
   }
 

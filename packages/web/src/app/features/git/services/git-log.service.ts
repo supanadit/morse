@@ -1,6 +1,10 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import type { GitBranches, GitCommit, GitFileStatus } from '@morse/protocol';
 import { WorkspaceApiService } from '@core/api/workspace-api.service';
+import {
+  WorkspaceChangesService,
+  workspaceChangeMatches,
+} from '@features/workspace/services/workspace-changes.service';
 
 export interface CommitFilesState {
   readonly loading: boolean;
@@ -20,6 +24,7 @@ const EMPTY_FILES: CommitFilesState = { loading: false, files: [] };
 @Injectable({ providedIn: 'root' })
 export class GitLogService {
   private readonly api = inject(WorkspaceApiService);
+  private readonly workspaceChanges = inject(WorkspaceChangesService);
 
   private readonly cwdState = signal<string | undefined>(undefined);
   private readonly isRepoState = signal(true);
@@ -37,6 +42,22 @@ export class GitLogService {
   >(new Map());
 
   private loadSeq = 0;
+  private quietInFlight = false;
+  private quietDirty = false;
+
+  constructor() {
+    effect(() => {
+      const seq = this.workspaceChanges.seq();
+      if (seq === 0) return;
+      const event = this.workspaceChanges.latest();
+      if (!event) return;
+      untracked(() => {
+        if (workspaceChangeMatches(event, this.cwdState(), 'git-history')) {
+          void this.refreshQuiet();
+        }
+      });
+    });
+  }
 
   readonly cwd = this.cwdState.asReadonly();
   readonly isRepo = this.isRepoState.asReadonly();
@@ -133,6 +154,58 @@ export class GitLogService {
       if (seq === this.loadSeq) {
         this.loadingState.set(false);
       }
+    }
+  }
+
+  /**
+   * Quietly reload the first page of commits and branches when git history
+   * changes underneath, preserving selection and skipping the spinner.
+   */
+  async refreshQuiet(): Promise<void> {
+    if (!this.cwdState()) return;
+    if (this.quietInFlight) {
+      this.quietDirty = true;
+      return;
+    }
+    this.quietInFlight = true;
+    try {
+      do {
+        this.quietDirty = false;
+        const cwd = this.cwdState();
+        if (!cwd) return;
+        const seq = this.loadSeq;
+        const ref = this.activeRefState();
+        const [log, branches] = await Promise.all([
+          this.api.gitLog(cwd, {
+            ref: ref === 'HEAD' ? undefined : ref,
+            max: PAGE_SIZE,
+            skip: 0,
+          }),
+          this.api.gitBranches(cwd),
+        ]);
+        if (seq !== this.loadSeq || this.cwdState() !== cwd) return;
+        this.isRepoState.set(log.isRepo);
+        this.branchState.set(log.branch ?? branches.current);
+        this.branchesState.set(branches);
+        this.commitsState.set(log.commits);
+        this.hasMoreState.set(Boolean(log.hasMore));
+        this.commitFilesCache.set(new Map());
+
+        const prevSelected = this.selectedHashState();
+        if (prevSelected && log.commits.some((c) => c.hash === prevSelected)) {
+          void this.loadCommitFiles(prevSelected);
+        } else if (log.commits.length > 0) {
+          const first = log.commits[0]!.hash;
+          this.selectedHashState.set(first);
+          void this.loadCommitFiles(first);
+        } else {
+          this.selectedHashState.set(null);
+        }
+      } while (this.quietDirty);
+    } catch {
+      // Quiet background refresh keeps existing view on transient errors.
+    } finally {
+      this.quietInFlight = false;
     }
   }
 
