@@ -5,6 +5,7 @@ import { REPO_SCAN_SKIP_DIRS } from './workspace-common.js';
 import {
   ensureWorkspaceRoot,
   gitText,
+  parsePorcelainStatus,
   resolveWithin,
   toPosixPath,
 } from './workspace-files.js';
@@ -45,14 +46,12 @@ export async function getGitRepos(cwd: string): Promise<GitRepos> {
     const [branchRaw, statusRaw] = await Promise.all([
       gitText(['rev-parse', '--abbrev-ref', 'HEAD'], entry.root),
       gitText(
-        ['status', '--porcelain=v1', '-uall', '--ignore-submodules=dirty'],
+        ['status', '--porcelain=v1', '-z', '-uall', '--ignore-submodules=dirty'],
         entry.root,
       ),
     ]);
     const branch = branchRaw?.trim() || undefined;
-    const changedCount = statusRaw
-      ? statusRaw.split('\n').filter((line) => line.length >= 3).length
-      : 0;
+    const changedCount = statusRaw ? parsePorcelainStatus(statusRaw).length : 0;
     return { branch, changedCount };
   });
 

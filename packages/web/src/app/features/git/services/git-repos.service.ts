@@ -1,21 +1,21 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import type { GitRepoInfo } from '@morse/protocol';
-import { WorkspaceApiService } from '@core/api/workspace-api.service';
+import { WorkspaceIndexService } from '@features/workspace/services/workspace-index.service';
 
 /**
- * Discovers and coordinates Git repositories within the active session's
+ * Coordinates the active Git repository selection within the active session's
  * workspace directory — including multi-repo parent folders (like `erp-system/`
  * holding dozens of sibling checkouts).
  *
  * Shared by the right Git sidebar and bottom Git Log panel so switching the
- * active repository keeps both views in lockstep.
+ * active repository keeps both views in lockstep. Repository discovery itself
+ * is owned by `WorkspaceIndexService`.
  */
 @Injectable({ providedIn: 'root' })
 export class GitReposService {
-  private readonly api = inject(WorkspaceApiService);
+  private readonly workspaceIndex = inject(WorkspaceIndexService);
 
   private readonly workspaceCwdState = signal<string | undefined>(undefined);
-  private readonly reposState = signal<readonly GitRepoInfo[]>([]);
   private readonly selectedRootState = signal<string | undefined>(undefined);
   private readonly loadingState = signal(false);
 
@@ -23,13 +23,15 @@ export class GitReposService {
   private scanSeq = 0;
 
   readonly workspaceCwd = this.workspaceCwdState.asReadonly();
-  readonly repos = this.reposState.asReadonly();
+  readonly repos = computed<readonly GitRepoInfo[]>(() =>
+    this.workspaceIndex.reposFor(this.workspaceCwdState()),
+  );
   readonly loading = this.loadingState.asReadonly();
 
-  readonly isMultiRepo = computed(() => this.reposState().length > 1);
+  readonly isMultiRepo = computed(() => this.repos().length > 1);
 
   readonly activeRepo = computed<GitRepoInfo | undefined>(() => {
-    const list = this.reposState();
+    const list = this.repos();
     if (list.length === 0) return undefined;
     const chosen = this.selectedRootState();
     return list.find((r) => r.root === chosen) ?? list[0];
@@ -46,12 +48,12 @@ export class GitReposService {
 
   /** Sum of uncommitted changes across every discovered repository. */
   readonly totalChangedCount = computed(() =>
-    this.reposState().reduce((sum, repo) => sum + (repo.changedCount ?? 0), 0),
+    this.repos().reduce((sum, repo) => sum + (repo.changedCount ?? 0), 0),
   );
 
   /** Repositories sorted with dirty repos first, then alphabetically by path/name. */
   readonly sortedRepos = computed<readonly GitRepoInfo[]>(() => {
-    const list = this.reposState();
+    const list = this.repos();
     return [...list].sort((a, b) => {
       if (a.current !== b.current) return a.current ? -1 : 1;
       const aDirty = (a.changedCount ?? 0) > 0;
@@ -70,7 +72,6 @@ export class GitReposService {
     this.workspaceCwdState.set(cwd);
     this.scannedWorkspaceCwd = cwd;
     if (!cwd) {
-      this.reposState.set([]);
       this.selectedRootState.set(undefined);
       return;
     }
@@ -83,15 +84,9 @@ export class GitReposService {
     const seq = ++this.scanSeq;
     this.loadingState.set(true);
     try {
-      const res = await this.api.gitRepos(cwd);
+      const list = await this.workspaceIndex.refreshGitRepos(cwd);
       if (seq !== this.scanSeq) return;
-      const list = res.repos ?? [];
-      this.reposState.set(list);
       this.pickBestSelection(cwd, list);
-    } catch {
-      if (seq !== this.scanSeq) return;
-      this.reposState.set([]);
-      this.selectedRootState.set(undefined);
     } finally {
       if (seq === this.scanSeq) {
         this.loadingState.set(false);
@@ -100,7 +95,7 @@ export class GitReposService {
   }
 
   selectRepo(root: string): void {
-    const match = this.reposState().find((r) => r.root === root);
+    const match = this.repos().find((r) => r.root === root);
     if (!match) return;
     this.selectedRootState.set(match.root);
     const ws = this.workspaceCwdState();
@@ -114,24 +109,7 @@ export class GitReposService {
     root: string,
     patch: { branch?: string; changedCount?: number },
   ): void {
-    this.reposState.update((list) => {
-      let changed = false;
-      const next = list.map((repo) => {
-        if (repo.root !== root) return repo;
-        const nextBranch = patch.branch ?? repo.branch;
-        const nextCount = patch.changedCount ?? repo.changedCount;
-        if (nextBranch === repo.branch && nextCount === repo.changedCount) {
-          return repo;
-        }
-        changed = true;
-        return {
-          ...repo,
-          ...(nextBranch !== undefined ? { branch: nextBranch } : {}),
-          ...(nextCount !== undefined ? { changedCount: nextCount } : {}),
-        };
-      });
-      return changed ? next : list;
-    });
+    this.workspaceIndex.updateGitRepoMeta(root, patch);
   }
 
   private pickBestSelection(

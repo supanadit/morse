@@ -174,16 +174,23 @@ export class FileExplorer {
       if (!event) return;
       untracked(() => {
         const cwd = this.cwd();
-        if (!cwd || !workspaceChangeMatches(event, cwd, 'fs')) return;
-        const expanded = this.expandedDirs();
-        const dirsToReload = event.dirs?.length
-          ? event.dirs.filter((dir) => dir === '' || expanded.has(dir))
-          : ['', ...expanded];
-        for (const dir of dirsToReload) {
-          void this.loadDir(cwd, dir, dir === '');
+        if (!cwd) return;
+        if (workspaceChangeMatches(event, cwd, 'fs')) {
+          const expanded = this.expandedDirs();
+          const dirsToReload = event.dirs?.length
+            ? event.dirs.filter((dir) => dir === '' || expanded.has(dir))
+            : ['', ...expanded];
+          for (const dir of dirsToReload) {
+            void this.loadDir(cwd, dir, dir === '');
+          }
+          if (this.showingFlatList()) {
+            void this.workspaceTabs.refreshFilesIndex(cwd);
+          }
         }
-        if (this.showingFlatList()) {
-          void this.workspaceTabs.refreshFilesIndex(cwd);
+        if (workspaceChangeMatches(event, cwd, 'git-status')) {
+          void this.workspaceTabs.refreshWorkspaceGitStatus(cwd, {
+            refreshRepos: true,
+          });
         }
       });
     });
@@ -212,7 +219,9 @@ export class FileExplorer {
     if (!cwd) return;
     this.dirCache.set(new Map());
     void this.loadDir(cwd, '', true);
-    void this.workspaceTabs.refreshGitStatus(cwd);
+    void this.workspaceTabs.refreshWorkspaceGitStatus(cwd, {
+      refreshRepos: true,
+    });
     void this.workspaceTabs.refreshFilesIndex(cwd);
     for (const dir of this.expandedDirs()) {
       void this.loadDir(cwd, dir, false);
@@ -280,7 +289,9 @@ export class FileExplorer {
     const restored = this.readExpanded(cwd);
     this.expandedDirs.set(restored);
     void this.loadDir(cwd, '', true);
-    void this.workspaceTabs.refreshGitStatus(cwd);
+    void this.workspaceTabs.refreshWorkspaceGitStatus(cwd, {
+      ensureRepos: true,
+    });
     void this.workspaceTabs.refreshFilesIndex(cwd);
     for (const dir of restored) {
       void this.loadDir(cwd, dir, false);

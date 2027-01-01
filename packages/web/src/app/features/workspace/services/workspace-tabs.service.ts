@@ -91,12 +91,9 @@ export class WorkspaceTabsService {
       let changed = false;
       const next = new Map(prev);
       for (const [id, tab] of prev) {
-        if (
-          tab.cwd === cwd &&
-          !tab.commitHash &&
-          tab.diff !== undefined &&
-          !dirty.has(tab.path)
-        ) {
+        if (tab.commitHash || tab.diff === undefined) continue;
+        const target = this.workspaceIndex.resolveRepoTarget(tab.cwd, tab.path);
+        if (target.cwd === cwd && !dirty.has(target.path)) {
           next.set(id, { ...tab, diff: undefined, diffError: undefined });
           changed = true;
         }
@@ -112,6 +109,17 @@ export class WorkspaceTabsService {
       this.setGitStatus(cwd, status);
     }
     return status;
+  }
+
+  async refreshWorkspaceGitStatus(
+    cwd: string,
+    options: { ensureRepos?: boolean; refreshRepos?: boolean } = {},
+  ): Promise<void> {
+    if (!cwd) return;
+    await this.workspaceIndex.refreshWorkspaceGitStatus(cwd, {
+      ...options,
+      onStatus: (root, status) => this.setGitStatus(root, status),
+    });
   }
 
   async reloadTabsForCwd(cwd: string): Promise<void> {
@@ -203,7 +211,8 @@ export class WorkspaceTabsService {
     });
 
     void this.loadFile(id);
-    void this.refreshGitStatus(cwd);
+    const target = this.workspaceIndex.resolveRepoTarget(cwd, path);
+    void this.refreshGitStatus(target.cwd);
     if (mode !== 'file') {
       void this.loadDiff(id);
     }
@@ -412,14 +421,15 @@ export class WorkspaceTabsService {
     const tab = this.tabsMap().get(id);
     if (!tab) return;
     this.patchTab(id, { reloadNonce: (tab.reloadNonce ?? 0) + 1 });
+    const target = this.workspaceIndex.resolveRepoTarget(tab.cwd, tab.path);
     const tasks: Promise<unknown>[] = [
       this.loadFile(id),
-      this.refreshGitStatus(tab.cwd),
+      this.refreshGitStatus(target.cwd),
     ];
     if (
       tab.mode !== 'file' ||
       tab.diff !== undefined ||
-      this.statusMapFor(tab.cwd).has(tab.path)
+      this.workspaceIndex.fileChangeKindFor(tab.cwd, tab.path) !== undefined
     ) {
       tasks.push(this.loadDiff(id));
     }
@@ -441,7 +451,15 @@ export class WorkspaceTabsService {
     const tab = this.tabsMap().get(id);
     if (!tab) return;
     this.patchTab(id, { diffLoading: true, diffError: undefined });
-    this.patchTab(id, await loadDiffTabPatch(this.api, tab));
+    const target = this.workspaceIndex.resolveRepoTarget(tab.cwd, tab.path);
+    this.patchTab(
+      id,
+      await loadDiffTabPatch(this.api, {
+        cwd: target.cwd,
+        path: target.path,
+        commitHash: tab.commitHash,
+      }),
+    );
   }
 
   private patchTab(id: string, patch: Partial<FileTabState>): void {

@@ -8,6 +8,7 @@ import {
   type ChangeKind,
 } from '@shared/domain/git-status';
 import { WorkspaceTabsService } from '@features/workspace/services/workspace-tabs.service';
+import { WorkspaceChangesService } from '@features/workspace/services/workspace-changes.service';
 import { FileExplorer } from './file-explorer';
 
 describe('dirStatusByPath', () => {
@@ -147,9 +148,9 @@ describe('FileExplorer', () => {
   });
 
   async function flushMicrotasks(): Promise<void> {
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let i = 0; i < 8; i += 1) {
+      await Promise.resolve();
+    }
   }
 
   it('shows count badge, dominant kind, and tooltip on collapsed directories with changes', async () => {
@@ -265,5 +266,154 @@ describe('FileExplorer', () => {
     fixture.detectChanges();
 
     expect(filterBtn.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('aggregates git changes across multiple nested repositories and reacts to git-status events', async () => {
+    const parent = '/containers';
+    listings = {
+      '': {
+        path: '',
+        entries: [
+          { name: 'container-docs', path: 'container-docs', kind: 'dir' },
+          { name: 'container-examples', path: 'container-examples', kind: 'dir' },
+          { name: 'container-landing', path: 'container-landing', kind: 'dir' },
+          { name: 'AGENTS.md', path: 'AGENTS.md', kind: 'file' },
+        ],
+      },
+      'container-docs': {
+        path: 'container-docs',
+        entries: [
+          { name: 'app', path: 'container-docs/app', kind: 'dir' },
+        ],
+      },
+      'container-docs/app': {
+        path: 'container-docs/app',
+        entries: [
+          { name: 'content.php', path: 'container-docs/app/content.php', kind: 'file' },
+        ],
+      },
+    };
+
+    let docsDirty = true;
+    const statusByRepo = (): Record<string, GitStatus> => ({
+      [parent]: { isRepo: false, files: [] },
+      [`${parent}/container-docs`]: {
+        isRepo: true,
+        branch: 'main',
+        files: docsDirty
+          ? [
+              { path: 'app/content.php', status: ' M' },
+              { path: 'daloradius.md', status: '??' },
+              { path: 'freeradius.md', status: '??' },
+            ]
+          : [],
+      },
+      [`${parent}/container-examples`]: {
+        isRepo: true,
+        branch: 'feat/volume',
+        files: [
+          { path: 'docker-compose.yml', status: 'D ' },
+          { path: 'README.md', status: ' M' },
+        ],
+      },
+      [`${parent}/container-landing`]: {
+        isRepo: true,
+        branch: 'main',
+        files: [],
+      },
+    });
+
+    apiMock['gitRepos'] = vi.fn().mockImplementation(async () => ({
+      isRepo: true,
+      repos: [
+        {
+          path: 'container-docs',
+          root: `${parent}/container-docs`,
+          name: 'container-docs',
+          current: false,
+          branch: 'main',
+          changedCount: docsDirty ? 3 : 0,
+        },
+        {
+          path: 'container-examples',
+          root: `${parent}/container-examples`,
+          name: 'container-examples',
+          current: false,
+          branch: 'feat/volume',
+          changedCount: 2,
+        },
+        {
+          path: 'container-landing',
+          root: `${parent}/container-landing`,
+          name: 'container-landing',
+          current: false,
+          branch: 'main',
+          changedCount: 0,
+        },
+      ],
+    }));
+    apiMock['gitStatus'] = vi
+      .fn()
+      .mockImplementation(
+        async (cwd: string) =>
+          statusByRepo()[cwd] ?? { isRepo: false, files: [] },
+      );
+
+    const fixture = TestBed.createComponent(FileExplorer);
+    fixture.componentRef.setInput('cwd', parent);
+    fixture.detectChanges();
+    await flushMicrotasks();
+    fixture.detectChanges();
+
+    // Clean repo is not fetched individually.
+    expect(apiMock['gitStatus']).not.toHaveBeenCalledWith(
+      `${parent}/container-landing`,
+    );
+
+    const rows = Array.from(
+      fixture.nativeElement.querySelectorAll('.fe-row'),
+    ) as HTMLElement[];
+    const docsRow = rows.find((r) => r.textContent?.includes('container-docs'))!;
+    const examplesRow = rows.find((r) =>
+      r.textContent?.includes('container-examples'),
+    )!;
+    const landingRow = rows.find((r) =>
+      r.textContent?.includes('container-landing'),
+    )!;
+
+    expect(docsRow.querySelector('.fe-dir-badge')?.textContent?.trim()).toBe('3');
+    expect(docsRow.getAttribute('data-change-kind')).toBe('M');
+    expect(examplesRow.querySelector('.fe-dir-badge')?.textContent?.trim()).toBe(
+      '2',
+    );
+    expect(examplesRow.getAttribute('data-change-kind')).toBe('D');
+    expect(landingRow.querySelector('.fe-dir-badge')).toBeNull();
+
+    const filterBtn = fixture.nativeElement.querySelector(
+      '.fe-filter-btn',
+    ) as HTMLButtonElement;
+    expect(filterBtn.textContent?.trim()).toBe('5');
+
+    filterBtn.click();
+    fixture.detectChanges();
+
+    const matches = Array.from(
+      fixture.nativeElement.querySelectorAll('.fe-match'),
+    ) as HTMLElement[];
+    expect(matches).toHaveLength(5);
+    expect(matches.some((m) => m.textContent?.includes('content.php'))).toBe(true);
+    expect(matches.some((m) => m.textContent?.includes('docker-compose.yml'))).toBe(
+      true,
+    );
+
+    // Live git-status event (without fs scope) refreshes aggregated counts.
+    docsDirty = false;
+    const changes = TestBed.inject(WorkspaceChangesService);
+    changes.notify({ cwd: parent, scopes: ['git-status'] });
+    fixture.detectChanges();
+    await flushMicrotasks();
+    fixture.detectChanges();
+
+    expect(filterBtn.textContent?.trim()).toBe('2');
   });
 });

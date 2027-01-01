@@ -220,6 +220,25 @@ describe('workspace-git', () => {
     });
   });
 
+  it('counts staged renames and untracked files identically to getGitStatus', async () => {
+    const repo = await initTempRepo();
+    await writeFile(join(repo, 'old.txt'), 'hello rename\n', 'utf8');
+    await stageGitPaths(repo, ['old.txt']);
+    await commitGit(repo, 'initial');
+
+    await gitExec(['mv', 'old.txt', 'new.txt'], repo);
+    await writeFile(join(repo, 'extra.txt'), 'untracked\n', 'utf8');
+
+    const [status, discovered] = await Promise.all([
+      getGitStatus(repo),
+      getGitRepos(repo),
+    ]);
+
+    expect(discovered.repos).toHaveLength(1);
+    expect(status.files).toHaveLength(2);
+    expect(discovered.repos[0]?.changedCount).toBe(status.files.length);
+  });
+
   it('parses git worktree list --porcelain output accurately', () => {
     const sample = [
       'worktree F:/Eigen/Kubernetes/k8s-kustomize-erp',

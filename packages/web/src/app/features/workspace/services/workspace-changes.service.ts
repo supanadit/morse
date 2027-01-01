@@ -4,9 +4,24 @@ import type {
   WorkspaceChangedEvent,
 } from '@morse/protocol';
 
-function normalizeCwd(cwd: string | undefined): string {
+export function normalizeCwd(cwd: string | undefined): string {
   if (!cwd) return '';
-  return cwd.trim().replace(/[\\/]+$/, '');
+  return cwd.trim().split('\\').join('/').replace(/\/+$/, '');
+}
+
+/**
+ * True when `targetCwd` equals `sourceCwd` or sits inside it on a directory
+ * segment boundary (so child repos react to parent workspace events without
+ * matching sibling prefixes like `/a/b2`).
+ */
+export function isSameOrDescendantCwd(
+  targetCwd: string | undefined,
+  sourceCwd: string | undefined,
+): boolean {
+  const target = normalizeCwd(targetCwd);
+  const source = normalizeCwd(sourceCwd);
+  if (!target || !source) return false;
+  return target === source || target.startsWith(`${source}/`);
 }
 
 export function workspaceChangeMatches(
@@ -14,11 +29,8 @@ export function workspaceChangeMatches(
   cwd: string | undefined,
   scope: WorkspaceChangeScope,
 ): boolean {
-  if (!cwd) return false;
   if (!event.scopes.includes(scope)) return false;
-  const target = normalizeCwd(cwd);
-  const source = normalizeCwd(event.cwd);
-  return target.length > 0 && target === source;
+  return isSameOrDescendantCwd(cwd, event.cwd);
 }
 
 /**
