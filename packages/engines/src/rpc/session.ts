@@ -1,10 +1,14 @@
 import type {
   Engine,
+  EngineAbortOptions,
   EngineEvent,
   EngineModelOption,
   EnginePromptOptions,
 } from '@morse/core';
-import type { SlashCommandOption } from '@morse/protocol';
+import type {
+  SlashCommandOption,
+  StopSessionResponse,
+} from '@morse/protocol';
 import {
   asFiniteNumber as asNumber,
   asObject as asRecord,
@@ -32,6 +36,7 @@ export interface RpcSessionConfig {
  * consumed by hosts across all transports.
  */
 export class RpcSession extends BaseEngineSession {
+  override readonly isolatedProcess = true;
   private readonly unsubscribeEvent: () => void;
   private readonly unsubscribeExit: () => void;
 
@@ -72,6 +77,40 @@ export class RpcSession extends BaseEngineSession {
 
   async abort(): Promise<void> {
     await this.client.request({ type: 'abort' });
+  }
+
+  override async stop(
+    options?: EngineAbortOptions,
+  ): Promise<StopSessionResponse> {
+    const startedAt = Date.now();
+    if (options?.force) {
+      await this.client.terminate({ force: true });
+      this.settlePrompt();
+      return {
+        status: 'forced',
+        method: 'kill',
+        guaranteed: true,
+        durationMs: Date.now() - startedAt,
+      };
+    }
+    try {
+      await this.client.request({ type: 'abort' });
+      return {
+        status: 'stopped',
+        method: 'protocol',
+        guaranteed: true,
+        durationMs: Date.now() - startedAt,
+      };
+    } catch (error) {
+      return {
+        status: 'unconfirmed',
+        method: 'protocol',
+        guaranteed: false,
+        durationMs: Date.now() - startedAt,
+        message:
+          error instanceof Error ? error.message : 'Failed to abort RPC turn.',
+      };
+    }
   }
 
   override async setModel(modelId: string): Promise<void> {

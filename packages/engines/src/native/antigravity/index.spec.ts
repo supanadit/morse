@@ -545,4 +545,55 @@ describe('readAntigravitySessionHistory', () => {
     expect(toolSteps).toHaveLength(2);
     expect(toolSteps.every((step) => step.status === 'failed')).toBe(true);
   });
+
+  it('reuses the cached snapshot for an unchanged RUNNING transcript until the staleness window expires', () => {
+    const home = createTempHome();
+    const sessionId = 'conv-cached-running';
+    const logsDir = join(
+      home,
+      '.gemini',
+      'antigravity-cli',
+      'brain',
+      sessionId,
+      '.system_generated',
+      'logs',
+    );
+    mkdirSync(logsDir, { recursive: true });
+    const filePath = join(logsDir, 'transcript_full.jsonl');
+    const lines = [
+      {
+        step_index: 0,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-25T06:00:00Z',
+        tool_calls: [{ name: 'schedule', args: { DurationSeconds: '120' } }],
+      },
+      {
+        step_index: 1,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'RUNNING',
+        created_at: '2026-12-25T06:00:01Z',
+        content: 'Tool is running as a background task.',
+      },
+    ];
+    writeFileSync(
+      filePath,
+      lines.map((l) => JSON.stringify(l)).join('\n') + '\n',
+      'utf8',
+    );
+
+    const first = readAntigravitySessionHistory(sessionId, { env: { HOME: home } });
+    const second = readAntigravitySessionHistory(sessionId, { env: { HOME: home } });
+    expect(first?.streaming).toBe(true);
+    expect(second).toBe(first);
+
+    // Move mtime past the 10-minute staleness ceiling without changing size.
+    const expired = new Date(Date.now() - 11 * 60_000);
+    utimesSync(filePath, expired, expired);
+    const third = readAntigravitySessionHistory(sessionId, { env: { HOME: home } });
+    expect(third).not.toBe(first);
+    expect(third?.streaming).toBeUndefined();
+  });
 });

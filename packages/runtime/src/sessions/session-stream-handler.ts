@@ -355,6 +355,13 @@ export function handleEngineEvent(
     return;
   }
 
+  // Drop trailing chunks emitted while an explicit stop/cancel is in flight or
+  // waiting for the cancelled prompt promise to settle, so engines with
+  // `unsolicitedUpdates: true` cannot resurrect `externalStreaming`.
+  if (managed.turn.shouldDropLiveUpdate()) {
+    return;
+  }
+
   const isUnsolicited = !managed.streaming;
   if (isUnsolicited) {
     const allowsUnsolicited =

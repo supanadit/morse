@@ -43,6 +43,8 @@ import {
   type SetSessionThinkingRequest,
   type StopBackgroundTaskRequest,
   type StopBackgroundTaskResponse,
+  type StopSessionRequest,
+  type StopSessionResponse,
   type SwitchEngineRequest,
   type SwitchEngineResponse,
   type TraceStepStatus,
@@ -260,20 +262,10 @@ export class SessionsRuntime {
         }
         if (managed.streaming || managed.externalStreaming) {
           this.queueManager.clearStopRequest(sessionId);
-          this.clearExternalSettleTimer(managed);
-          managed.turnSeq = (managed.turnSeq ?? 0) + 1;
-          managed.streaming = false;
-          managed.externalStreaming = false;
-          managed.externalSource = undefined;
-          managed.lastExternalEventAt = undefined;
-          this.finalizeSteps(managed, 'failed');
-          this.emitActivity(managed, { sessionId, status: 'idle' });
-          this.emitSessionUpsert(managed);
-          try {
-            await managed.engineSession?.abort();
-          } catch {
-            // Best-effort abort before sending queued override
-          }
+          await this.stopActiveTurn(managed, {
+            pauseQueue: false,
+            swallowAbortError: true,
+          });
         }
         if (item.compaction) {
           await this.compactSession(sessionId, item.compaction.instructions);
@@ -665,6 +657,7 @@ export class SessionsRuntime {
     }
     managed.activeAssistantMessageId = undefined;
     managed.activeUserMessageId = undefined;
+    managed.turn.begin();
     managed.streaming = true;
     managed.lastEngineEventAt = undefined;
     const myTurn = (managed.turnSeq ?? 0) + 1;
@@ -774,7 +767,11 @@ export class SessionsRuntime {
       managed.record.cwd,
       turn.rawText,
     );
+    if (this.shuttingDown || managed.turnSeq !== turn.turnSeq) {
+      return;
+    }
 
+    managed.turn.markPromptInFlight(turn.turnSeq);
     void this.runEnginePromptWithRetry(
       engineSession,
       turn.enginePromptText,
@@ -787,6 +784,9 @@ export class SessionsRuntime {
           return;
         }
         this.failTurn(managed, error, 'Prompt failed', true);
+      })
+      .finally(() => {
+        managed.turn.settlePrompt(turn.turnSeq);
       });
   }
 
@@ -842,6 +842,7 @@ export class SessionsRuntime {
 
     const myTurn = (managed.turnSeq ?? 0) + 1;
     managed.turnSeq = myTurn;
+    managed.turn.begin();
     managed.streaming = true;
     this.queueManager.markCompacting(id);
     managed.activeAssistantMessageId = undefined;
@@ -960,24 +961,70 @@ export class SessionsRuntime {
     );
   }
 
-  async abortSession(id: string): Promise<void> {
+  async abortSession(
+    id: string,
+    options?: StopSessionRequest,
+  ): Promise<StopSessionResponse> {
     const managed = this.requireHotSession(id);
-    if (managed.streaming || managed.externalStreaming) {
-      this.queueManager.requestStop(id);
-      this.queueManager.pause(id, 'stopped');
+    return this.stopActiveTurn(managed, { pauseQueue: true, ...options });
+  }
+
+  /**
+   * Single owner for stopping an active turn (live or external). Delegates the
+   * event-driven cancel/kill state machine to `managed.turn` and detaches the
+   * engine session after a forced kill so the next prompt starts cleanly.
+   */
+  private async stopActiveTurn(
+    managed: HotSession,
+    options: StopSessionRequest & {
+      pauseQueue: boolean;
+      swallowAbortError?: boolean;
+    },
+  ): Promise<StopSessionResponse> {
+    const id = managed.record.id;
+    const wasActive = Boolean(managed.streaming || managed.externalStreaming);
+    const engineSession = managed.engineSession;
+    const result = await managed.turn.stop(
+      engineSession,
+      {
+        wasActive,
+        messages: managed.messages,
+        activeSegmentStartIndex: managed.activeSegmentStartIndex,
+        swallowAbortError: options.swallowAbortError,
+        onStopStarted: () => {
+          if (options.pauseQueue && wasActive) {
+            this.queueManager.requestStop(id);
+            this.queueManager.pause(id, 'stopped');
+          }
+          this.clearExternalSettleTimer(managed);
+          managed.turnSeq = (managed.turnSeq ?? 0) + 1;
+          managed.streaming = false;
+          managed.lastEngineEventAt = undefined;
+          managed.externalStreaming = false;
+          managed.externalSource = undefined;
+          managed.lastExternalEventAt = undefined;
+          this.cancelPendingInteractions(managed);
+          this.finalizeSteps(managed, 'failed');
+          this.emitActivity(managed, { sessionId: id, status: 'idle' });
+          this.emitSessionUpsert(managed);
+        },
+      },
+      { force: options.force },
+    );
+
+    // If an isolated worker process was force-killed, drop its dead binding so
+    // the next prompt cleanly attaches a fresh session process.
+    if (result.status === 'forced' && managed.engineSession === engineSession) {
+      managed.unsubscribe();
+      managed.unsubscribe = () => {};
+      managed.engineSession = undefined;
+      try {
+        await engineSession?.close();
+      } catch {
+        // Worker process was already killed.
+      }
     }
-    this.clearExternalSettleTimer(managed);
-    managed.turnSeq = (managed.turnSeq ?? 0) + 1;
-    managed.streaming = false;
-    managed.lastEngineEventAt = undefined;
-    managed.externalStreaming = false;
-    managed.externalSource = undefined;
-    managed.lastExternalEventAt = undefined;
-    this.cancelPendingInteractions(managed);
-    this.finalizeSteps(managed, 'failed');
-    this.emitActivity(managed, { sessionId: id, status: 'idle' });
-    this.emitSessionUpsert(managed);
-    await managed.engineSession?.abort();
+    return result;
   }
 
   async stopBackgroundTask(

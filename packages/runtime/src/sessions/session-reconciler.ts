@@ -323,7 +323,11 @@ export async function refreshHotSessionFromDisk(
   managed: HotSession,
   options?: { onlyAppends?: boolean },
 ): Promise<void> {
-  if (managed.streaming || isAcpExternalActive(managed)) {
+  if (
+    managed.streaming ||
+    managed.turn.isAborting ||
+    isAcpExternalActive(managed)
+  ) {
     return;
   }
   const local = await deps.enginesService.readSessionHistory?.(
@@ -346,6 +350,10 @@ export async function refreshHotSessionFromDisk(
       activeIdx,
       managed.record.engineRef.engine,
     );
+    const suppressedByStop = managed.turn.shouldSuppressDiskStreaming(
+      nextActiveMessages,
+      Boolean(local.streaming),
+    );
     if (local.backgroundTasks && local.backgroundTasks.length > 0) {
       const activeBg = filterActiveBackgroundTasks(local.backgroundTasks);
       managed.backgroundActive = activeBg.backgroundActive;
@@ -358,6 +366,11 @@ export async function refreshHotSessionFromDisk(
           ? local.activeSubagents
           : undefined;
       managed.backgroundTasks = undefined;
+    }
+    if (suppressedByStop) {
+      managed.externalStreaming = false;
+      managed.externalSource = undefined;
+      return;
     }
     if (nextActiveMessages.length === 0) {
       managed.externalStreaming = Boolean(local.streaming);
@@ -441,6 +454,7 @@ export async function syncHotSessionFromDisk(
   const silentStreaming = managed.streaming && isSilentStreamingTurn(managed);
   if (
     (managed.streaming && !silentStreaming) ||
+    managed.turn.isAborting ||
     managed.diskSyncInFlight ||
     deps.isShuttingDown()
   ) {
@@ -498,6 +512,10 @@ export async function syncHotSessionFromDisk(
       activeIdx,
       managed.record.engineRef.engine,
     );
+    const suppressedByStop = managed.turn.shouldSuppressDiskStreaming(
+      nextActiveMessages,
+      Boolean(local.streaming),
+    );
     const prevActiveLen = Math.max(
       0,
       managed.messages.length - managed.activeSegmentStartIndex,
@@ -507,7 +525,7 @@ export async function syncHotSessionFromDisk(
     }
     const nextLast = nextActiveMessages.at(-1);
     const diff =
-      nextActiveMessages.length > 0
+      !suppressedByStop && nextActiveMessages.length > 0
         ? diffActiveSegmentUpdate(
             managed.messages,
             managed.activeSegmentStartIndex,
@@ -520,6 +538,20 @@ export async function syncHotSessionFromDisk(
       prevSubagents !== nextSubagents ||
       hasBackgroundTasksChanged(managed.backgroundTasks, nextTasks);
     const usageChanged = hasDiskUsageChanged(managed.usage, local.usage);
+
+    if (suppressedByStop) {
+      if (usageChanged && local.usage) {
+        managed.usage = { ...(managed.usage ?? {}), ...local.usage };
+        deps.emitUsage(managed);
+      }
+      if (backgroundChanged) {
+        managed.backgroundActive = nextBackground ? true : undefined;
+        managed.activeSubagents = nextSubagents;
+        managed.backgroundTasks = nextTasks;
+        deps.emitSessionUpsert(managed);
+      }
+      return true;
+    }
 
     if (
       !messagesChanged &&

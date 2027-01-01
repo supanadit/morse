@@ -101,7 +101,12 @@ export function readAntigravitySessionHistory(
   return antigravityHistoryCache.read(
     filePath,
     ({ mtimeMs }, raw) => parseAntigravitySessionHistory(raw, mtimeMs),
-    (history) => history.streaming !== true,
+    () => true,
+    // Keep the parsed snapshot cached while unchanged so 1.5s disk polls cost
+    // one statSync and preserve object identity until the staleness ceiling expires.
+    (history, { mtimeMs }) =>
+      history.streaming !== true ||
+      Date.now() - mtimeMs <= EXTERNAL_STREAMING_WINDOW_MS,
   );
 }
 

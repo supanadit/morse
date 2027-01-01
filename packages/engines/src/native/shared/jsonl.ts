@@ -172,6 +172,7 @@ export class HistorySnapshotCache<T> {
     filePath: string,
     build: (identity: FileIdentity, raw: string) => T | undefined,
     cacheable: (value: T) => boolean = () => true,
+    stillFresh?: (value: T, identity: FileIdentity) => boolean,
   ): T | undefined {
     const identity = fileIdentity(filePath);
     if (!identity) {
@@ -183,7 +184,8 @@ export class HistorySnapshotCache<T> {
     if (
       cached &&
       cached.mtimeMs === identity.mtimeMs &&
-      cached.size === identity.size
+      cached.size === identity.size &&
+      (!stillFresh || stillFresh(cached.value, identity))
     ) {
       return cached.value;
     }

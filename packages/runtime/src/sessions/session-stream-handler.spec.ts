@@ -283,4 +283,64 @@ describe('session-stream-handler', () => {
     expect(managed.lastEngineEventAt).toBeDefined();
     expect(isSilentStreamingTurn(managed, managed.lastEngineEventAt! + 1_000)).toBe(false);
   });
+
+  it('drops trailing unsolicited ACP updates while an abort fence is active', () => {
+    const managed = makeSession('a', false);
+    managed.allowUnsolicitedUpdates = true;
+    managed.turn.setAbortingPromptSeq(3);
+    const emitActivity = vi.fn();
+    const emitSessionUpsert = vi.fn();
+    const scheduleExternalSettle = vi.fn();
+
+    handleEngineEvent(
+      {
+        enginesService: {},
+        emitActivity,
+        emitUsage: vi.fn(),
+        emitSessionUpsert,
+        scheduleExternalSettle,
+      },
+      managed,
+      {
+        type: 'session/update',
+        sessionId: 'eng-a',
+        payload: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'tool-1',
+          title: 'schedule',
+          status: 'in_progress',
+        },
+      },
+    );
+
+    expect(managed.externalStreaming).toBeUndefined();
+    expect(managed.messages).toHaveLength(0);
+    expect(emitActivity).not.toHaveBeenCalled();
+    expect(emitSessionUpsert).not.toHaveBeenCalled();
+    expect(scheduleExternalSettle).not.toHaveBeenCalled();
+
+    // Once the cancelled prompt settles and clears the fence, future updates flow.
+    managed.turn.setAbortingPromptSeq(undefined);
+    handleEngineEvent(
+      {
+        enginesService: {},
+        emitActivity,
+        emitUsage: vi.fn(),
+        emitSessionUpsert,
+        scheduleExternalSettle,
+      },
+      managed,
+      {
+        type: 'session/update',
+        sessionId: 'eng-a',
+        payload: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'New wake' },
+        },
+      },
+    );
+    expect(managed.externalStreaming).toBe(true);
+    expect(managed.messages).toHaveLength(1);
+    expect(managed.messages[0]?.text).toBe('New wake');
+  });
 });

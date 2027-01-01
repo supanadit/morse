@@ -1,9 +1,11 @@
 import type {
   Engine,
+  EngineAbortOptions,
   EngineEvent,
   EngineModelOption,
   EnginePromptOptions,
 } from '@morse/core';
+import type { StopSessionResponse } from '@morse/protocol';
 import { asObject as asRecord, asString } from '../native/shared/json.js';
 import { BaseEngineSession, collectPromptImages } from '../session.js';
 import type { CodexAppServerClient } from './codex-client.js';
@@ -58,6 +60,53 @@ export class CodexAppServerSession extends BaseEngineSession {
       threadId: this.id,
       turnId: this.activeTurnId,
     });
+  }
+
+  override async stop(
+    options?: EngineAbortOptions,
+  ): Promise<StopSessionResponse> {
+    const startedAt = Date.now();
+    if (!this.activeTurnId) {
+      return {
+        status: 'idle',
+        method: 'none',
+        guaranteed: true,
+        durationMs: Date.now() - startedAt,
+      };
+    }
+    if (options?.force) {
+      return {
+        status: 'unconfirmed',
+        method: 'none',
+        guaranteed: false,
+        durationMs: Date.now() - startedAt,
+        message:
+          'Session shares the codex app-server process and cannot be force-killed without affecting sibling sessions.',
+      };
+    }
+    try {
+      await this.client.call('turn/interrupt', {
+        threadId: this.id,
+        turnId: this.activeTurnId,
+      });
+      return {
+        status: 'stopped',
+        method: 'protocol',
+        guaranteed: true,
+        durationMs: Date.now() - startedAt,
+      };
+    } catch (error) {
+      return {
+        status: 'unconfirmed',
+        method: 'protocol',
+        guaranteed: false,
+        durationMs: Date.now() - startedAt,
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Failed to interrupt Codex turn.',
+      };
+    }
   }
 
   override async setModel(modelId: string): Promise<void> {

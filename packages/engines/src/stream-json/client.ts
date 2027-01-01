@@ -1,3 +1,4 @@
+import type { ProcessTerminationResult } from '../transport/process-kill.js';
 import { StdioJsonClient } from '../transport/stdio-json-client.js';
 import type { StreamJsonRecord } from './types.js';
 
@@ -59,6 +60,16 @@ export class StreamJsonClient {
     return () => {
       this.exitListeners.delete(handler);
     };
+  }
+
+  terminate(options?: {
+    force?: boolean;
+    reason?: string;
+  }): Promise<ProcessTerminationResult> {
+    return this.transport.terminate({
+      force: options?.force,
+      reason: options?.reason ?? 'stream-json client terminated.',
+    });
   }
 
   async dispose(): Promise<void> {

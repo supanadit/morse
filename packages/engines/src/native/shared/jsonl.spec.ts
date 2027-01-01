@@ -79,6 +79,35 @@ describe('HistorySnapshotCache', () => {
     read();
     expect(builds).toBe(2);
   });
+
+  it('reuses a cached snapshot while stillFresh holds and rebuilds once stale', () => {
+    const file = createTempFile('{"streaming":true}\n');
+    const cache = new HistorySnapshotCache<{ streaming: boolean }>();
+    let builds = 0;
+    let fresh = true;
+
+    const read = () =>
+      cache.read(
+        file,
+        () => {
+          builds += 1;
+          return { streaming: fresh };
+        },
+        () => true,
+        () => fresh,
+      );
+
+    const first = read();
+    const second = read();
+    expect(second).toBe(first);
+    expect(builds).toBe(1);
+
+    fresh = false;
+    const third = read();
+    expect(third).not.toBe(first);
+    expect(third?.streaming).toBe(false);
+    expect(builds).toBe(2);
+  });
 });
 
 describe('readJsonlHead / readJsonlTail / JsonlSummaryCache / SessionPathCache', () => {

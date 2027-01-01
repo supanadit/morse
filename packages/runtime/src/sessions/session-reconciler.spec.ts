@@ -4,6 +4,7 @@ import { HotSession } from './hot-session.js';
 import { EventChannel, type RuntimeEvent } from '../errors.js';
 import {
   applyDiskHistorySnapshot,
+  captureActiveSegmentBaseline,
   diffActiveSegmentUpdate,
   filterActiveBackgroundTasks,
   hasBackgroundTasksChanged,
@@ -767,5 +768,134 @@ describe('session-reconciler', () => {
 
     expect(managed.messages).toHaveLength(1);
     expect(managed.messages[0]?.text).toBe('Hello ?');
+  });
+
+  it('prevents stale RUNNING disk snapshots from resurrecting externalStreaming after stop until new output arrives', async () => {
+    const managed = makeManaged(
+      makeRecord({ engineRef: { engine: 'agy', sessionId: 'agy-1' } }),
+    );
+    managed.appendMessage({
+      id: 'u1',
+      role: 'user',
+      text: 'Wait for CI',
+      createdAt: '2026-12-25T06:00:00.000Z',
+    });
+    managed.appendMessage({
+      id: 'a1',
+      role: 'assistant',
+      text: '',
+      steps: [
+        {
+          id: 'agy-tool-1-0',
+          kind: 'tool',
+          title: 'schedule',
+          status: 'failed',
+        },
+      ],
+      createdAt: '2026-12-25T06:00:01.000Z',
+    });
+    managed.turn.setStopBaseline(
+      captureActiveSegmentBaseline(
+        managed.messages,
+        managed.activeSegmentStartIndex,
+      ),
+    );
+
+    const staleRunningSnapshot = {
+      streaming: true,
+      messages: [
+        {
+          id: 'u1',
+          role: 'user' as const,
+          text: 'Wait for CI',
+          createdAt: '2026-12-25T06:00:00.000Z',
+        },
+        {
+          id: 'a1',
+          role: 'assistant' as const,
+          text: '',
+          steps: [
+            {
+              id: 'agy-tool-1-0',
+              kind: 'tool' as const,
+              title: 'schedule',
+              status: 'running' as const,
+            },
+          ],
+          createdAt: '2026-12-25T06:00:01.000Z',
+        },
+      ],
+    };
+
+    const readSessionHistory = vi.fn().mockResolvedValue(staleRunningSnapshot);
+    const emitActivity = vi.fn();
+    const emitSessionUpsert = vi.fn();
+
+    await syncHotSessionFromDisk(
+      {
+        enginesService: { readSessionHistory },
+        attachments: { hydrate: vi.fn().mockResolvedValue(undefined) },
+        store: { write: vi.fn().mockResolvedValue(undefined) },
+        queueManager: { peekRaw: vi.fn(), drain: vi.fn() },
+        globalEvents$: new EventChannel<RuntimeEvent>(),
+        isShuttingDown: () => false,
+        syncRecordMessageCounts: vi.fn(),
+        emitActivity,
+        emitUsage: vi.fn(),
+        emitSessionUpsert,
+      },
+      managed,
+    );
+
+    expect(managed.externalStreaming).toBeFalsy();
+    expect(managed.messages[1]?.steps?.[0]?.status).toBe('failed');
+    expect(emitActivity).not.toHaveBeenCalled();
+    expect(emitSessionUpsert).not.toHaveBeenCalled();
+
+    // refreshHotSessionFromDisk (e.g. tab switch / GET /api/sessions/:id) must also hold.
+    managed.lastDiskSnapshot = undefined;
+    await refreshHotSessionFromDisk(
+      {
+        enginesService: { readSessionHistory },
+        attachments: { hydrate: vi.fn().mockResolvedValue(undefined) },
+        store: { write: vi.fn().mockResolvedValue(undefined) },
+        syncRecordMessageCounts: vi.fn(),
+      },
+      managed,
+    );
+    expect(managed.externalStreaming).toBe(false);
+    expect(managed.messages[1]?.steps?.[0]?.status).toBe('failed');
+
+    // A genuinely new message written after stop clears the baseline and resumes tracking.
+    readSessionHistory.mockResolvedValue({
+      streaming: true,
+      messages: [
+        ...staleRunningSnapshot.messages,
+        {
+          id: 'u2',
+          role: 'user' as const,
+          text: 'Follow up',
+          createdAt: '2026-12-25T06:02:00.000Z',
+        },
+      ],
+    });
+    await syncHotSessionFromDisk(
+      {
+        enginesService: { readSessionHistory },
+        attachments: { hydrate: vi.fn().mockResolvedValue(undefined) },
+        store: { write: vi.fn().mockResolvedValue(undefined) },
+        queueManager: { peekRaw: vi.fn(), drain: vi.fn() },
+        globalEvents$: new EventChannel<RuntimeEvent>(),
+        isShuttingDown: () => false,
+        syncRecordMessageCounts: vi.fn(),
+        emitActivity,
+        emitUsage: vi.fn(),
+        emitSessionUpsert,
+      },
+      managed,
+    );
+    expect(managed.externalStreaming).toBe(true);
+    expect(managed.turn.stopBaseline).toBeUndefined();
+    expect(managed.messages).toHaveLength(3);
   });
 });

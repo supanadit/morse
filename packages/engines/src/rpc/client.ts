@@ -1,4 +1,5 @@
 import { PendingRequestMap } from '../transport/pending-requests.js';
+import type { ProcessTerminationResult } from '../transport/process-kill.js';
 import { StdioJsonClient } from '../transport/stdio-json-client.js';
 import type { RpcCommand, RpcEventRecord, RpcResponseRecord } from './types.js';
 
@@ -79,6 +80,16 @@ export class RpcClient {
     return () => {
       this.exitListeners.delete(handler);
     };
+  }
+
+  terminate(options?: {
+    force?: boolean;
+    reason?: string;
+  }): Promise<ProcessTerminationResult> {
+    return this.transport.terminate({
+      force: options?.force,
+      reason: options?.reason ?? 'RPC client terminated.',
+    });
   }
 
   async dispose(): Promise<void> {

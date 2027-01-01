@@ -1,10 +1,14 @@
 import type {
   Engine,
+  EngineAbortOptions,
   EngineEvent,
   EngineModelOption,
   EnginePromptOptions,
 } from '@morse/core';
-import type { SlashCommandOption } from '@morse/protocol';
+import type {
+  SlashCommandOption,
+  StopSessionResponse,
+} from '@morse/protocol';
 import {
   asFiniteNumber as asNumber,
   asObject as asRecord,
@@ -50,6 +54,7 @@ export interface StreamJsonSessionConfig {
  * `--input-format stream-json --output-format stream-json` process.
  */
 export class StreamJsonSession extends BaseEngineSession {
+  override readonly isolatedProcess = true;
   private client?: StreamJsonClient;
   private unsubscribeRecord?: () => void;
   private unsubscribeExit?: () => void;
@@ -111,6 +116,40 @@ export class StreamJsonSession extends BaseEngineSession {
   async abort(): Promise<void> {
     this.client?.interrupt();
     this.settlePrompt();
+  }
+
+  override async stop(
+    options?: EngineAbortOptions,
+  ): Promise<StopSessionResponse> {
+    const startedAt = Date.now();
+    const client = this.client;
+    if (!client?.isRunning) {
+      this.settlePrompt();
+      return {
+        status: 'idle',
+        method: 'none',
+        guaranteed: true,
+        durationMs: Date.now() - startedAt,
+      };
+    }
+    if (options?.force) {
+      await client.terminate({ force: true });
+      this.settlePrompt();
+      return {
+        status: 'forced',
+        method: 'kill',
+        guaranteed: true,
+        durationMs: Date.now() - startedAt,
+      };
+    }
+    client.interrupt();
+    this.settlePrompt();
+    return {
+      status: 'stopped',
+      method: 'signal',
+      guaranteed: true,
+      durationMs: Date.now() - startedAt,
+    };
   }
 
   override async setModel(modelId: string): Promise<void> {

@@ -44,7 +44,10 @@ export function readPiSessionHistory(
   return piHistoryCache.read(
     filePath,
     ({ mtimeMs }, raw) => parsePiSessionHistory(raw, mtimeMs, options?.env),
-    (history) => history.streaming !== true,
+    () => true,
+    (history, { mtimeMs }) =>
+      history.streaming !== true ||
+      Date.now() - mtimeMs <= PI_ACTIVE_TOOL_WINDOW_MS,
   );
 }
 

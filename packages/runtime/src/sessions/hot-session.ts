@@ -12,6 +12,7 @@ import type {
   SessionUsage,
 } from '@morse/protocol';
 import { EventChannel, type RuntimeEvent } from '../errors.js';
+import { TurnController } from './turn-controller.js';
 
 export type ExternalStreamSource = 'acp' | 'disk';
 
@@ -47,6 +48,7 @@ export class HotSession {
   segmentEstimatedCounts: number[] = [];
   readonly events$ = new EventChannel<RuntimeEvent>();
   unsubscribe: () => void = () => {};
+  readonly turn = new TurnController();
   streaming = false;
   lastEngineEventAt?: number;
   externalStreaming?: boolean;

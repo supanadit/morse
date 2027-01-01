@@ -36,6 +36,8 @@ import type {
   SetSessionThinkingRequest,
   StopBackgroundTaskRequest,
   StopBackgroundTaskResponse,
+  StopSessionRequest,
+  StopSessionResponse,
   SwitchEngineRequest,
   SwitchEngineResponse,
 } from '@morse/protocol';
@@ -239,9 +241,12 @@ export class SessionsController {
   }
 
   @Post(':id/abort')
-  @HttpCode(HttpStatus.NO_CONTENT)
-  abortSession(@Param('id') id: string): Promise<void> {
-    return this.sessionsService.abortSession(id);
+  @HttpCode(HttpStatus.OK)
+  abortSession(
+    @Param('id') id: string,
+    @Body() dto?: StopSessionRequest,
+  ): Promise<StopSessionResponse> {
+    return this.sessionsService.abortSession(id, dto);
   }
 
   @Post(':id/background-tasks/:taskId/stop')

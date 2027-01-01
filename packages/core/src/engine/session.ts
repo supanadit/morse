@@ -1,4 +1,7 @@
-import type { SlashCommandOption } from '@morse/protocol';
+import type {
+  SlashCommandOption,
+  StopSessionResponse,
+} from '@morse/protocol';
 import { ListenerSet } from '../events.js';
 import type { Engine, EngineEvent } from './engine.js';
 
@@ -69,6 +72,11 @@ export interface EnginePromptOptions {
   mentions?: readonly EnginePromptMention[];
 }
 
+export interface EngineAbortOptions {
+  /** Skip cooperative cancel and immediately terminate an isolated worker process. */
+  force?: boolean;
+}
+
 /**
  * Represents an active conversation session bound to an {@link Engine}.
  */
@@ -83,6 +91,12 @@ export abstract class EngineSession {
   currentModeId?: string;
   currentThinkingLevel?: string;
 
+  /**
+   * True when this session owns an isolated subprocess so force-terminating it
+   * will not affect sibling sessions.
+   */
+  readonly isolatedProcess?: boolean;
+
   constructor(
     readonly id: string,
     readonly cwd: string,
@@ -92,6 +106,12 @@ export abstract class EngineSession {
   abstract prompt(text: string, options?: EnginePromptOptions): Promise<void>;
   abstract abort(): Promise<void>;
   abstract close(): Promise<void>;
+
+  /**
+   * Optional event-driven stop hook returning an explicit confirmation of the
+   * stop outcome. Hosts fall back to cooperative `abort()` when absent.
+   */
+  stop?(options?: EngineAbortOptions): Promise<StopSessionResponse>;
 
   setModel?(modelId: string): Promise<void>;
   setMode?(modeId: string): Promise<void>;

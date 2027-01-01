@@ -80,6 +80,29 @@ export interface StopBackgroundTaskResponse {
   message?: string;
 }
 
+export type StopSessionStatus =
+  | 'idle'
+  | 'stopped'
+  | 'forced'
+  | 'unconfirmed'
+  | 'unowned';
+
+export type StopSessionMethod = 'protocol' | 'signal' | 'kill' | 'none';
+
+export interface StopSessionRequest {
+  /** Skip cooperative cancel and immediately terminate an isolated worker process. */
+  force?: boolean;
+}
+
+export interface StopSessionResponse {
+  status: StopSessionStatus;
+  method: StopSessionMethod;
+  /** True only when the underlying turn or isolated worker process is confirmed stopped. */
+  guaranteed: boolean;
+  durationMs: number;
+  message?: string;
+}
+
 export interface SessionSummary {
   id: string;
   engineId: string;

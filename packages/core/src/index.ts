@@ -24,6 +24,7 @@ export { formatToolTitle } from './engine/tool-title.js';
 export {
   EngineSession,
   applyEnginePreferences,
+  type EngineAbortOptions,
   type EngineModelOption,
   type EnginePromptImage,
   type EnginePromptMedia,

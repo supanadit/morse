@@ -847,7 +847,7 @@ export class SessionStore {
     }
   }
 
-  async abortTurn(): Promise<void> {
+  async abortTurn(force = false): Promise<void> {
     const current = this.activeSession();
     if (!current) {
       return;
@@ -861,7 +861,13 @@ export class SessionStore {
       return;
     }
     try {
-      await this.api.abortSession(current.id);
+      const result = await this.api.abortSession(
+        current.id,
+        force ? { force: true } : {},
+      );
+      if (result && !result.guaranteed && result.message) {
+        this.errorMessage.set(result.message);
+      }
     } catch (error) {
       this.errorMessage.set(
         error instanceof Error ? error.message : 'Failed to abort session',

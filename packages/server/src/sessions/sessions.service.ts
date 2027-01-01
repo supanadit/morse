@@ -31,6 +31,8 @@ import type {
   SetSessionThinkingRequest,
   StopBackgroundTaskRequest,
   StopBackgroundTaskResponse,
+  StopSessionRequest,
+  StopSessionResponse,
   SwitchEngineRequest,
   SwitchEngineResponse,
 } from '@morse/protocol';
@@ -208,8 +210,11 @@ export class SessionsService implements OnModuleInit, OnModuleDestroy {
     return wrapRuntimeSync(() => this.runtime.resumeQueue(id));
   }
 
-  abortSession(id: string): Promise<void> {
-    return wrapRuntimeAsync(() => this.runtime.abortSession(id));
+  abortSession(
+    id: string,
+    dto?: StopSessionRequest,
+  ): Promise<StopSessionResponse> {
+    return wrapRuntimeAsync(() => this.runtime.abortSession(id, dto));
   }
 
   stopBackgroundTask(

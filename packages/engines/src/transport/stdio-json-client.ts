@@ -1,5 +1,9 @@
 import { type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface, type Interface } from 'node:readline';
+import {
+  signalProcessTree,
+  type ProcessTerminationResult,
+} from './process-kill.js';
 import { spawnCli } from './spawn-cli.js';
 
 const DEFAULT_MAX_STDERR_CHARS = 4_000;
@@ -28,6 +32,9 @@ export interface StdioJsonClientOptions {
 export class StdioJsonClient {
   private child?: ChildProcessWithoutNullStreams;
   private readline?: Interface;
+  private exitPromise?: Promise<void>;
+  private resolveExit?: () => void;
+  private terminatePromise?: Promise<ProcessTerminationResult>;
   private stderrTail = '';
   private readonly maxStderrChars: number;
 
@@ -49,12 +56,18 @@ export class StdioJsonClient {
     }
 
     this.stderrTail = '';
+    this.terminatePromise = undefined;
     const child = spawnCli(this.options.command, [...(this.options.args ?? [])], {
       cwd: this.options.cwd,
       env: this.options.env ?? process.env,
       stdio: ['pipe', 'pipe', 'pipe'],
+      // Own a POSIX process group so terminating the worker also stops its child tools.
+      detached: process.platform !== 'win32',
     }) as ChildProcessWithoutNullStreams;
     this.child = child;
+    this.exitPromise = new Promise<void>((resolve) => {
+      this.resolveExit = resolve;
+    });
 
     child.stderr.on('data', (chunk: Buffer) => {
       this.stderrTail = (this.stderrTail + chunk.toString('utf8')).slice(
@@ -67,21 +80,25 @@ export class StdioJsonClient {
     rl.on('line', (line) => this.handleLine(line));
 
     child.once('error', (error) => {
-      if (this.child !== child) return;
-      this.cleanup();
-      this.options.onExit?.(error);
+      if (this.child === child) {
+        this.cleanup();
+        this.options.onExit?.(error);
+      }
+      this.finishExit();
     });
 
     child.once('exit', (code, signal) => {
-      if (this.child !== child) return;
-      const detail = this.stderrTail.trim();
-      const error = new Error(
-        `${this.options.label} process exited (code=${code ?? 'null'}, signal=${signal ?? 'null'})${
-          detail ? `: ${detail}` : ''
-        }`,
-      );
-      this.cleanup();
-      this.options.onExit?.(error);
+      if (this.child === child) {
+        const detail = this.stderrTail.trim();
+        const error = new Error(
+          `${this.options.label} process exited (code=${code ?? 'null'}, signal=${signal ?? 'null'})${
+            detail ? `: ${detail}` : ''
+          }`,
+        );
+        this.cleanup();
+        this.options.onExit?.(error);
+      }
+      this.finishExit();
     });
   }
 
@@ -118,9 +135,52 @@ export class StdioJsonClient {
     return child.kill(signal);
   }
 
+  /**
+   * Signals the spawned process group (`SIGKILL` when `force` is true, else
+   * `SIGTERM`) and waits strictly for the OS `exit` event (no timers or polling).
+   */
+  terminate(options?: {
+    force?: boolean;
+    reason?: string;
+  }): Promise<ProcessTerminationResult> {
+    if (this.terminatePromise) {
+      return this.terminatePromise;
+    }
+    const child = this.child;
+    const waitForExit = this.exitPromise;
+    if (!child) {
+      return Promise.resolve('already-exited');
+    }
+
+    const signal: NodeJS.Signals = options?.force ? 'SIGKILL' : 'SIGTERM';
+    this.cleanup();
+    this.options.onExit?.(
+      new Error(
+        options?.reason ??
+          `${this.options.label} client terminated (${signal}).`,
+      ),
+    );
+
+    const run = (async (): Promise<ProcessTerminationResult> => {
+      if (!child.stdin.destroyed) {
+        child.stdin.end();
+      }
+      const result = await signalProcessTree(child, signal);
+      if (waitForExit && child.exitCode === null && child.signalCode === null) {
+        await waitForExit;
+      }
+      return result;
+    })();
+    this.terminatePromise = run;
+    return run;
+  }
+
   async dispose(reason?: string): Promise<void> {
     const child = this.child;
     if (!child) {
+      if (this.exitPromise) {
+        await this.exitPromise;
+      }
       return;
     }
 
@@ -131,7 +191,7 @@ export class StdioJsonClient {
 
     if (!child.killed) {
       child.stdin.end();
-      child.kill();
+      await signalProcessTree(child, 'SIGTERM');
     }
   }
 
@@ -159,5 +219,11 @@ export class StdioJsonClient {
     this.readline?.close();
     this.readline = undefined;
     this.child = undefined;
+  }
+
+  private finishExit(): void {
+    const resolve = this.resolveExit;
+    this.resolveExit = undefined;
+    resolve?.();
   }
 }

@@ -124,7 +124,10 @@ export function readCodexSessionHistory(
   return codexHistoryCache.read(
     filePath,
     ({ mtimeMs }, raw) => parseCodexSessionHistory(raw, mtimeMs),
-    (history) => history.streaming !== true,
+    () => true,
+    (history, { mtimeMs }) =>
+      history.streaming !== true ||
+      Date.now() - mtimeMs <= CODEX_ACTIVE_TOOL_WINDOW_MS,
   );
 }
 

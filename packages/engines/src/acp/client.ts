@@ -1,4 +1,5 @@
 import { PendingRequestMap } from '../transport/pending-requests.js';
+import type { ProcessTerminationResult } from '../transport/process-kill.js';
 import { StdioJsonClient } from '../transport/stdio-json-client.js';
 import type {
   AcpAuthenticateParams,
@@ -171,6 +172,16 @@ export class AcpClient {
         this.notificationHandlers.delete(method);
       }
     };
+  }
+
+  terminate(options?: {
+    force?: boolean;
+    reason?: string;
+  }): Promise<ProcessTerminationResult> {
+    return this.transport.terminate({
+      force: options?.force,
+      reason: options?.reason ?? 'ACP client terminated.',
+    });
   }
 
   async dispose(): Promise<void> {

@@ -16,6 +16,7 @@ export class EngineAntigravity extends AcpEngine {
   override readonly envs = ['BINARY_PATH_ACP_ANTIGRAVITY'];
   override readonly knownDirectories = ['.local/bin'];
   protected override readonly authMethodId = 'oauth-personal';
+  protected override readonly isolateSessions = true;
   override readonly capabilities: EngineCapabilities = {
     streaming: true,
     modes: true,

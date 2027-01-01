@@ -30,6 +30,8 @@ import type {
   SlashCommandOption,
   StopBackgroundTaskRequest,
   StopBackgroundTaskResponse,
+  StopSessionRequest,
+  StopSessionResponse,
   SwitchEngineRequest,
   SwitchEngineResponse,
   WorkspaceChangedEvent,
@@ -340,12 +342,15 @@ export class SessionApiService {
     );
   }
 
-  abortSession(id: string): Promise<void> {
-    return this.transport.post<void>(
+  abortSession(
+    id: string,
+    payload: StopSessionRequest = {},
+  ): Promise<StopSessionResponse> {
+    return this.transport.post<StopSessionResponse>(
       `/api/sessions/${id}/abort`,
-      {},
+      payload,
       'sessions/abort',
-      { id },
+      { id, payload },
     );
   }
 

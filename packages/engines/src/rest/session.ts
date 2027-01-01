@@ -1,10 +1,14 @@
 import type {
   Engine,
+  EngineAbortOptions,
   EngineEvent,
   EngineModelOption,
   EnginePromptOptions,
 } from '@morse/core';
-import type { SlashCommandOption } from '@morse/protocol';
+import type {
+  SlashCommandOption,
+  StopSessionResponse,
+} from '@morse/protocol';
 import { BaseEngineSession } from '../session.js';
 
 export interface RestSessionCallbacks {
@@ -55,6 +59,33 @@ export class RestSession extends BaseEngineSession {
   async abort(): Promise<void> {
     await this.callbacks.abort(this.id);
     this.settlePrompt();
+  }
+
+  override async stop(
+    _options?: EngineAbortOptions,
+  ): Promise<StopSessionResponse> {
+    const startedAt = Date.now();
+    try {
+      await this.callbacks.abort(this.id);
+      this.settlePrompt();
+      return {
+        status: 'stopped',
+        method: 'protocol',
+        guaranteed: true,
+        durationMs: Date.now() - startedAt,
+      };
+    } catch (error) {
+      return {
+        status: 'unconfirmed',
+        method: 'protocol',
+        guaranteed: false,
+        durationMs: Date.now() - startedAt,
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Failed to cancel REST session.',
+      };
+    }
   }
 
   override async setModel(modelId: string): Promise<void> {

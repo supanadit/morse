@@ -13,6 +13,53 @@ export type ActiveSegmentDiff =
   | { kind: 'append'; messages: SessionMessage[] }
   | { kind: 'replace' };
 
+export interface ActiveSegmentBaseline {
+  readonly messageCount: number;
+  readonly lastTextLength: number;
+  readonly lastStepCount: number;
+}
+
+/**
+ * Captures the structural watermark of the active segment at stop/abort time
+ * so disk polling cannot resurrect `externalStreaming` or overwrite finalized
+ * `'failed'` steps until the transcript advances past the stopped snapshot.
+ */
+export function captureActiveSegmentBaseline(
+  messages: readonly SessionMessage[],
+  activeSegmentStartIndex: number,
+): ActiveSegmentBaseline {
+  const count = Math.max(0, messages.length - activeSegmentStartIndex);
+  const last = count > 0 ? messages.at(-1) : undefined;
+  return {
+    messageCount: count,
+    lastTextLength: last?.text.length ?? 0,
+    lastStepCount: last?.steps?.length ?? 0,
+  };
+}
+
+export function isSuppressedByStopBaseline(
+  baseline: ActiveSegmentBaseline | undefined,
+  nextActiveMessages: readonly SessionMessage[],
+): boolean {
+  if (!baseline) {
+    return false;
+  }
+  if (nextActiveMessages.length > baseline.messageCount) {
+    return false;
+  }
+  if (nextActiveMessages.length < baseline.messageCount) {
+    return true;
+  }
+  if (nextActiveMessages.length === 0) {
+    return true;
+  }
+  const last = nextActiveMessages.at(-1)!;
+  return (
+    last.text.length <= baseline.lastTextLength &&
+    (last.steps?.length ?? 0) <= baseline.lastStepCount
+  );
+}
+
 const MAX_INCREMENTAL_APPEND = 5;
 
 function stepsSemanticallyEqual(

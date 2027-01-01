@@ -37,19 +37,42 @@ export abstract class AcpEngine extends BaseEngine {
   private client?: AcpClient;
   private unsubscribeUpdates?: () => void;
   private readonly sessions = new Map<string, AcpSession>();
+  private readonly isolatedClients = new Set<AcpClient>();
   private readonly sessionCommands = new Map<string, SlashCommandOption[]>();
   private readonly loadingReplays = new Map<string, EngineEvent[]>();
   protected readonly authMethodId?: string;
+  /**
+   * When true, each created/loaded session owns a dedicated ACP subprocess so
+   * force-stopping one session terminates only its process group.
+   */
+  protected readonly isolateSessions: boolean = false;
 
   constructor(options: AcpEngineOptions = {}, native?: EngineNative) {
     super(options, native);
   }
 
   override async start(): Promise<void> {
-    if (this.client?.isRunning) {
+    if (this.isolateSessions) {
       return;
     }
+    await this.ensureSharedClient();
+  }
 
+  private async ensureSharedClient(): Promise<AcpClient> {
+    if (this.client?.isRunning) {
+      return this.client;
+    }
+
+    const client = await this.spawnAcpClient();
+    this.unsubscribeUpdates = client.onNotification(
+      'session/update',
+      (params) => this.handleSessionUpdate(params as AcpSessionUpdateParams),
+    );
+    this.client = client;
+    return client;
+  }
+
+  private async spawnAcpClient(): Promise<AcpClient> {
     const client = new AcpClient({
       command: this.executableCommand,
       args: this.args,
@@ -57,11 +80,6 @@ export abstract class AcpEngine extends BaseEngine {
       onServerRequest: (method, params) =>
         this.handleServerRequest(method, params),
     });
-
-    this.unsubscribeUpdates = client.onNotification(
-      'session/update',
-      (params) => this.handleSessionUpdate(params as AcpSessionUpdateParams),
-    );
 
     const initResult = await client.start({
       protocolVersion: 1,
@@ -78,40 +96,62 @@ export abstract class AcpEngine extends BaseEngine {
       try {
         await client.authenticate({ methodId: this.authMethodId });
       } catch (error) {
-        this.unsubscribeUpdates?.();
-        this.unsubscribeUpdates = undefined;
-        await client.dispose();
+        await client.terminate({ force: false });
         throw error;
       }
     }
-    this.client = client;
+    return client;
   }
 
   override async stop(): Promise<void> {
     this.unsubscribeUpdates?.();
     this.unsubscribeUpdates = undefined;
 
-    for (const session of [...this.sessions.values()]) {
-      await session.close();
-    }
+    await Promise.allSettled(
+      [...this.sessions.values()].map((session) => session.close()),
+    );
     this.sessions.clear();
 
-    await this.client?.dispose();
+    await Promise.allSettled(
+      [...this.isolatedClients].map((client) =>
+        client.terminate({ force: false }),
+      ),
+    );
+    this.isolatedClients.clear();
+
+    await this.client?.terminate({ force: false });
     this.client = undefined;
   }
 
   override async createSession(
     options: EngineSessionOptions,
   ): Promise<EngineSession> {
-    const client = this.requireClient();
-    const result = await client.newSession({
-      cwd: options.cwd,
-      ...(options.additionalDirectories
-        ? { additionalDirectories: options.additionalDirectories }
-        : {}),
-    });
+    const { client, unsubscribe, isolated } = await this.acquireSessionClient();
+    try {
+      const result = await client.newSession({
+        cwd: options.cwd,
+        ...(options.additionalDirectories
+          ? { additionalDirectories: options.additionalDirectories }
+          : {}),
+      });
 
-    return this.trackSession(result.sessionId, options.cwd, client, result);
+      return this.trackSession(
+        result.sessionId,
+        options.cwd,
+        client,
+        result,
+        undefined,
+        isolated,
+        unsubscribe,
+      );
+    } catch (error) {
+      if (isolated) {
+        unsubscribe?.();
+        this.isolatedClients.delete(client);
+        await client.terminate({ force: false });
+      }
+      throw error;
+    }
   }
 
   protected loadSessionMeta(
@@ -124,7 +164,7 @@ export abstract class AcpEngine extends BaseEngine {
     sessionId: string,
     cwd: string,
   ): Promise<EngineSession> {
-    const client = this.requireClient();
+    const { client, unsubscribe, isolated } = await this.acquireSessionClient();
     const replayBuffer: EngineEvent[] = [];
     this.loadingReplays.set(sessionId, replayBuffer);
     try {
@@ -140,7 +180,16 @@ export abstract class AcpEngine extends BaseEngine {
         client,
         result,
         replayBuffer,
+        isolated,
+        unsubscribe,
       );
+    } catch (error) {
+      if (isolated) {
+        unsubscribe?.();
+        this.isolatedClients.delete(client);
+        await client.terminate({ force: false });
+      }
+      throw error;
     } finally {
       this.loadingReplays.delete(sessionId);
     }
@@ -153,7 +202,9 @@ export abstract class AcpEngine extends BaseEngine {
     let acpError: unknown;
 
     try {
-      const client = this.requireClient();
+      const client = this.isolateSessions
+        ? await this.ensureSharedClient()
+        : this.requireClient();
       const all: EngineSessionSummary[] = [];
       const seenCursors = new Set<string>();
       let cursor: string | undefined;
@@ -218,7 +269,9 @@ export abstract class AcpEngine extends BaseEngine {
     cwd: string,
     options?: EngineSessionForkOptions,
   ): Promise<EngineSession> {
-    const client = this.requireClient();
+    const client = this.isolateSessions
+      ? await this.ensureSharedClient()
+      : this.requireClient();
     const forked = await client.forkSession({
       sessionId,
       cwd,
@@ -228,9 +281,27 @@ export abstract class AcpEngine extends BaseEngine {
   }
 
   override async deleteSession(sessionId: string): Promise<void> {
-    const client = this.requireClient();
+    const client = this.isolateSessions
+      ? await this.ensureSharedClient()
+      : this.requireClient();
     await client.deleteSession({ sessionId });
     this.sessions.delete(sessionId);
+  }
+
+  private async acquireSessionClient(): Promise<{
+    client: AcpClient;
+    unsubscribe?: () => void;
+    isolated: boolean;
+  }> {
+    if (!this.isolateSessions) {
+      return { client: this.requireClient(), isolated: false };
+    }
+    const client = await this.spawnAcpClient();
+    this.isolatedClients.add(client);
+    const unsubscribe = client.onNotification('session/update', (params) =>
+      this.handleSessionUpdate(params as AcpSessionUpdateParams),
+    );
+    return { client, unsubscribe, isolated: true };
   }
 
   private requireClient(): AcpClient {
@@ -246,6 +317,8 @@ export abstract class AcpEngine extends BaseEngine {
     client: AcpClient,
     initResult?: AcpSessionNewResult | AcpSessionLoadResult,
     replayEvents?: EngineEvent[],
+    isolated = false,
+    unsubscribe?: () => void,
   ): AcpSession {
     const supportsClose = Boolean(
       client.initializeResult?.agentCapabilities?.sessionCapabilities?.close,
@@ -267,6 +340,7 @@ export abstract class AcpEngine extends BaseEngine {
     const session = new AcpSession(sessionId, cwd, this, client, {
       supportsClose,
       supportsEmbeddedContext,
+      isolatedProcess: isolated,
       models,
       currentModelId,
       modes,
@@ -278,6 +352,10 @@ export abstract class AcpEngine extends BaseEngine {
       commands,
       replayEvents,
       onClose: () => {
+        if (isolated) {
+          unsubscribe?.();
+          this.isolatedClients.delete(client);
+        }
         this.sessions.delete(sessionId);
         this.sessionCommands.delete(sessionId);
       },

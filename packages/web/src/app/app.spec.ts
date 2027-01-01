@@ -207,7 +207,12 @@ describe('App', () => {
                 createdAt: '2026-12-10T00:01:00.000Z',
               },
             }),
-            abortSession: async () => {},
+            abortSession: async () => ({
+              status: 'stopped' as const,
+              method: 'protocol' as const,
+              guaranteed: true,
+              durationMs: 1,
+            }),
             deleteSession: async () => {},
             subscribeGlobalSessionEvents: (
               onEvent: (event: GlobalSessionEvent) => void,

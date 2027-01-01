@@ -172,3 +172,175 @@ describe('SessionsRuntime.sendPrompt turn phases', () => {
     await runtime.dispose();
   });
 });
+
+describe('SessionsRuntime.abortSession cancel fence', () => {
+  it('suppresses trailing unsolicited ACP updates until the aborted prompt settles', async () => {
+    let activeSession!: PromptSession;
+    let resolvePrompt!: () => void;
+    const engine = new PromptEngine();
+    (engine.capabilities as { unsolicitedUpdates?: boolean }).unsolicitedUpdates = true;
+    const origCreate = engine.createSession.bind(engine);
+    engine.createSession = async (options) => {
+      const session = (await origCreate(options)) as PromptSession;
+      activeSession = session;
+      session.prompt = async () => {
+        session['emit']({
+          type: 'session/update',
+          sessionId: session.id,
+          payload: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'tool-1',
+            title: 'schedule',
+            status: 'in_progress',
+          },
+        });
+        await new Promise<void>((resolve) => {
+          resolvePrompt = resolve;
+        });
+      };
+      return session;
+    };
+
+    const runtime = makeRuntime(engine);
+    const created = await runtime.createSession({ engineId: 'fake' });
+    await runtime.sendPrompt(created.id, { text: 'Wait for CI' });
+    await vi.waitFor(() => expect(resolvePrompt).toBeDefined());
+    await runtime.enqueuePrompt(created.id, { text: 'queued-item' });
+
+    await runtime.abortSession(created.id);
+
+    // Simulate dying tool_call_update emitted after cancel notification flushed
+    // but before session/prompt responded.
+    activeSession['emit']({
+      type: 'session/update',
+      sessionId: activeSession.id,
+      payload: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'tool-1',
+        title: 'schedule',
+        status: 'in_progress',
+      },
+    });
+
+    const stopped = await runtime.getSession(created.id);
+    expect(stopped.streaming).toBe(false);
+    expect(stopped.queuePaused).toBe('stopped');
+    const lastStep = stopped.messages
+      .at(-1)
+      ?.segments?.find((seg) => seg.kind === 'steps')
+      ?.steps.at(-1);
+    expect(lastStep?.status).toBe('failed');
+
+    // Once the aborted prompt settles, the fence clears so future wakes work.
+    resolvePrompt();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    activeSession['emit']({
+      type: 'session/update',
+      sessionId: activeSession.id,
+      payload: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'Future wake' },
+      },
+    });
+    const woken = await runtime.getSession(created.id);
+    expect(woken.streaming).toBe(true);
+    expect(woken.messages.at(-1)?.text).toBe('Future wake');
+
+    await runtime.dispose();
+  });
+
+  it('cancels pending interactions during dispatchOverride before sending queued item', async () => {
+    const engine = new PromptEngine();
+    const prompts: string[] = [];
+    let resolveFirst!: () => void;
+    const origCreate = engine.createSession.bind(engine);
+    engine.createSession = async (options) => {
+      const session = (await origCreate(options)) as PromptSession;
+      session.prompt = async (text) => {
+        prompts.push(text);
+        if (prompts.length === 1) {
+          await new Promise<void>((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+      };
+      return session;
+    };
+
+    let interactionHandler!: (req: {
+      kind: 'permission';
+      sessionId: string;
+      title: string;
+      options: Array<{ id: string; label: string; kind: string }>;
+    }) => Promise<{ action: string }>;
+    const engines = {
+      getOrStartEngine: vi.fn().mockResolvedValue(engine),
+      getCachedCommands: vi.fn().mockReturnValue(undefined),
+      readSessionHistory: vi.fn().mockResolvedValue(undefined),
+      setInteractionHandler: vi.fn((fn) => {
+        interactionHandler = fn;
+      }),
+    } as unknown as EnginesRuntime;
+    const runtime = new SessionsRuntime(engines, {
+      store: new InMemorySessionStore(),
+      defaultCwd: () => '/repo',
+    });
+    const created = await runtime.createSession({ engineId: 'fake' });
+    await runtime.sendPrompt(created.id, { text: 'first' });
+    await vi.waitFor(() => expect(resolveFirst).toBeDefined());
+
+    const interactionPromise = interactionHandler({
+      kind: 'permission',
+      sessionId: 's-1',
+      title: 'Allow?',
+      options: [{ id: 'allow', label: 'Allow', kind: 'allow_once' }],
+    });
+    const queued = await runtime.enqueuePrompt(created.id, { text: 'override' });
+    const itemId = queued.queue[0]!.id;
+
+    await runtime.sendQueuedNow(created.id, itemId);
+    await expect(interactionPromise).resolves.toEqual({ action: 'cancel' });
+    resolveFirst();
+    await runtime.dispose();
+  });
+
+  it('detaches a force-killed session so the next prompt starts a fresh worker', async () => {
+    const engine = new PromptEngine();
+    let loads = 0;
+    const closeSpy = vi.fn(async () => {});
+    const origCreate = engine.createSession.bind(engine);
+    engine.createSession = async (options) => {
+      const session = (await origCreate(options)) as PromptSession;
+      session.stop = async (opts) => ({
+        status: opts?.force ? 'forced' : 'stopped',
+        method: opts?.force ? 'kill' : 'protocol',
+        guaranteed: true,
+        durationMs: 1,
+      });
+      session.close = closeSpy;
+      return session;
+    };
+    const origLoad = engine.loadSession.bind(engine);
+    engine.loadSession = async (id) => {
+      loads += 1;
+      return origLoad(id);
+    };
+
+    const runtime = makeRuntime(engine);
+    const created = await runtime.createSession({ engineId: 'fake' });
+    await runtime.sendPrompt(created.id, { text: 'first' });
+
+    const res = await runtime.abortSession(created.id, { force: true });
+    expect(res).toMatchObject({
+      status: 'forced',
+      method: 'kill',
+      guaranteed: true,
+    });
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+
+    await runtime.sendPrompt(created.id, { text: 'after-force' });
+    expect(loads).toBe(1);
+    await runtime.dispose();
+  });
+});

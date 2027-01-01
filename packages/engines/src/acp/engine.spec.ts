@@ -296,4 +296,71 @@ describe('AcpEngine & AcpSession', () => {
     expect(extractModels(result).currentModelId).toBe('gemini-4-neon');
     expect(extractModes(result).currentModeId).toBe('build');
   });
+
+  it('isolates per-session ACP processes so force-stopping one leaves siblings alive', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'morse-acp-iso-'));
+    tempDirs.push(dir);
+    const serverPath = await writeMockNodeCli(
+      dir,
+      'mock-acp-iso',
+      `import { createInterface } from 'node:readline';
+
+let seq = 0;
+const rl = createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  const reply = (result) => {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result }) + '\\n');
+  };
+  switch (req.method) {
+    case 'initialize':
+      reply({ protocolVersion: 1, agentCapabilities: { loadSession: true } });
+      break;
+    case 'session/new':
+      seq += 1;
+      reply({ sessionId: 'iso-' + process.pid + '-' + seq });
+      break;
+    case 'session/prompt':
+      if (req.params.prompt?.[0]?.text === 'hang') {
+        // Intentionally never reply to test force kill without timers.
+        return;
+      }
+      reply({ stopReason: 'end_turn' });
+      break;
+    case 'session/cancel':
+      break;
+    default:
+      reply({});
+  }
+});
+`,
+    );
+
+    class IsolatedMockAcpEngine extends MockAcpEngine {
+      protected override readonly isolateSessions = true;
+    }
+
+    const engine = new IsolatedMockAcpEngine(serverPath);
+    await engine.start();
+    const s1 = await engine.createSession({ cwd: '/tmp/a' });
+    const s2 = await engine.createSession({ cwd: '/tmp/b' });
+    expect(s1.id).not.toBe(s2.id);
+    expect(s1.isolatedProcess).toBe(true);
+    expect(s2.isolatedProcess).toBe(true);
+
+    const hangPromise = s1.prompt('hang').catch(() => {});
+    const stopResult = await s1.stop!({ force: true });
+    await hangPromise;
+    expect(stopResult).toMatchObject({
+      status: 'forced',
+      method: 'kill',
+      guaranteed: true,
+    });
+
+    // Sibling session remains completely healthy and responsive.
+    await expect(s2.prompt('ping')).resolves.toBeUndefined();
+    await s2.close();
+    await engine.stop();
+  });
 });

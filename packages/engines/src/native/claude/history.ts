@@ -93,7 +93,10 @@ export function readClaudeSessionHistory(
   return claudeHistoryCache.read(
     filePath,
     ({ mtimeMs }, raw) => parseClaudeSessionHistory(raw, mtimeMs),
-    (history) => history.streaming !== true,
+    () => true,
+    (history, { mtimeMs }) =>
+      history.streaming !== true ||
+      Date.now() - mtimeMs <= CLAUDE_ACTIVE_TOOL_WINDOW_MS,
   );
 }
 
