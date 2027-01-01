@@ -13,6 +13,8 @@ import {
   type SessionStreamEvent,
 } from '@core/api/session-api.service';
 import { WorkspaceApiService } from '@core/api/workspace-api.service';
+import { InteractionCard } from '@features/transcript/components/interaction-card/interaction-card';
+import { TurnMinimap } from '@features/transcript/components/turn-minimap/turn-minimap';
 import { CODE_VIEWER_LOADER } from '@features/workspace/components/code-viewer/code-viewer-loader';
 import { WORKSPACE_ITEM_MIME } from '@shared/domain/workspace-drag';
 
@@ -1672,5 +1674,76 @@ describe('App', () => {
       true,
     );
     expect(app.activity()?.detail).toBe('Running tests...');
+  });
+
+  it('keeps chat-column gutters symmetric and turn minimap behind the floating dock', async () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('.session-item') as HTMLElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const cardFixture = TestBed.createComponent(InteractionCard);
+    cardFixture.componentRef.setInput('interaction', {
+      id: 'int-1',
+      sessionId: mockDetail.id,
+      kind: 'elicitation',
+      title: 'Confirm',
+      description: '',
+      createdAt: '2026-12-10T00:00:00.000Z',
+    });
+    cardFixture.detectChanges();
+
+    const minimapFixture = TestBed.createComponent(TurnMinimap);
+    minimapFixture.componentRef.setInput('turns', [
+      { id: 't1', text: 'One' },
+      { id: 't2', text: 'Two' },
+    ]);
+    minimapFixture.detectChanges();
+
+    const styles = Array.from(document.querySelectorAll('style'))
+      .map((s) => s.textContent ?? '')
+      .join('\n');
+
+    expect(styles).toMatch(/\.stage[^{]*\{[^}]*--chat-gutter:\s*20px/);
+    expect(styles).toMatch(
+      /\.composer-wrap[^{]*\{[^}]*padding:\s*0\s+var\(--chat-gutter,\s*20px\)\s+12px/,
+    );
+    expect(styles).toMatch(
+      /\.transcript[^{]*\{[^}]*padding:\s*14px\s+var\(--chat-gutter,\s*20px\)\s+216px/,
+    );
+    expect(styles).toMatch(
+      /\.error-banner[^{]*\{[^}]*width:\s*calc\(100%\s*-\s*2\s*\*\s*var\(--chat-gutter\)\)/,
+    );
+    expect(styles).toMatch(
+      /\.subagent-readonly-bar[^{]*\{[^}]*width:\s*calc\(100%\s*-\s*2\s*\*\s*var\(--chat-gutter\)\)/,
+    );
+    const cardHostAttr = Array.from(
+      (cardFixture.nativeElement as HTMLElement).attributes,
+    ).find((a) => a.name.startsWith('_nghost-'))?.name;
+    expect(cardHostAttr).toBeDefined();
+    expect(styles).toMatch(
+      new RegExp(
+        `\\[${cardHostAttr}\\]\\s*\\{[^}]*padding:\\s*0\\s+var\\(--chat-gutter,\\s*20px\\)`,
+      ),
+    );
+    expect(styles).not.toMatch(/36px\s+[\d.]+\w*\s+20px/);
+    expect(styles).not.toContain('translateX(-8px)');
+    expect(styles).not.toContain('calc(100% - 56px)');
+
+    const dockZ = Number(
+      styles.match(/\.floating-dock[^{]*\{[^}]*z-index:\s*(\d+)/)?.[1],
+    );
+    const railZ = Number(
+      styles.match(/\.rail[^{]*\{[^}]*z-index:\s*(\d+)/)?.[1],
+    );
+    expect(Number.isFinite(dockZ)).toBe(true);
+    expect(Number.isFinite(railZ)).toBe(true);
+    expect(dockZ).toBeGreaterThan(railZ);
   });
 });
