@@ -5,7 +5,7 @@ import type {
   SessionTraceStep,
   SessionUsage,
 } from '@morse/protocol';
-import type { HotSession, StoppedBackgroundTaskOverride } from './hot-session.js';
+import type { HotSession } from './hot-session.js';
 
 export type ActiveSegmentDiff =
   | { kind: 'none' }
@@ -232,53 +232,30 @@ export function hasBackgroundTasksChanged(
 }
 
 /**
- * Merges local stop/kill overrides onto a fresh disk background-task snapshot
- * so stopped tasks do not flip back to "running" when the engine transcript
- * lacks an explicit exit record. Prunes overrides once disk catches up.
+ * Keeps only currently active (`status === 'running'`) processes/timers while
+ * preserving subagents across both running and terminal states so users can
+ * inspect completed subagent runs. Only running items count toward
+ * `backgroundActive` and `activeSubagents`.
  */
-export function mergeStoppedBackgroundTaskOverrides(
+export function filterActiveBackgroundTasks(
   diskTasks: readonly SessionBackgroundTask[] | undefined,
-  overrides: Map<string, StoppedBackgroundTaskOverride> | undefined,
 ): {
   backgroundTasks?: SessionBackgroundTask[];
   backgroundActive?: true;
   activeSubagents?: number;
 } {
   if (!diskTasks || diskTasks.length === 0) {
-    overrides?.clear();
     return {};
   }
-
-  const seenIds = new Set<string>();
-  const merged = diskTasks.map((t) => {
-    seenIds.add(t.id);
-    const override = overrides?.get(t.id);
-    if (!override) {
-      return { ...t };
-    }
-    if (t.status !== 'running') {
-      overrides!.delete(t.id);
-      return { ...t };
-    }
-    return {
-      ...t,
-      status: override.status,
-      completedAt: override.completedAt,
-      currentActivity: override.note,
-    };
-  });
-
-  if (overrides && overrides.size > 0) {
-    for (const id of [...overrides.keys()]) {
-      if (!seenIds.has(id)) {
-        overrides.delete(id);
-      }
-    }
+  const kept = diskTasks
+    .filter((t) => t.status === 'running' || t.kind === 'subagent')
+    .map((t) => ({ ...t }));
+  if (kept.length === 0) {
+    return {};
   }
-
-  const running = merged.filter((t) => t.status === 'running').length;
+  const running = kept.filter((t) => t.status === 'running').length;
   return {
-    backgroundTasks: merged,
+    backgroundTasks: kept,
     ...(running > 0
       ? { backgroundActive: true as const, activeSubagents: running }
       : {}),
@@ -316,14 +293,11 @@ export function applyDiskHistorySnapshot(
   if (local.usage) {
     target.usage = { ...(target.usage ?? {}), ...local.usage };
   }
-  const mergedBg = mergeStoppedBackgroundTaskOverrides(
-    local.backgroundTasks,
-    target.stoppedBackgroundTasks,
-  );
   if (local.backgroundTasks && local.backgroundTasks.length > 0) {
-    target.backgroundActive = mergedBg.backgroundActive;
-    target.activeSubagents = mergedBg.activeSubagents;
-    target.backgroundTasks = mergedBg.backgroundTasks;
+    const activeBg = filterActiveBackgroundTasks(local.backgroundTasks);
+    target.backgroundActive = activeBg.backgroundActive;
+    target.activeSubagents = activeBg.activeSubagents;
+    target.backgroundTasks = activeBg.backgroundTasks;
   } else {
     target.backgroundActive = local.backgroundActive ? true : undefined;
     target.activeSubagents =

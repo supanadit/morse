@@ -12,6 +12,7 @@ import type {
   ReconcileEngineSummary,
   ReconcileSessionsResponse,
   SessionActivity,
+  SessionBackgroundTask,
 } from '@morse/protocol';
 import type { EnginesRuntime } from '../engines/engines-runtime.js';
 import type { EventChannel, RuntimeEvent, RuntimeLogger } from '../errors.js';
@@ -20,9 +21,9 @@ import type { SessionAttachmentStore } from './session-attachment-store.js';
 import {
   applyDiskHistorySnapshot,
   diffActiveSegmentUpdate,
+  filterActiveBackgroundTasks,
   hasBackgroundTasksChanged,
   hasDiskUsageChanged,
-  mergeStoppedBackgroundTaskOverrides,
 } from './session-disk-sync.js';
 import { registerSegmentContinuation } from './session-engine-switch.js';
 import {
@@ -30,7 +31,10 @@ import {
   deriveExternalActivity,
 } from './session-event-parser.js';
 import { decorateSegmentMessages } from './session-handoff.js';
-import { computeActiveSegmentIndex } from './session-projection.js';
+import {
+  computeActiveSegmentIndex,
+  toSessionSummary,
+} from './session-projection.js';
 import type { SessionQueueManager } from './session-queue-manager.js';
 import {
   isAcpExternalActive,
@@ -44,6 +48,7 @@ export interface ReconcilerDeps {
     | 'listEngineSessions'
     | 'getOrStartEngine'
     | 'readSessionHistory'
+    | 'listBackgroundTasks'
   >;
   store: Pick<
     SessionStore,
@@ -162,6 +167,151 @@ export async function runReconcileAllSessions(
 }
 
 /**
+ * Ensures newly discovered child subagent sessions exist in `store` and emits
+ * `session/upsert` so the sidebar nests them immediately under the parent and
+ * clicking "Open →" loads them without requiring a manual reconcile.
+ */
+async function materializeSubagentRecords(
+  deps: {
+    store?: Pick<SessionStore, 'read' | 'write'>;
+    globalEvents$?: EventChannel<RuntimeEvent>;
+  },
+  parent: HotSession,
+  tasks: readonly SessionBackgroundTask[] | undefined,
+  forceEmitAll: boolean,
+): Promise<void> {
+  if (!tasks || tasks.length === 0 || !deps.store) {
+    return;
+  }
+  const nowMs = Date.now();
+  for (const task of tasks) {
+    if (task.kind !== 'subagent' || !task.childSessionId || !task.engineTaskId) {
+      continue;
+    }
+    const existing = await deps.store.read(task.childSessionId);
+    const createdAtMs = task.startedAt ? Date.parse(task.startedAt) : nowMs;
+    const updatedAtMs = task.completedAt ? Date.parse(task.completedAt) : nowMs;
+    let record: MorseSessionRecord;
+    let wrote = false;
+    if (!existing) {
+      record = {
+        version: 2,
+        id: task.childSessionId,
+        title: task.title || 'Subagent',
+        cwd: parent.record.cwd,
+        engineRef: {
+          engine: parent.record.engineRef.engine,
+          sessionId: task.engineTaskId,
+        },
+        parentId: parent.record.id,
+        subagent: true,
+        origin: 'subagent',
+        messageCount: 0,
+        createdAt: Number.isFinite(createdAtMs) ? createdAtMs : nowMs,
+        updatedAt: Number.isFinite(updatedAtMs) ? updatedAtMs : nowMs,
+      };
+      await deps.store.write(record);
+      wrote = true;
+    } else {
+      const nextTitle =
+        task.title &&
+        (!existing.title ||
+          existing.title === 'Untitled session' ||
+          existing.title === 'Subagent')
+          ? task.title
+          : existing.title;
+      const needsUpdate =
+        existing.parentId !== parent.record.id ||
+        existing.subagent !== true ||
+        nextTitle !== existing.title;
+      if (needsUpdate) {
+        record = {
+          ...existing,
+          title: nextTitle,
+          parentId: parent.record.id,
+          subagent: true,
+          origin: existing.origin ?? 'subagent',
+          updatedAt: Math.max(
+            existing.updatedAt,
+            Number.isFinite(updatedAtMs) ? updatedAtMs : nowMs,
+          ),
+        };
+        await deps.store.write(record);
+        wrote = true;
+      } else {
+        record = existing;
+      }
+    }
+    if ((wrote || forceEmitAll) && deps.globalEvents$) {
+      deps.globalEvents$.next({
+        type: 'session/upsert',
+        data: {
+          ...toSessionSummary(record),
+          streaming: task.status === 'running',
+        },
+      });
+    }
+  }
+}
+
+/**
+ * Queries the engine's own real-time background-task/process API independently
+ * of transcript caching or streaming state. When the engine returns an array,
+ * it is the sole authoritative owner of `managed.backgroundTasks`.
+ *
+ * Returns `true` if the engine provided an authoritative live list.
+ */
+export async function syncHotSessionBackgroundTasks(
+  deps: Pick<ReconcilerDeps, 'enginesService' | 'emitSessionUpsert' | 'isShuttingDown'> &
+    Partial<Pick<ReconcilerDeps, 'store' | 'globalEvents$'>>,
+  managed: HotSession,
+): Promise<boolean> {
+  if (deps.isShuttingDown() || !deps.enginesService.listBackgroundTasks) {
+    return false;
+  }
+  if (managed.bgSyncInFlight) {
+    managed.bgSyncDirty = true;
+    return true;
+  }
+  managed.bgSyncInFlight = true;
+  let authoritative = false;
+  try {
+    do {
+      managed.bgSyncDirty = false;
+      const live = await deps.enginesService.listBackgroundTasks(
+        managed.record.engineRef.engine,
+        managed.record.engineRef.sessionId,
+        { file: managed.record.engineRef.file, cwd: managed.record.cwd },
+      );
+      if (live === undefined) {
+        return false;
+      }
+      authoritative = true;
+      const activeBg = filterActiveBackgroundTasks(live);
+      const prevBackground = Boolean(managed.backgroundActive);
+      const nextBackground = Boolean(activeBg.backgroundActive);
+      const prevSubagents = managed.activeSubagents;
+      const nextSubagents = activeBg.activeSubagents;
+      const nextTasks = activeBg.backgroundTasks;
+      const changed =
+        prevBackground !== nextBackground ||
+        prevSubagents !== nextSubagents ||
+        hasBackgroundTasksChanged(managed.backgroundTasks, nextTasks);
+      if (changed) {
+        managed.backgroundActive = nextBackground ? true : undefined;
+        managed.activeSubagents = nextSubagents;
+        managed.backgroundTasks = nextTasks;
+        deps.emitSessionUpsert(managed);
+      }
+      await materializeSubagentRecords(deps, managed, nextTasks, changed);
+    } while (managed.bgSyncDirty && !deps.isShuttingDown());
+  } finally {
+    managed.bgSyncInFlight = false;
+  }
+  return authoritative;
+}
+
+/**
  * Refreshes a non-streaming hot session's active segment from local disk
  * history without emitting live sync events.
  */
@@ -196,14 +346,11 @@ export async function refreshHotSessionFromDisk(
       activeIdx,
       managed.record.engineRef.engine,
     );
-    const mergedBg = mergeStoppedBackgroundTaskOverrides(
-      local.backgroundTasks,
-      managed.stoppedBackgroundTasks,
-    );
     if (local.backgroundTasks && local.backgroundTasks.length > 0) {
-      managed.backgroundActive = mergedBg.backgroundActive;
-      managed.activeSubagents = mergedBg.activeSubagents;
-      managed.backgroundTasks = mergedBg.backgroundTasks;
+      const activeBg = filterActiveBackgroundTasks(local.backgroundTasks);
+      managed.backgroundActive = activeBg.backgroundActive;
+      managed.activeSubagents = activeBg.activeSubagents;
+      managed.backgroundTasks = activeBg.backgroundTasks;
     } else {
       managed.backgroundActive = local.backgroundActive ? true : undefined;
       managed.activeSubagents =
@@ -317,27 +464,33 @@ export async function syncHotSessionFromDisk(
     }
     managed.lastDiskSnapshot = local;
 
+    const liveAuthoritative = await syncHotSessionBackgroundTasks(deps, managed);
     const id = managed.record.id;
     const prevExternal = Boolean(managed.externalStreaming);
     const nextExternal = Boolean(local.streaming);
     const hasDiskTasks = Boolean(
       local.backgroundTasks && local.backgroundTasks.length > 0,
     );
-    const mergedBg = mergeStoppedBackgroundTaskOverrides(
-      local.backgroundTasks,
-      managed.stoppedBackgroundTasks,
-    );
+    const activeBg = filterActiveBackgroundTasks(local.backgroundTasks);
     const prevBackground = Boolean(managed.backgroundActive);
-    const nextBackground = hasDiskTasks
-      ? Boolean(mergedBg.backgroundActive)
-      : Boolean(local.backgroundActive);
+    const nextBackground = liveAuthoritative
+      ? prevBackground
+      : hasDiskTasks
+        ? Boolean(activeBg.backgroundActive)
+        : Boolean(local.backgroundActive);
     const prevSubagents = managed.activeSubagents;
-    const nextSubagents = hasDiskTasks
-      ? mergedBg.activeSubagents
-      : local.activeSubagents !== undefined && local.activeSubagents > 0
-        ? local.activeSubagents
+    const nextSubagents = liveAuthoritative
+      ? prevSubagents
+      : hasDiskTasks
+        ? activeBg.activeSubagents
+        : local.activeSubagents !== undefined && local.activeSubagents > 0
+          ? local.activeSubagents
+          : undefined;
+    const nextTasks = liveAuthoritative
+      ? managed.backgroundTasks
+      : hasDiskTasks
+        ? activeBg.backgroundTasks
         : undefined;
-    const nextTasks = hasDiskTasks ? mergedBg.backgroundTasks : undefined;
 
     const activeIdx = computeActiveSegmentIndex(managed.record);
     const nextActiveMessages = decorateSegmentMessages(
@@ -399,7 +552,19 @@ export async function syncHotSessionFromDisk(
     }
 
     if (messagesChanged) {
+      const preservedBg = liveAuthoritative
+        ? {
+            backgroundActive: managed.backgroundActive,
+            activeSubagents: managed.activeSubagents,
+            backgroundTasks: managed.backgroundTasks,
+          }
+        : undefined;
       applyDiskHistorySnapshot(managed, local, nextActiveMessages);
+      if (preservedBg) {
+        managed.backgroundActive = preservedBg.backgroundActive;
+        managed.activeSubagents = preservedBg.activeSubagents;
+        managed.backgroundTasks = preservedBg.backgroundTasks;
+      }
       await deps.attachments.hydrate(managed.record.id, managed.messages);
       managed.record.updatedAt = Date.now();
       deps.syncRecordMessageCounts(managed);
@@ -505,7 +670,8 @@ export async function resumeColdSession(
     | 'initializeMultiSegmentPrefix'
     | 'applyReplayEvent'
     | 'syncRecordMessageCounts'
-  >,
+  > &
+    Partial<Pick<ReconcilerDeps, 'globalEvents$'>>,
   record: MorseSessionRecord,
 ): Promise<HotSession> {
   const segments = recordSegments(record);
@@ -540,10 +706,27 @@ export async function resumeColdSession(
       local.activeSubagents !== undefined && local.activeSubagents > 0
         ? local.activeSubagents
         : undefined;
-    managed.backgroundTasks =
-      local.backgroundTasks && local.backgroundTasks.length > 0
-        ? local.backgroundTasks.map((t) => ({ ...t }))
-        : undefined;
+    managed.backgroundTasks = undefined;
+    if (local.backgroundTasks && local.backgroundTasks.length > 0) {
+      const activeBg = filterActiveBackgroundTasks(local.backgroundTasks);
+      managed.backgroundActive = activeBg.backgroundActive;
+      managed.activeSubagents = activeBg.activeSubagents;
+      managed.backgroundTasks = activeBg.backgroundTasks;
+    }
+    if (deps.enginesService.listBackgroundTasks) {
+      const live = await deps.enginesService.listBackgroundTasks(
+        activeSeg.engine,
+        activeSeg.sessionId,
+        { file: activeSeg.file, cwd: record.cwd },
+      );
+      if (live !== undefined) {
+        const activeBg = filterActiveBackgroundTasks(live);
+        managed.backgroundActive = activeBg.backgroundActive;
+        managed.activeSubagents = activeBg.activeSubagents;
+        managed.backgroundTasks = activeBg.backgroundTasks;
+      }
+    }
+    await materializeSubagentRecords(deps, managed, managed.backgroundTasks, false);
     managed.lastDiskSnapshot = local;
     return managed;
   }

@@ -20,12 +20,6 @@ export interface PendingInteractionEntry {
   resolve: (resolution: ResolveInteractionRequest) => void;
 }
 
-export interface StoppedBackgroundTaskOverride {
-  status: 'killed' | 'completed';
-  completedAt: string;
-  note?: string;
-}
-
 export interface HotSessionInit {
   record: MorseSessionRecord;
   engineSession?: EngineSession;
@@ -63,11 +57,13 @@ export class HotSession {
   backgroundActive?: boolean;
   activeSubagents?: number;
   backgroundTasks?: SessionBackgroundTask[];
-  stoppedBackgroundTasks?: Map<string, StoppedBackgroundTaskOverride>;
   currentActivity?: SessionActivity;
   diskWatchRefCount?: number;
   diskWatchTimer?: NodeJS.Timeout;
   diskSyncInFlight?: boolean;
+  bgSyncInFlight?: boolean;
+  bgSyncDirty?: boolean;
+  bgWatchUnsubscribe?: () => void;
   currentModelId?: string;
   currentModeId?: string;
   currentThinkingLevel?: string;

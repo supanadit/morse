@@ -5,7 +5,6 @@ import {
 } from '@morse/core';
 import type {
   PromptAttachment,
-  SessionBackgroundTask,
   SessionMessage,
   SessionTraceStep,
   SessionUsage,
@@ -66,12 +65,11 @@ export interface TranscriptUsageInput {
 
 /**
  * Accumulates one engine transcript (messages, ordered trace steps, tool-call
- * pairing, usage totals, background tasks) and projects it into
- * {@link EngineSessionHistory}.
+ * pairing, usage totals) and projects it into {@link EngineSessionHistory}.
  *
  * Engine readers only map their own wire format onto these calls: assistant
- * segmentation, tool-step pairing, usage maths, the streaming window and the
- * background-task projection live here once instead of per reader.
+ * segmentation, tool-step pairing, usage maths, and the streaming window live
+ * here once instead of per reader.
  */
 export class TranscriptBuilder {
   readonly messages: SessionMessage[] = [];
@@ -82,8 +80,6 @@ export class TranscriptBuilder {
 
   private readonly toolSteps = new Map<string, SessionTraceStep>();
   private readonly unmatchedToolIds = new Set<string>();
-  private readonly backgroundTasks = new Map<string, SessionBackgroundTask>();
-  private lastRunningTask?: SessionBackgroundTask;
   private readonly totals: Required<
     Pick<
       TranscriptUsageInput,
@@ -281,41 +277,10 @@ export class TranscriptBuilder {
     this.hasUsage = true;
   }
 
-  addBackgroundTask(key: string, task: SessionBackgroundTask): void {
-    this.backgroundTasks.set(key, task);
-    if (task.status === 'running') {
-      this.lastRunningTask = task;
-    }
-  }
-
-  backgroundTask(key: string): SessionBackgroundTask | undefined {
-    return this.backgroundTasks.get(key);
-  }
-
-  findRunningTask(
-    kind?: SessionBackgroundTask['kind'],
-  ): SessionBackgroundTask | undefined {
-    const cached = this.lastRunningTask;
-    if (cached && cached.status === 'running' && (!kind || cached.kind === kind)) {
-      return cached;
-    }
-    for (const task of this.backgroundTasks.values()) {
-      if (task.status === 'running' && (!kind || task.kind === kind)) {
-        this.lastRunningTask = task;
-        return task;
-      }
-    }
-    return undefined;
-  }
-
-  backgroundTaskValues(): SessionBackgroundTask[] {
-    return [...new Set(this.backgroundTasks.values())];
-  }
-
   /**
    * Finalizes the transcript: unmatched tool calls stop being "running" once the
-   * source file went quiet, usage/background fields are projected, and an empty
-   * transcript yields `undefined`.
+   * source file went quiet, usage fields are projected, and an empty transcript
+   * yields `undefined`.
    */
   build(): EngineSessionHistory | undefined {
     const streaming =
@@ -336,11 +301,6 @@ export class TranscriptBuilder {
       return undefined;
     }
 
-    const backgroundTasks = this.backgroundTaskValues();
-    const runningBackground = backgroundTasks.filter(
-      (task) => task.status === 'running',
-    ).length;
-
     return {
       messages: this.messages,
       ...(this.currentModelId ? { currentModelId: this.currentModelId } : {}),
@@ -349,10 +309,6 @@ export class TranscriptBuilder {
         ? { currentThinkingLevel: this.currentThinkingLevel }
         : {}),
       ...(streaming ? { streaming: true } : {}),
-      ...(runningBackground > 0
-        ? { backgroundActive: true, activeSubagents: runningBackground }
-        : {}),
-      ...(backgroundTasks.length > 0 ? { backgroundTasks } : {}),
       ...(this.hasUsage
         ? {
             usage: {

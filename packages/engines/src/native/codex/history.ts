@@ -1,5 +1,4 @@
 import {
-  deriveSessionId,
   type EngineReadHistoryOptions,
   type EngineSessionHistory,
   type EngineSessionListOptions,
@@ -137,7 +136,6 @@ function parseCodexSessionHistory(
     mtimeMs,
     streamingWindowMs: CODEX_ACTIVE_TOOL_WINDOW_MS,
   });
-  const spawnCallToKey = new Map<string, string>();
   let latestContextTokens: number | undefined;
   let contextWindow: number | undefined;
   let hasUsage = false;
@@ -243,34 +241,6 @@ function parseCodexSessionHistory(
       if (role === 'user') {
         const subagentNotice = parseCodexSubagentNotification(text);
         if (subagentNotice) {
-          const target =
-            (subagentNotice.agentId
-              ? transcript.backgroundTask(subagentNotice.agentId)
-              : undefined) ??
-            (subagentNotice.agentName
-              ? transcript
-                  .backgroundTaskValues()
-                  .find(
-                    (t) =>
-                      t.status === 'running' &&
-                      t.title.toLowerCase() ===
-                        subagentNotice.agentName!.toLowerCase(),
-                  )
-              : undefined) ??
-            transcript
-              .backgroundTaskValues()
-              .find((t) => t.status === 'running');
-          if (target) {
-            const st = subagentNotice.status?.toLowerCase() ?? '';
-            target.status =
-              st === 'failed' || st === 'errored' || st === 'error'
-                ? 'failed'
-                : st === 'killed' || st === 'cancelled'
-                  ? 'killed'
-                  : 'completed';
-            target.completedAt = timestamp;
-            target.currentActivity = undefined;
-          }
           sawResponseItemMessages = true;
           transcript.pushSystem({
             id: `codex-wake-${i}`,
@@ -327,25 +297,6 @@ function parseCodexSessionHistory(
         ...(input ? { input } : {}),
         status: 'running',
       });
-      if (name === 'spawn_agent') {
-        const argsRec = asRecord(parsedArgs);
-        const nickname =
-          asString(argsRec?.['nickname']) ??
-          asString(argsRec?.['agent_type']) ??
-          'Codex Subagent';
-        const prompt = asString(argsRec?.['message']);
-        transcript.addBackgroundTask(callId, {
-          id: `codex-sub-${callId}`,
-          kind: 'subagent',
-          title: nickname,
-          ...(prompt ? { detail: summarize(prompt) } : {}),
-          status: 'running',
-          startedAt: timestamp,
-          engineTaskId: callId,
-          currentActivity: 'Running subagent\u2026',
-        });
-        spawnCallToKey.set(callId, callId);
-      }
       continue;
     }
 
@@ -365,28 +316,6 @@ function parseCodexSessionHistory(
             : out.text;
       }
       step.status = out.failed ? 'failed' : 'completed';
-      const spawnKey = spawnCallToKey.get(callId);
-      const task = spawnKey ? transcript.backgroundTask(spawnKey) : undefined;
-      if (task) {
-        if (out.failed) {
-          task.status = 'failed';
-          task.completedAt = timestamp;
-          task.currentActivity = undefined;
-        } else if (out.text) {
-          const parsedOut = asRecord(parseMaybeJson(out.text));
-          const agentId = asString(parsedOut?.['agent_id']);
-          const nickname = asString(parsedOut?.['nickname']);
-          if (nickname) task.title = nickname;
-          if (agentId) {
-            task.engineTaskId = agentId;
-            task.childSessionId = deriveSessionId({
-              engine: 'codex',
-              sessionId: agentId,
-            });
-            transcript.addBackgroundTask(agentId, task);
-          }
-        }
-      }
     }
   }
 

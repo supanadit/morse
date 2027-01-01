@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { zstdDecompressSync } from 'node:zlib';
 import {
-  deriveSessionId,
   type EngineEvent,
   type EngineModelOption,
   type EngineSessionHistory,
@@ -361,10 +360,6 @@ export interface OpenClawSessionHistoryOptions {
   childSubagents?: SessionBackgroundTask[];
 }
 
-const OPENCLAW_BG_EXEC_OUTPUT_RE =
-  /command still running|running in background|backgrounded|still running/i;
-const OPENCLAW_WAKE_EXIT_RE = /\bcode\s+(-?\d+)\b/i;
-
 export function buildOpenClawSessionHistoryFromEvents(
   events: readonly unknown[],
   options: OpenClawSessionHistoryOptions = {},
@@ -376,11 +371,6 @@ export function buildOpenClawSessionHistoryFromEvents(
     options.model,
   );
   const toolStepById = new Map<string, SessionTraceStep>();
-  const execMetaByCallId = new Map<
-    string,
-    { title: string; detail?: string; startedAt: string }
-  >();
-  const bgTasksById = new Map<string, SessionBackgroundTask>();
   let totalInput = 0;
   let totalOutput = 0;
   let totalReasoning = 0;
@@ -390,11 +380,9 @@ export function buildOpenClawSessionHistoryFromEvents(
   let hasUsage = false;
   let thoughtCount = 0;
 
-  if (options.childSubagents) {
-    for (const sub of options.childSubagents) {
-      bgTasksById.set(sub.id, { ...sub });
-    }
-  }
+  const backgroundTasks = (options.childSubagents ?? [])
+    .filter((sub) => sub.status === 'running')
+    .map((sub) => ({ ...sub }));
 
   const ensureAssistant = (
     createdAt: string,
@@ -521,20 +509,6 @@ export function buildOpenClawSessionHistoryFromEvents(
     const isError =
       message['isError'] === true || message['is_error'] === true;
     step.status = isError ? 'failed' : 'completed';
-
-    const execMeta = execMetaByCallId.get(toolCallId);
-    if (execMeta && !isError && output && OPENCLAW_BG_EXEC_OUTPUT_RE.test(output)) {
-      bgTasksById.set(toolCallId, {
-        id: `openclaw-proc-${toolCallId}`,
-        kind: 'process',
-        title: execMeta.title,
-        ...(execMeta.detail ? { detail: execMeta.detail } : {}),
-        status: 'running',
-        startedAt: execMeta.startedAt,
-        engineTaskId: toolCallId,
-        currentActivity: 'Running in background…',
-      });
-    }
   };
 
   for (let index = 0; index < events.length; index += 1) {
@@ -557,28 +531,6 @@ export function buildOpenClawSessionHistoryFromEvents(
     if (eventType === 'custom_message') {
       const customType = asString(event['customType']);
       if (customType === 'openclaw.sessions_yield') {
-        const yieldText = asString(event['content'])?.trim();
-        const yieldCreatedAt =
-          openClawTimestampToIso(event['timestamp']) ??
-          new Date(0).toISOString();
-        const runningProcess = [...bgTasksById.values()].find(
-          (t) => t.kind === 'process' && t.status === 'running',
-        );
-        if (runningProcess) {
-          if (yieldText) {
-            runningProcess.currentActivity = yieldText;
-          }
-        } else {
-          const yieldId = asString(event['id']) ?? `openclaw-yield-${index}`;
-          bgTasksById.set(yieldId, {
-            id: yieldId,
-            kind: 'process',
-            title: yieldText || 'Waiting on background process',
-            status: 'running',
-            startedAt: yieldCreatedAt,
-            currentActivity: 'Waiting for background completion…',
-          });
-        }
         continue;
       }
       if (
@@ -622,20 +574,6 @@ export function buildOpenClawSessionHistoryFromEvents(
       const provenance = asObject(message['provenance']);
       const provenanceKind = asString(provenance?.['kind']);
       if (provenanceKind && provenanceKind !== 'external_user') {
-        const wakeText = extractOpenClawTextContent(message['content']) ?? '';
-        const exitMatch = OPENCLAW_WAKE_EXIT_RE.exec(wakeText);
-        const exitCode = exitMatch ? Number(exitMatch[1]) : undefined;
-        for (const task of bgTasksById.values()) {
-          if (task.kind === 'process' && task.status === 'running') {
-            task.status =
-              exitCode !== undefined && exitCode !== 0 ? 'failed' : 'completed';
-            task.completedAt = createdAt;
-            if (exitCode !== undefined) {
-              task.exitCode = exitCode;
-            }
-            task.currentActivity = undefined;
-          }
-        }
         continue;
       }
       const rawText = extractOpenClawTextContent(message['content']);
@@ -777,43 +715,6 @@ export function buildOpenClawSessionHistoryFromEvents(
           const rawArgs =
             block['arguments'] ?? block['input'] ?? block['rawInput'];
           addToolStep(assistant, toolId, toolName, rawArgs);
-          const lowerTool = toolName?.toLowerCase() ?? '';
-          if (
-            lowerTool === 'exec' ||
-            lowerTool === 'bash' ||
-            lowerTool === 'shell'
-          ) {
-            const argsObj = asObject(rawArgs);
-            const cmd = asString(argsObj?.['command'])?.trim();
-            const label =
-              asString(argsObj?.['title'])?.trim() ??
-              (cmd ? summarizeText(cmd) : undefined) ??
-              'Background exec';
-            execMetaByCallId.set(toolId, {
-              title: label,
-              ...(cmd ? { detail: cmd } : {}),
-              startedAt: createdAt,
-            });
-          } else if (lowerTool === 'sessions_yield') {
-            const argsObj = asObject(rawArgs);
-            const ack = asString(argsObj?.['acknowledgment'])?.trim();
-            const runningProcess = [...bgTasksById.values()].find(
-              (t) => t.kind === 'process' && t.status === 'running',
-            );
-            if (runningProcess) {
-              if (ack) runningProcess.currentActivity = ack;
-            } else {
-              bgTasksById.set(toolId, {
-                id: `openclaw-yield-${toolId}`,
-                kind: 'process',
-                title: ack || 'Waiting on background process',
-                status: 'running',
-                startedAt: createdAt,
-                engineTaskId: toolId,
-                currentActivity: 'Waiting for background completion…',
-              });
-            }
-          }
         }
       }
       continue;
@@ -826,33 +727,6 @@ export function buildOpenClawSessionHistoryFromEvents(
 
     if (role === 'custom') {
       const customType = asString(message['customType']);
-      if (customType === 'openclaw:shell-approval-outcome') {
-        const details = asObject(message['details']);
-        const outcomeKind = asString(details?.['kind'])?.toLowerCase();
-        if (outcomeKind === 'exited' || outcomeKind === 'killed') {
-          const callId = asString(details?.['toolCallId']);
-          const exitCode = asFiniteNumber(details?.['exitCode']);
-          const target =
-            (callId ? bgTasksById.get(callId) : undefined) ??
-            [...bgTasksById.values()].find(
-              (t) => t.kind === 'process' && t.status === 'running',
-            );
-          if (target) {
-            target.status =
-              outcomeKind === 'killed'
-                ? 'killed'
-                : exitCode !== undefined && exitCode !== 0
-                  ? 'failed'
-                  : 'completed';
-            target.completedAt = createdAt;
-            if (exitCode !== undefined) {
-              target.exitCode = exitCode;
-            }
-            target.currentActivity = undefined;
-          }
-        }
-        continue;
-      }
       if (customType !== OPENCLAW_NESTED_TOOL_CUSTOM_TYPE) {
         continue;
       }
@@ -904,10 +778,7 @@ export function buildOpenClawSessionHistoryFromEvents(
     }
   }
 
-  const backgroundTasks = [...bgTasksById.values()];
-  const runningBackgroundCount = backgroundTasks.filter(
-    (t) => t.status === 'running',
-  ).length;
+  const runningBackgroundCount = backgroundTasks.length;
 
   return {
     messages,
@@ -1034,13 +905,6 @@ export function readOpenClawSessionHistoryFromDb(
     return undefined;
   }
 
-  const childSubagents = readOpenClawChildSubagentsFromDb(
-    db,
-    window.session_key,
-    window.session_id,
-    dbPath,
-  );
-
   let hasLifecycleRun = false;
   if (window.status !== 'running') {
     const nodeCols = dbPath
@@ -1078,80 +942,7 @@ export function readOpenClawSessionHistoryFromDb(
       ? { modelProvider: window.model_provider }
       : {}),
     ...(window.model ? { model: window.model } : {}),
-    ...(childSubagents.length > 0 ? { childSubagents } : {}),
   });
-}
-
-function readOpenClawChildSubagentsFromDb(
-  db: DatabaseSync,
-  parentSessionKey: string,
-  parentSessionId: string,
-  dbPath?: string,
-): SessionBackgroundTask[] {
-  try {
-    const cols = dbPath
-      ? getOpenClawColumnNames(db, dbPath, 'session_windows')
-      : readColumnNames(db, 'session_windows');
-    const parentCol = cols.has('parent_session_key')
-      ? 'parent_session_key'
-      : cols.has('spawned_by')
-        ? 'spawned_by'
-        : undefined;
-    if (!parentCol) {
-      return [];
-    }
-    const labelCol = cols.has('label')
-      ? 'label'
-      : cols.has('subagent_role')
-        ? 'subagent_role'
-        : undefined;
-    const rows = db
-      .prepare(
-        `SELECT session_id, session_key, status, updated_at,
-                ${labelCol ? `${labelCol} AS label` : `NULL AS label`}
-         FROM session_windows
-         WHERE ${parentCol} IN (?, ?)
-         ORDER BY updated_at DESC
-         LIMIT 30`,
-      )
-      .all(parentSessionKey, parentSessionId) as Array<{
-      session_id: string;
-      session_key: string;
-      status: string | null;
-      updated_at: number | null;
-      label: string | null;
-    }>;
-
-    return rows.map((row) => {
-      const bare =
-        extractOpenClawSessionIdentity(row.session_key) ?? row.session_id;
-      const rawStatus = (row.status ?? '').toLowerCase();
-      const status: SessionBackgroundTask['status'] =
-        rawStatus === 'running'
-          ? 'running'
-          : rawStatus === 'killed'
-            ? 'killed'
-            : rawStatus === 'failed' || rawStatus === 'timeout'
-              ? 'failed'
-              : 'completed';
-      const ts = openClawTimestampToIso(row.updated_at);
-      return {
-        id: `openclaw-sub-${row.session_id}`,
-        kind: 'subagent',
-        title: row.label?.trim() || 'OpenClaw Subagent',
-        status,
-        ...(ts
-          ? status === 'running'
-            ? { startedAt: ts }
-            : { completedAt: ts }
-          : {}),
-        childSessionId: deriveSessionId({ engine: 'openclaw', sessionId: bare }),
-        engineTaskId: row.session_id,
-      };
-    });
-  } catch {
-    return [];
-  }
 }
 
 export function readOpenClawSessionHistory(

@@ -9,6 +9,7 @@ import type {
   SessionBackgroundTask,
   SessionMessage,
   SessionUsage,
+  StopBackgroundTaskResponse,
 } from '@morse/protocol';
 import type { EngineDescriptor } from './discovery.js';
 import type {
@@ -169,6 +170,33 @@ export abstract class Engine implements EngineDescriptor {
     sessionId: string,
     options?: EngineReadHistoryOptions,
   ): Promise<EngineSessionHistory | undefined>;
+
+  /**
+   * Optional real-time query against the engine's own live process/task
+   * registry or RPC API (never parsed from session transcripts). Returning
+   * `undefined` signals that the engine exposes no live background-task API.
+   */
+  listBackgroundTasks?(
+    sessionId: string,
+    options?: EngineReadHistoryOptions,
+  ): Promise<SessionBackgroundTask[] | undefined>;
+
+  /**
+   * Optional event-driven watcher (e.g. `fs.watch` on an engine's atomic
+   * runtime process registry) that invokes `onChange` immediately when active
+   * background tasks change, avoiding periodic polling.
+   */
+  watchBackgroundTasks?(sessionId: string, onChange: () => void): () => void;
+
+  /**
+   * Optional native stop call against the engine's own live process/task API.
+   * Returns `undefined` when the engine exposes no native stop handle.
+   */
+  stopBackgroundTask?(
+    sessionId: string,
+    taskId: string,
+    options?: { force?: boolean; cwd?: string },
+  ): Promise<StopBackgroundTaskResponse | undefined>;
 
   /**
    * Optional account quota lookup (e.g. Antigravity's `agy usage --json`).

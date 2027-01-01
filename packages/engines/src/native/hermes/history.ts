@@ -4,13 +4,11 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   appendAssistantStepSegment,
   appendAssistantTextSegment,
-  deriveSessionId,
   type EngineSessionHistory,
   formatToolTitle,
 } from '@morse/core';
 import type {
   PromptAttachment,
-  SessionBackgroundTask,
   SessionMessage,
   SessionTraceStep,
   SessionUsage,
@@ -96,7 +94,7 @@ export function readHermesSessionHistory(
 export function readHermesSessionHistoryFromDb(
   db: DatabaseSync,
   sessionId: string,
-  hermesHome?: string,
+  _hermesHome?: string,
 ): EngineSessionHistory | undefined {
   const trimmed = sessionId.trim();
   if (!trimmed) {
@@ -151,11 +149,7 @@ export function readHermesSessionHistoryFromDb(
   const liveness = readHermesLiveness(db, tables, trimmed, target);
 
   if (rows.length === 0) {
-    if (
-      !liveness.streaming &&
-      !liveness.backgroundActive &&
-      liveness.tasks.length === 0
-    ) {
+    if (!liveness.streaming) {
       return undefined;
     }
     return {
@@ -164,29 +158,13 @@ export function readHermesSessionHistoryFromDb(
         ? { currentModelId: sessionMeta.currentModelId }
         : {}),
       ...(sessionMeta.usage ? { usage: sessionMeta.usage } : {}),
-      ...(liveness.streaming ? { streaming: true } : {}),
-      ...(liveness.backgroundActive ? { backgroundActive: true } : {}),
-      ...(liveness.activeSubagents !== undefined
-        ? { activeSubagents: liveness.activeSubagents }
-        : {}),
-      ...(liveness.tasks.length > 0
-        ? { backgroundTasks: liveness.tasks }
-        : {}),
+      streaming: true,
     };
   }
 
   const messages: SessionMessage[] = [];
   let currentAssistant: SessionMessage | undefined;
   const toolStepById = new Map<string, SessionTraceStep>();
-  const bgTasksById = new Map<string, SessionBackgroundTask>();
-  const bgTaskByProcId = new Map<string, SessionBackgroundTask>();
-  const bgToolCandidateById = new Map<
-    string,
-    { title: string; detail?: string; startedAt: string; forcedBg: boolean }
-  >();
-  for (const task of liveness.tasks) {
-    bgTasksById.set(task.id, { ...task });
-  }
   let thoughtCount = 0;
 
   const ensureAssistant = (createdAt: string, id: string): SessionMessage => {
@@ -252,26 +230,6 @@ export function readHermesSessionHistoryFromDb(
       const notice =
         extractDisplayText(metadata) ??
         summarizeWakeContent(extractHermesText(row.content));
-      if (
-        displayKind === 'process_complete' ||
-        displayKind === 'async_delegation_complete'
-      ) {
-        const expectedKind: SessionBackgroundTask['kind'] =
-          displayKind === 'async_delegation_complete' ? 'subagent' : 'process';
-        const match = [...bgTasksById.values()].find(
-          (t) => t.kind === expectedKind && t.status === 'running',
-        );
-        if (match) {
-          const exitCode = asFiniteNumber(metadata?.['exit_code']);
-          match.status =
-            exitCode !== undefined && exitCode !== 0 ? 'failed' : 'completed';
-          match.completedAt = createdAt;
-          if (exitCode !== undefined) {
-            match.exitCode = exitCode;
-          }
-          match.currentActivity = undefined;
-        }
-      }
       if (notice) {
         currentAssistant = undefined;
         messages.push({
@@ -384,46 +342,6 @@ export function readHermesSessionHistoryFromDb(
         };
         toolStepById.set(toolId, step);
         appendAssistantStepSegment(assistant, step);
-
-        const lowerName = call.name.toLowerCase();
-        const argsObj = asObject(call.args);
-        const isExplicitBg =
-          argsObj?.['background'] === true ||
-          argsObj?.['run_in_background'] === true ||
-          argsObj?.['async'] === true;
-        if (
-          isExplicitBg ||
-          lowerName.includes('terminal') ||
-          lowerName.includes('process') ||
-          lowerName === 'bash' ||
-          lowerName === 'exec'
-        ) {
-          const cmd =
-            asString(argsObj?.['command'])?.trim() ??
-            asString(argsObj?.['cmd'])?.trim();
-          const title =
-            asString(argsObj?.['description'])?.trim() ??
-            (cmd ? summarizeText(cmd) : undefined) ??
-            formatToolTitle(call.name);
-          bgToolCandidateById.set(toolId, {
-            title,
-            ...(cmd ? { detail: cmd } : {}),
-            startedAt: createdAt,
-            forcedBg: isExplicitBg,
-          });
-          if (isExplicitBg) {
-            bgTasksById.set(`hermes-proc-${toolId}`, {
-              id: `hermes-proc-${toolId}`,
-              kind: 'process',
-              title,
-              ...(cmd ? { detail: cmd } : {}),
-              status: 'running',
-              startedAt: createdAt,
-              engineTaskId: toolId,
-              currentActivity: 'Running in background…',
-            });
-          }
-        }
       }
 
       if (text) {
@@ -436,9 +354,7 @@ export function readHermesSessionHistoryFromDb(
 
     if (role === 'tool') {
       const callId = asString(row.tool_call_id)?.trim();
-      const toolName = (row.tool_name ?? '').trim().toLowerCase();
       const output = extractHermesText(row.content);
-      const parsedOut = parseJsonObject(output);
 
       if (stepOrExists(toolStepById, callId)) {
         const step = toolStepById.get(callId!)!;
@@ -447,77 +363,6 @@ export function readHermesSessionHistoryFromDb(
         }
         const failed = isHermesToolError(output, metadata);
         step.status = failed ? 'failed' : 'completed';
-
-        const candidate = bgToolCandidateById.get(callId!);
-        if (candidate) {
-          const procSessionId = asString(parsedOut?.['session_id'])?.trim();
-          const isBgStart =
-            candidate.forcedBg ||
-            (!failed &&
-              Boolean(
-                output &&
-                  /running in background|started background|background process|still running/i.test(
-                    output,
-                  ),
-              ));
-          if (isBgStart) {
-            const taskKey = `hermes-proc-${callId!}`;
-            const pid = asFiniteNumber(parsedOut?.['pid']);
-            const validPid =
-              pid !== undefined && Number.isInteger(pid) && pid > 0
-                ? pid
-                : undefined;
-            let task = bgTasksById.get(taskKey);
-            if (!task) {
-              task = {
-                id: taskKey,
-                kind: 'process',
-                title: candidate.title,
-                ...(candidate.detail ? { detail: candidate.detail } : {}),
-                status: 'running',
-                startedAt: candidate.startedAt,
-                engineTaskId: procSessionId ?? callId!,
-                ...(validPid !== undefined ? { pid: validPid } : {}),
-                currentActivity: 'Running in background…',
-              };
-              bgTasksById.set(taskKey, task);
-            } else {
-              if (procSessionId) {
-                task.engineTaskId = procSessionId;
-              }
-              if (validPid !== undefined) {
-                task.pid = validPid;
-              }
-            }
-            if (procSessionId) {
-              bgTaskByProcId.set(procSessionId, task);
-            }
-          }
-        }
-      }
-
-      if (parsedOut && (toolName === 'process_manage' || parsedOut['processes'])) {
-        reconcileHermesProcessManageOutput(
-          bgTasksById,
-          bgTaskByProcId,
-          parsedOut,
-          createdAt,
-        );
-      }
-
-      if (
-        parsedOut &&
-        toolName === 'delegate_task' &&
-        asString(parsedOut['action']) === 'list' &&
-        asFiniteNumber(parsedOut['count']) === 0
-      ) {
-        for (const task of bgTasksById.values()) {
-          if (task.kind === 'subagent' && task.status === 'running') {
-            task.status = 'completed';
-            task.completedAt = createdAt;
-            task.currentActivity = undefined;
-          }
-        }
       }
       continue;
     }
@@ -542,17 +387,7 @@ export function readHermesSessionHistoryFromDb(
     }
   }
 
-  if (hermesHome) {
-    reconcileHermesProcessResults(bgTaskByProcId, hermesHome);
-  }
-
-  const backgroundTasks = [...bgTasksById.values()];
-  const runningBackgroundCount = backgroundTasks.filter(
-    (t) => t.status === 'running',
-  ).length;
-  const backgroundActive = runningBackgroundCount > 0;
-
-  if (messages.length === 0 && !streaming && !backgroundActive) {
+  if (messages.length === 0 && !streaming) {
     return undefined;
   }
 
@@ -563,10 +398,6 @@ export function readHermesSessionHistoryFromDb(
       : {}),
     ...(sessionMeta.usage ? { usage: sessionMeta.usage } : {}),
     ...(streaming ? { streaming: true } : {}),
-    ...(backgroundActive
-      ? { backgroundActive: true, activeSubagents: runningBackgroundCount }
-      : {}),
-    ...(backgroundTasks.length > 0 ? { backgroundTasks } : {}),
   };
 }
 
@@ -673,17 +504,10 @@ function readHermesLiveness(
   tables: ReadonlySet<string>,
   rootId: string,
   targetId: string,
-): {
-  streaming: boolean;
-  backgroundActive: boolean;
-  activeSubagents?: number;
-  tasks: SessionBackgroundTask[];
-} {
+): { streaming: boolean } {
   const sessionIds = rootId === targetId ? [rootId] : [rootId, targetId];
   const placeholders = sessionIds.map(() => '?').join(', ');
   let streaming = false;
-  const tasks: SessionBackgroundTask[] = [];
-  const seenChildIds = new Set<string>();
 
   if (tables.has('session_admissions')) {
     try {
@@ -706,188 +530,7 @@ function readHermesLiveness(
     }
   }
 
-  if (tables.has('worker_executions')) {
-    try {
-      const cols = readColumnNames(db, 'worker_executions');
-      const idCol = cols.has('parent_session_id')
-        ? 'parent_session_id'
-        : cols.has('session_id')
-          ? 'session_id'
-          : undefined;
-      if (idCol && cols.has('status')) {
-        const col = (name: string): string =>
-          cols.has(name) ? name : `NULL AS ${name}`;
-        const whereSession =
-          cols.has('parent_session_id') && cols.has('session_id')
-            ? `(parent_session_id IN (${placeholders}) OR session_id IN (${placeholders}))`
-            : `${idCol} IN (${placeholders})`;
-        const params =
-          cols.has('parent_session_id') && cols.has('session_id')
-            ? [...sessionIds, ...sessionIds]
-            : sessionIds;
-        const rows = db
-          .prepare(
-            `SELECT ${cols.has('id') ? 'id' : 'rowid AS id'},
-                    status,
-                    ${col('session_id')},
-                    ${col('child_session_id')},
-                    ${col('task')},
-                    ${col('description')},
-                    ${col('title')},
-                    ${col('label')},
-                    ${col('worker_name')},
-                    ${col('started_at')},
-                    ${col('created_at')},
-                    ${col('ended_at')},
-                    ${col('completed_at')}
-             FROM worker_executions
-             WHERE ${whereSession}
-             ORDER BY ${cols.has('id') ? 'id DESC' : 'rowid DESC'}
-             LIMIT 30`,
-          )
-          .all(...params) as Array<Record<string, unknown>>;
-
-        for (const r of rows) {
-          const rawStatus = (asString(r['status']) ?? '').toLowerCase();
-          const status: SessionBackgroundTask['status'] =
-            rawStatus === 'running' ||
-            rawStatus === 'pending' ||
-            rawStatus === 'queued' ||
-            rawStatus === 'started' ||
-            rawStatus === 'in_progress'
-              ? 'running'
-              : rawStatus === 'killed' || rawStatus === 'cancelled' || rawStatus === 'canceled'
-                ? 'killed'
-                : rawStatus === 'failed' || rawStatus === 'error' || rawStatus === 'timeout'
-                  ? 'failed'
-                  : 'completed';
-          const rawChildId =
-            asString(r['child_session_id'])?.trim() ??
-            (asString(r['session_id'])?.trim() !== rootId &&
-            asString(r['session_id'])?.trim() !== targetId
-              ? asString(r['session_id'])?.trim()
-              : undefined);
-          if (rawChildId) {
-            seenChildIds.add(rawChildId);
-          }
-          const title =
-            asString(r['title'])?.trim() ??
-            asString(r['label'])?.trim() ??
-            asString(r['worker_name'])?.trim() ??
-            (asString(r['task'])?.trim()
-              ? summarizeText(asString(r['task'])!.trim())
-              : undefined) ??
-            'Background worker';
-          const detail =
-            asString(r['description'])?.trim() ?? asString(r['task'])?.trim();
-          const startedRaw = r['started_at'] ?? r['created_at'];
-          const endedRaw = r['ended_at'] ?? r['completed_at'];
-          const startedAt =
-            startedRaw !== null && startedRaw !== undefined
-              ? toHermesIsoTimestamp(startedRaw as number | string)
-              : undefined;
-          const completedAt =
-            endedRaw !== null && endedRaw !== undefined
-              ? toHermesIsoTimestamp(endedRaw as number | string)
-              : undefined;
-          tasks.push({
-            id: `hermes-worker-${String(r['id'])}`,
-            kind: 'subagent',
-            title,
-            ...(detail && detail !== title ? { detail } : {}),
-            status,
-            ...(startedAt && startedAt !== new Date(0).toISOString()
-              ? { startedAt }
-              : {}),
-            ...(completedAt && completedAt !== new Date(0).toISOString()
-              ? { completedAt }
-              : {}),
-            ...(rawChildId
-              ? {
-                  childSessionId: deriveSessionId({
-                    engine: 'hermes',
-                    sessionId: rawChildId,
-                  }),
-                  engineTaskId: rawChildId,
-                }
-              : { engineTaskId: String(r['id']) }),
-          });
-        }
-      }
-    } catch {
-      // Ignore schema mismatch in older Hermes databases.
-    }
-  }
-
-  if (tables.has('sessions')) {
-    try {
-      const cols = readColumnNames(db, 'sessions');
-      if (cols.has('id') && cols.has('parent_session_id')) {
-        const col = (name: string): string =>
-          cols.has(name) ? name : `NULL AS ${name}`;
-        const rows = db
-          .prepare(
-            `SELECT id,
-                    ${col('source')},
-                    ${col('title')},
-                    ${col('model_config')},
-                    ${col('started_at')},
-                    ${col('ended_at')}
-             FROM sessions
-             WHERE parent_session_id IN (${placeholders})
-               AND (
-                 COALESCE(${cols.has('source') ? 'source' : "''"}, '') IN ('tool', 'subagent')
-                 OR json_extract(${cols.has('model_config') ? 'model_config' : "'{}'"}, '$._delegate_from') IS NOT NULL
-               )
-             ORDER BY ${cols.has('started_at') ? 'started_at DESC' : 'rowid DESC'}
-             LIMIT 20`,
-          )
-          .all(...sessionIds) as Array<Record<string, unknown>>;
-
-        for (const r of rows) {
-          const childId = asString(r['id'])?.trim();
-          if (!childId || seenChildIds.has(childId)) continue;
-          seenChildIds.add(childId);
-          const ended = r['ended_at'] !== null && r['ended_at'] !== undefined;
-          const startedAt =
-            r['started_at'] !== null && r['started_at'] !== undefined
-              ? toHermesIsoTimestamp(r['started_at'] as number | string)
-              : undefined;
-          const completedAt = ended
-            ? toHermesIsoTimestamp(r['ended_at'] as number | string)
-            : undefined;
-          tasks.push({
-            id: `hermes-sub-${childId}`,
-            kind: 'subagent',
-            title: sanitizeHermesSubagentTitle(asString(r['title'])),
-            status: ended ? 'completed' : 'running',
-            ...(startedAt && startedAt !== new Date(0).toISOString()
-              ? { startedAt }
-              : {}),
-            ...(completedAt && completedAt !== new Date(0).toISOString()
-              ? { completedAt }
-              : {}),
-            childSessionId: deriveSessionId({
-              engine: 'hermes',
-              sessionId: childId,
-            }),
-            engineTaskId: childId,
-          });
-        }
-      }
-    } catch {
-      // Ignore schema mismatch in older Hermes databases.
-    }
-  }
-
-  const runningWorkers = tasks.filter((t) => t.status === 'running').length;
-
-  return {
-    streaming,
-    backgroundActive: runningWorkers > 0,
-    ...(runningWorkers > 0 ? { activeSubagents: runningWorkers } : {}),
-    tasks,
-  };
+  return { streaming };
 }
 
 function stepOrExists(
@@ -895,186 +538,6 @@ function stepOrExists(
   callId: string | undefined,
 ): boolean {
   return Boolean(callId && map.has(callId));
-}
-
-function sanitizeHermesSubagentTitle(raw: string | undefined): string {
-  const trimmed = raw?.trim() ?? '';
-  if (!trimmed || /^subagent:\s*(?:context|prompt|task)?:?\s*$/i.test(trimmed)) {
-    return 'Delegated subagent';
-  }
-  return trimmed;
-}
-
-function applyHermesProcessStatus(
-  task: SessionBackgroundTask,
-  rawStatus: string,
-  exitCode: number | undefined,
-  completedAt: string,
-  uptimeSeconds?: number,
-): void {
-  if (rawStatus === 'running') {
-    task.status = 'running';
-    if (uptimeSeconds !== undefined) {
-      task.currentActivity = `Running (${Math.floor(uptimeSeconds)}s)`;
-    }
-    return;
-  }
-
-  if (
-    rawStatus === 'exited' ||
-    rawStatus === 'already_exited' ||
-    rawStatus === 'completed' ||
-    rawStatus === 'finished' ||
-    rawStatus === 'done'
-  ) {
-    task.status =
-      exitCode !== undefined && exitCode !== 0 ? 'failed' : 'completed';
-    task.completedAt = completedAt;
-    if (exitCode !== undefined) {
-      task.exitCode = exitCode;
-    }
-    task.currentActivity = undefined;
-    return;
-  }
-
-  if (
-    rawStatus === 'killed' ||
-    rawStatus === 'cancelled' ||
-    rawStatus === 'canceled' ||
-    rawStatus === 'stopped'
-  ) {
-    task.status = 'killed';
-    task.completedAt = completedAt;
-    if (exitCode !== undefined) {
-      task.exitCode = exitCode;
-    }
-    task.currentActivity = undefined;
-    return;
-  }
-
-  if (
-    rawStatus === 'failed' ||
-    rawStatus === 'error' ||
-    rawStatus === 'timeout'
-  ) {
-    task.status = 'failed';
-    task.completedAt = completedAt;
-    if (exitCode !== undefined) {
-      task.exitCode = exitCode;
-    }
-    task.currentActivity = undefined;
-  }
-}
-
-function reconcileHermesProcessResults(
-  bgTaskByProcId: Map<string, SessionBackgroundTask>,
-  hermesHome: string,
-): void {
-  if (bgTaskByProcId.size === 0) {
-    return;
-  }
-  const resultsDir = join(hermesHome, 'logs', 'process-results');
-  for (const [procId, task] of bgTaskByProcId) {
-    if (task.status !== 'running' || !/^[a-zA-Z0-9_-]+$/.test(procId)) {
-      continue;
-    }
-    const resultPath = join(resultsDir, `${procId}.json`);
-    if (!existsSync(resultPath)) {
-      continue;
-    }
-    try {
-      const parsed = parseJsonObject(readFileSync(resultPath, 'utf8'));
-      if (!parsed) {
-        continue;
-      }
-      const exitCode = asFiniteNumber(parsed['exit_code']);
-      const rawReason = (
-        asString(parsed['completion_reason']) ??
-        asString(parsed['status']) ??
-        ''
-      ).toLowerCase();
-      const effectiveStatus =
-        rawReason ||
-        (exitCode !== undefined
-          ? exitCode === 0
-            ? 'completed'
-            : 'failed'
-          : 'completed');
-      const endedRaw = parsed['ended_at'] ?? parsed['completed_at'];
-      const completedAt =
-        endedRaw !== null && endedRaw !== undefined
-          ? toHermesIsoTimestamp(endedRaw as number | string)
-          : toHermesIsoTimestamp(statSync(resultPath).mtimeMs / 1000);
-      applyHermesProcessStatus(task, effectiveStatus, exitCode, completedAt);
-    } catch {
-      // Ignore unreadable or partially written process result files.
-    }
-  }
-}
-
-function reconcileHermesProcessManageOutput(
-  bgTasksById: Map<string, SessionBackgroundTask>,
-  bgTaskByProcId: Map<string, SessionBackgroundTask>,
-  parsed: Record<string, unknown>,
-  timestamp: string,
-): void {
-  const applyStatus = (
-    entry: Record<string, unknown>,
-    fallbackSingle: boolean,
-  ): void => {
-    const procId = asString(entry['session_id'])?.trim();
-    const rawStatus = (asString(entry['status']) ?? '').toLowerCase();
-    const exitCode = asFiniteNumber(entry['exit_code']);
-
-    let task = procId ? bgTaskByProcId.get(procId) : undefined;
-    if (!task && procId) {
-      task = [...bgTasksById.values()].find(
-        (t) => t.kind === 'process' && t.engineTaskId === procId,
-      );
-    }
-    if (!task && fallbackSingle) {
-      const running = [...bgTasksById.values()].filter(
-        (t) => t.kind === 'process' && t.status === 'running',
-      );
-      if (running.length === 1) {
-        task = running[0];
-      }
-    }
-    if (!task) {
-      return;
-    }
-    if (procId) {
-      task.engineTaskId = procId;
-      bgTaskByProcId.set(procId, task);
-    }
-    const entryPid = asFiniteNumber(entry['pid']);
-    if (entryPid !== undefined && Number.isInteger(entryPid) && entryPid > 0) {
-      task.pid = entryPid;
-    }
-
-    applyHermesProcessStatus(
-      task,
-      rawStatus,
-      exitCode,
-      timestamp,
-      asFiniteNumber(entry['uptime_seconds']),
-    );
-  };
-
-  const processes = asArray(parsed['processes']);
-  if (processes) {
-    for (const item of processes) {
-      const rec = asObject(item);
-      if (rec) {
-        applyStatus(rec, false);
-      }
-    }
-    return;
-  }
-
-  if (asString(parsed['status'])) {
-    applyStatus(parsed, true);
-  }
 }
 
 function readTableNames(db: DatabaseSync): Set<string> {

@@ -95,6 +95,7 @@ export class ActivityPanel {
 
     for (const session of sourceSessions) {
       for (const task of session.backgroundTasks ?? []) {
+        if (task.kind !== 'subagent' && task.status !== 'running') continue;
         const key = `${session.id}:${task.id}`;
         if (seenTaskIds.has(key)) continue;
         seenTaskIds.add(key);
@@ -123,15 +124,7 @@ export class ActivityPanel {
           completedAt: task.completedAt,
           exitCode: task.exitCode,
           pid: task.pid,
-          stoppable:
-            task.stoppable ??
-            (resolvedStatus === 'running'
-              ? task.pid
-                ? 'kill'
-                : task.childSessionId
-                  ? 'abort'
-                  : 'prompt'
-              : undefined),
+          stoppable: task.stoppable,
           childSessionId: task.childSessionId,
           logPath: task.logPath,
           currentActivity: task.currentActivity,
@@ -139,8 +132,8 @@ export class ActivityPanel {
       }
     }
 
-    // Merge reconciled child subagent sessions that weren't already emitted by
-    // the parent's native backgroundTasks reader.
+    // Merge reconciled child subagent sessions (both running and completed)
+    // that weren't already emitted by the parent's native subagent reader.
     for (const session of byId.values()) {
       if (session.subagent !== true) continue;
       if (seenChildIds.has(session.id)) continue;
@@ -148,22 +141,17 @@ export class ActivityPanel {
         continue;
       }
       const parent = session.parentId ? byId.get(session.parentId) : undefined;
+      const isRunning = Boolean(session.streaming || session.backgroundActive);
       items.push({
         id: `sub-session:${session.id}`,
         kind: 'subagent',
         title: session.title || 'Subagent session',
-        status:
-          session.streaming || session.backgroundActive
-            ? 'running'
-            : 'completed',
+        status: isRunning ? 'running' : 'completed',
         engineId: session.engineId,
         sessionId: parent?.id ?? session.parentId ?? session.id,
         sessionTitle: parent?.title ?? session.title,
         startedAt: session.createdAt,
-        completedAt:
-          session.streaming || session.backgroundActive
-            ? undefined
-            : session.updatedAt,
+        completedAt: isRunning ? undefined : session.updatedAt,
         childSessionId: session.id,
         ...(session.streaming ? { currentActivity: 'Running…' } : {}),
       });
@@ -286,7 +274,11 @@ export class ActivityPanel {
   }
 
   protected canStop(item: ActivityTaskItem): boolean {
-    return item.status === 'running' && Boolean(item.taskId);
+    return (
+      item.status === 'running' &&
+      Boolean(item.taskId) &&
+      Boolean(item.stoppable)
+    );
   }
 
   protected stopButtonLabel(item: ActivityTaskItem): string {
@@ -308,11 +300,11 @@ export class ActivityPanel {
 
   protected onStopTask(event: Event, item: ActivityTaskItem): void {
     event.stopPropagation();
-    if (!item.taskId || this.isStopping(item)) return;
+    if (!item.taskId || !item.stoppable || this.isStopping(item)) return;
     this.stopTask.emit({
       sessionId: item.sessionId,
       taskId: item.taskId,
-      mode: item.stoppable ?? 'prompt',
+      mode: item.stoppable,
       title: item.title,
     });
   }

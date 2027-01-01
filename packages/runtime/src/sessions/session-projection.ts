@@ -150,18 +150,7 @@ export function toSessionSummary(
             : {}),
           ...(managed.backgroundTasks && managed.backgroundTasks.length > 0
             ? {
-                backgroundTasks: managed.backgroundTasks.map((t) => ({
-                  ...t,
-                  ...(t.status === 'running' && !t.stoppable
-                    ? {
-                        stoppable: t.pid
-                          ? 'kill'
-                          : t.childSessionId
-                            ? 'abort'
-                            : 'prompt',
-                      }
-                    : {}),
-                })),
+                backgroundTasks: managed.backgroundTasks.map((t) => ({ ...t })),
               }
             : {}),
         }

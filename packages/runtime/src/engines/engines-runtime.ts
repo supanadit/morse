@@ -13,7 +13,9 @@ import type {
   EngineModelsResponse,
   EngineQuota,
   EngineTuiAction,
+  SessionBackgroundTask,
   SlashCommandOption,
+  StopBackgroundTaskResponse,
 } from '@morse/protocol';
 import {
   BadGatewayError,
@@ -364,6 +366,51 @@ export class EnginesRuntime {
     } catch {
       return undefined;
     }
+  }
+
+  async listBackgroundTasks(
+    engineId: string,
+    sessionId: string,
+    options?: EngineReadHistoryOptions,
+  ): Promise<SessionBackgroundTask[] | undefined> {
+    const engine = this.resolveEngineCandidate(engineId);
+    if (!engine?.listBackgroundTasks) {
+      return undefined;
+    }
+    try {
+      return await engine.listBackgroundTasks(sessionId, options);
+    } catch {
+      return undefined;
+    }
+  }
+
+  watchBackgroundTasks(
+    engineId: string,
+    sessionId: string,
+    onChange: () => void,
+  ): (() => void) | undefined {
+    const engine = this.resolveEngineCandidate(engineId);
+    if (!engine?.watchBackgroundTasks) {
+      return undefined;
+    }
+    try {
+      return engine.watchBackgroundTasks(sessionId, onChange);
+    } catch {
+      return undefined;
+    }
+  }
+
+  async stopBackgroundTask(
+    engineId: string,
+    sessionId: string,
+    taskId: string,
+    options?: { force?: boolean; cwd?: string },
+  ): Promise<StopBackgroundTaskResponse | undefined> {
+    const engine = this.resolveEngineCandidate(engineId);
+    if (!engine?.stopBackgroundTask) {
+      return undefined;
+    }
+    return engine.stopBackgroundTask(sessionId, taskId, options);
   }
 
   async dispose(): Promise<void> {

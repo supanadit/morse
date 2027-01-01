@@ -3,7 +3,11 @@ import type {
   EngineReadHistoryOptions,
   EngineSessionHistory,
 } from '@morse/core';
-import type { EngineTuiAction } from '@morse/protocol';
+import type {
+  EngineTuiAction,
+  SessionBackgroundTask,
+  StopBackgroundTaskResponse,
+} from '@morse/protocol';
 import {
   EngineNative,
   resolveNativeCliCommand,
@@ -19,12 +23,20 @@ import {
   readHermesSessionHistoryFromDb,
 } from './history.js';
 import { resolveHermesHome } from './paths.js';
+import {
+  listHermesBackgroundTasks,
+  stopHermesBackgroundTask,
+  watchHermesBackgroundTasks,
+} from './processes.js';
 
 export {
+  listHermesBackgroundTasks,
   readHermesSessionHistory,
   readHermesSessionHistoryFromDb,
   resolveHermesHome,
   resolveHermesTranscriptTarget,
+  stopHermesBackgroundTask,
+  watchHermesBackgroundTasks,
 };
 
 export class HermesNative extends EngineNative {
@@ -36,6 +48,33 @@ export class HermesNative extends EngineNative {
     env: NodeJS.ProcessEnv = process.env,
   ): Promise<EngineSessionHistory | undefined> {
     return readHermesSessionHistory(sessionId, env);
+  }
+
+  override async listBackgroundTasks(
+    context: EngineNativeContext,
+    sessionId: string,
+  ): Promise<SessionBackgroundTask[] | undefined> {
+    return listHermesBackgroundTasks(sessionId, context.env);
+  }
+
+  override watchBackgroundTasks(
+    context: EngineNativeContext,
+    _sessionId: string,
+    onChange: () => void,
+  ): () => void {
+    return watchHermesBackgroundTasks(onChange, context.env);
+  }
+
+  override async stopBackgroundTask(
+    context: EngineNativeContext,
+    _sessionId: string,
+    taskId: string,
+    options?: { force?: boolean; cwd?: string },
+  ): Promise<StopBackgroundTaskResponse | undefined> {
+    return stopHermesBackgroundTask(taskId, {
+      force: options?.force,
+      env: context.env,
+    });
   }
 
   override async readCompactionSummary(

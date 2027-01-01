@@ -5,9 +5,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { EngineHermes } from '../../acp/hermes.js';
 import {
+  listHermesBackgroundTasks,
   readHermesSessionHistory,
   readHermesSessionHistoryFromDb,
-} from './history.js';
+  stopHermesBackgroundTask,
+  watchHermesBackgroundTasks,
+} from './index.js';
 
 function createHermesTestDb(dbPath = ':memory:'): DatabaseSync {
   const db = new DatabaseSync(dbPath);
@@ -202,7 +205,7 @@ describe('Hermes history and async liveness reader', () => {
     db.close();
   });
 
-  it('derives streaming from active session_admissions and backgroundActive from worker_executions', () => {
+  it('derives streaming from active session_admissions without mixing backgroundTasks into readHistory', () => {
     const db = createHermesTestDb();
     db.prepare(`INSERT INTO sessions (id, source, started_at) VALUES (?, 'local', 1000)`).run('hermes-live');
     db.prepare(
@@ -213,145 +216,143 @@ describe('Hermes history and async liveness reader', () => {
       JSON.stringify([{ id: 'tc-live', function: { name: 'exec', arguments: '{"command":"sleep 30"}' } }]),
     );
     db.prepare(`INSERT INTO session_admissions (session_id, status) VALUES (?, 'started')`).run('hermes-live');
-    db.prepare(
-      `INSERT INTO worker_executions (parent_session_id, status) VALUES (?, 'running'), (?, 'pending')`,
-    ).run('hermes-live', 'hermes-live');
 
     const active = readHermesSessionHistoryFromDb(db, 'hermes-live');
     expect(active?.streaming).toBe(true);
-    expect(active?.backgroundActive).toBe(true);
-    expect(active?.activeSubagents).toBe(2);
+    expect(active?.backgroundActive).toBeUndefined();
+    expect(active?.backgroundTasks).toBeUndefined();
     expect(active?.messages[0]?.steps?.[0]?.status).toBe('running');
 
-    // Admission ends, worker still running → idle turn with backgroundActive
+    // Admission ends → idle turn
     db.prepare(`UPDATE session_admissions SET status = 'completed' WHERE session_id = ?`).run('hermes-live');
-    const bgOnly = readHermesSessionHistoryFromDb(db, 'hermes-live');
-    expect(bgOnly?.streaming).toBeUndefined();
-    expect(bgOnly?.backgroundActive).toBe(true);
-    expect(bgOnly?.activeSubagents).toBe(2);
-    expect(bgOnly?.backgroundTasks).toHaveLength(2);
-    expect(bgOnly?.backgroundTasks?.every((t) => t.kind === 'subagent' && t.status === 'running')).toBe(true);
-    expect(bgOnly?.messages[0]?.steps?.[0]?.status).toBe('completed');
+    const idle = readHermesSessionHistoryFromDb(db, 'hermes-live');
+    expect(idle?.streaming).toBeUndefined();
+    expect(idle?.backgroundActive).toBeUndefined();
+    expect(idle?.backgroundTasks).toBeUndefined();
+    expect(idle?.messages[0]?.steps?.[0]?.status).toBe('completed');
     db.close();
   });
 
-  it('tracks sleeping background terminal processes until process_complete wake arrives', () => {
-    const db = createHermesTestDb();
-    db.prepare(`INSERT INTO sessions (id, source, started_at) VALUES ('h-bg', 'local', 1000)`).run();
-    db.prepare(
-      `INSERT INTO messages (session_id, role, content, tool_calls, timestamp)
-       VALUES ('h-bg', 'assistant', 'Starting build', ?, 1001)`,
-    ).run(
-      JSON.stringify([
-        { id: 'bg-1', function: { name: 'terminal', arguments: JSON.stringify({ command: 'npm run build', background: true }) } },
-      ]),
-    );
-    db.prepare(
-      `INSERT INTO messages (session_id, role, content, tool_call_id, timestamp)
-       VALUES ('h-bg', 'tool', 'Started background pid 99', 'bg-1', 1002)`,
-    ).run();
+  it('lists and stops live Hermes processes from processes.json and gateway active-work', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'hermes-live-procs-'));
+    try {
+      writeFileSync(
+        join(home, 'processes.json'),
+        JSON.stringify([
+          {
+            session_id: 'proc_live_1',
+            command: 'kubectl get nodes -w',
+            pid: 4242,
+            pid_scope: 'host',
+            started_at: 1700000000,
+            parent_session_id: 'sess-a',
+            output_log: '/tmp/proc_live_1.log',
+          },
+          {
+            session_id: 'proc_dead_2',
+            command: 'stale crashed process',
+            pid: 9999,
+            pid_scope: 'host',
+            started_at: 1700000000,
+            parent_session_id: 'sess-a',
+          },
+          {
+            session_id: 'proc_other_3',
+            command: 'other session process',
+            pid: 5555,
+            pid_scope: 'host',
+            started_at: 1700000000,
+            parent_session_id: 'sess-b',
+          },
+        ]),
+      );
 
-    const sleeping = readHermesSessionHistoryFromDb(db, 'h-bg');
-    expect(sleeping?.streaming).toBeUndefined();
-    expect(sleeping?.backgroundActive).toBe(true);
-    expect(sleeping?.backgroundTasks).toHaveLength(1);
-    expect(sleeping?.backgroundTasks?.[0]).toMatchObject({
-      kind: 'process',
-      title: 'npm run build',
-      status: 'running',
-    });
+      const tasks = await listHermesBackgroundTasks('sess-a', {}, {
+        home,
+        isPidAlive: (pid) => pid !== 9999,
+        queryActiveWork: async () => [
+          {
+            kind: 'process',
+            process_id: 'proc_live_1',
+            command: 'kubectl get nodes -w',
+            pid: 4242,
+            session: 'sess-a',
+            elapsed_s: 12,
+            exited: false,
+          },
+          {
+            kind: 'process',
+            process_id: 'proc_exited_4',
+            command: 'already done',
+            pid: 1234,
+            session: 'sess-a',
+            exited: true,
+          },
+          {
+            kind: 'delegation',
+            delegation_id: 'del_77',
+            goal: 'Audit cluster',
+            parent_session_id: 'sess-a',
+            elapsed_s: 5,
+          },
+        ],
+      });
 
-    db.prepare(
-      `INSERT INTO messages (session_id, role, content, timestamp, display_kind, display_metadata)
-       VALUES ('h-bg', 'user', 'raw', 2000, 'process_complete', ?)`,
-    ).run(JSON.stringify({ display_text: 'Build finished', exit_code: 0 }));
-
-    const finished = readHermesSessionHistoryFromDb(db, 'h-bg');
-    expect(finished?.backgroundActive).toBeUndefined();
-    expect(finished?.backgroundTasks?.[0]).toMatchObject({
-      kind: 'process',
-      status: 'completed',
-      exitCode: 0,
-    });
-    db.close();
-  });
-
-  it('reconciles background terminal proc_id exited via process_manage wait/list and cleans Subagent: CONTEXT: titles', () => {
-    const db = createHermesTestDb();
-    db.exec(`ALTER TABLE sessions ADD COLUMN title TEXT;`);
-    db.prepare(`INSERT INTO sessions (id, source, started_at) VALUES ('h-pm', 'local', 1000)`).run();
-    db.prepare(
-      `INSERT INTO sessions (id, parent_session_id, source, title, started_at, ended_at)
-       VALUES ('h-pm-child', 'h-pm', 'subagent', 'Subagent: CONTEXT:', 1001, 1005)`,
-    ).run();
-
-    db.prepare(
-      `INSERT INTO messages (session_id, role, content, tool_calls, timestamp)
-       VALUES ('h-pm', 'assistant', 'Starting bg loop', ?, 1001)`,
-    ).run(
-      JSON.stringify([
-        { id: 't1', function: { name: 'terminal', arguments: JSON.stringify({ command: 'for i in $(seq 1 6); do sleep 5; done', background: true }) } },
-      ]),
-    );
-    db.prepare(
-      `INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, timestamp)
-       VALUES ('h-pm', 'tool', ?, 't1', 'terminal', 1002)`,
-    ).run(
-      JSON.stringify({
-        output: 'Background process started',
-        session_id: 'proc_f72aa1705f41',
-        pid: 1423817,
-        exit_code: 0,
-      }),
-    );
-
-    // Still running while only polled
-    db.prepare(
-      `INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, timestamp)
-       VALUES ('h-pm', 'tool', ?, 'pm-poll', 'process_manage', 1010)`,
-    ).run(
-      JSON.stringify({
-        session_id: 'proc_f72aa1705f41',
+      expect(tasks).toHaveLength(2);
+      expect(tasks?.[0]).toMatchObject({
+        id: 'hermes-proc-proc_live_1',
+        kind: 'process',
+        title: 'kubectl get nodes -w',
+        pid: 4242,
+        stoppable: 'kill',
         status: 'running',
-        uptime_seconds: 6,
-      }),
-    );
+      });
+      expect(tasks?.[1]).toMatchObject({
+        id: 'hermes-del-del_77',
+        kind: 'subagent',
+        title: 'Audit cluster',
+        status: 'running',
+      });
 
-    const mid = readHermesSessionHistoryFromDb(db, 'h-pm');
-    expect(mid?.backgroundActive).toBe(true);
-    const midProc = mid?.backgroundTasks?.find((t) => t.kind === 'process');
-    expect(midProc).toMatchObject({
-      status: 'running',
-      engineTaskId: 'proc_f72aa1705f41',
-      pid: 1423817,
-      currentActivity: 'Running (6s)',
-    });
-    const midSub = mid?.backgroundTasks?.find((t) => t.kind === 'subagent');
-    expect(midSub?.title).toBe('Delegated subagent');
-    expect(midSub?.status).toBe('completed');
+      const signaled: Array<[number, NodeJS.Signals]> = [];
+      const stopRes = await stopHermesBackgroundTask('hermes-proc-proc_live_1', {
+        home,
+        isPidAlive: () => true,
+        signalPid: (pid, sig) => signaled.push([pid, sig]),
+      });
+      expect(stopRes).toMatchObject({ ok: true, mode: 'kill', status: 'killed' });
+      expect(signaled).toEqual([[4242, 'SIGTERM']]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
 
-    // Wait returns exited -> must transition to completed and clear backgroundActive!
-    db.prepare(
-      `INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, timestamp)
-       VALUES ('h-pm', 'tool', ?, 'pm-wait', 'process_manage', 1035)`,
-    ).run(
-      JSON.stringify({
-        status: 'exited',
-        command: 'for i in $(seq 1 6); do sleep 5; done',
-        exit_code: 0,
-        completion_reason: 'exited',
-      }),
-    );
+  it('watches atomic renames of processes.json and ignores unrelated files', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'hermes-watch-procs-'));
+    try {
+      const { renameSync } = await import('node:fs');
+      let events = 0;
+      const stop = watchHermesBackgroundTasks(() => {
+        events += 1;
+      }, {}, { home });
 
-    const done = readHermesSessionHistoryFromDb(db, 'h-pm');
-    expect(done?.backgroundActive).toBeUndefined();
-    const doneProc = done?.backgroundTasks?.find((t) => t.kind === 'process');
-    expect(doneProc).toMatchObject({
-      status: 'completed',
-      exitCode: 0,
-      engineTaskId: 'proc_f72aa1705f41',
-    });
-    db.close();
+      try {
+        // Unrelated file change must not trigger callback.
+        writeFileSync(join(home, 'other.txt'), 'ignored');
+        await new Promise((r) => setTimeout(r, 80));
+        expect(events).toBe(0);
+
+        // Atomic write + rename onto processes.json must fire immediately.
+        writeFileSync(join(home, 'processes.json.tmp'), '[]');
+        renameSync(join(home, 'processes.json.tmp'), join(home, 'processes.json'));
+        await new Promise((r) => setTimeout(r, 80));
+        expect(events).toBeGreaterThanOrEqual(1);
+      } finally {
+        stop();
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it('follows compression continuation chains and works via EngineHermes.readHistory', async () => {
@@ -389,7 +390,7 @@ describe('Hermes history and async liveness reader', () => {
     }
   });
 
-  it('reconciles exited background processes from Hermes logs/process-results/*.json', () => {
+  it('ignores non-DB process-result files when no native DB task row exists', () => {
     const home = mkdtempSync(join(tmpdir(), 'hermes-proc-results-'));
     try {
       const resultsDir = join(home, 'logs', 'process-results');
@@ -413,16 +414,6 @@ describe('Hermes history and async liveness reader', () => {
               }),
             },
           },
-          {
-            id: 't-ok',
-            function: {
-              name: 'terminal',
-              arguments: JSON.stringify({
-                command: 'npm test',
-                background: true,
-              }),
-            },
-          },
         ]),
       );
       db.prepare(
@@ -433,65 +424,14 @@ describe('Hermes history and async liveness reader', () => {
           output: 'Background process started',
           session_id: 'proc_fail123',
           pid: 1111,
-          exit_code: 0,
-        }),
-      );
-      db.prepare(
-        `INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, timestamp)
-         VALUES ('h-res', 'tool', ?, 't-ok', 'terminal', 1003)`,
-      ).run(
-        JSON.stringify({
-          output: 'Background process started',
-          session_id: 'proc_ok456',
-          pid: 2222,
-          exit_code: 0,
         }),
       );
       db.close();
 
-      // Before result files exist, both stay running.
-      const before = readHermesSessionHistory('h-res', { HERMES_HOME: home });
-      expect(before?.backgroundActive).toBe(true);
-      expect(before?.activeSubagents).toBe(2);
-
-      // Write authoritative completion files as Hermes does on exit.
-      writeFileSync(
-        join(resultsDir, 'proc_fail123.json'),
-        JSON.stringify({
-          id: 'proc_fail123',
-          exit_code: 3,
-          completion_reason: 'exited',
-          output: 'FAILURE_DETECTED\n',
-        }),
-      );
-      writeFileSync(
-        join(resultsDir, 'proc_ok456.json'),
-        JSON.stringify({
-          id: 'proc_ok456',
-          exit_code: 0,
-          completion_reason: 'exited',
-          output: 'ok\n',
-        }),
-      );
-
-      const after = readHermesSessionHistory('h-res', { HERMES_HOME: home });
-      expect(after?.backgroundActive).toBeUndefined();
-      expect(after?.activeSubagents).toBeUndefined();
-      expect(after?.backgroundTasks).toHaveLength(2);
-      expect(
-        after?.backgroundTasks?.find((t) => t.engineTaskId === 'proc_fail123'),
-      ).toMatchObject({
-        status: 'failed',
-        exitCode: 3,
-        currentActivity: undefined,
-      });
-      expect(
-        after?.backgroundTasks?.find((t) => t.engineTaskId === 'proc_ok456'),
-      ).toMatchObject({
-        status: 'completed',
-        exitCode: 0,
-        currentActivity: undefined,
-      });
+      const history = readHermesSessionHistory('h-res', { HERMES_HOME: home });
+      expect(history?.backgroundActive).toBeUndefined();
+      expect(history?.activeSubagents).toBeUndefined();
+      expect(history?.backgroundTasks).toBeUndefined();
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

@@ -3,7 +3,11 @@ import type {
   EngineSessionHistory,
   EngineSessionSummary,
 } from '@morse/core';
-import type { EngineTuiAction } from '@morse/protocol';
+import type {
+  EngineTuiAction,
+  SessionBackgroundTask,
+  StopBackgroundTaskResponse,
+} from '@morse/protocol';
 import { execCliFile } from '../../transport/spawn-cli.js';
 import {
   EngineNative,
@@ -29,6 +33,13 @@ import {
   type OpenClawModelsCatalog,
   type OpenClawSessionHistoryOptions,
 } from './history.js';
+import {
+  listOpenClawBackgroundTasks,
+  parseOpenClawSessionProcessesResult,
+  stopOpenClawBackgroundTask,
+  type OpenClawSessionProcessesResult,
+  type OpenClawSessionProcessSummary,
+} from './processes.js';
 
 const OPENCLAW_CLI_TIMEOUT_MS = 15_000;
 const OPENCLAW_CLI_MAX_BUFFER_BYTES = 2 * 1024 * 1024;
@@ -54,6 +65,21 @@ export class OpenClawNative extends EngineNative {
     env: NodeJS.ProcessEnv = process.env,
   ): Promise<EngineSessionHistory | undefined> {
     return readOpenClawSessionHistory(sessionId, env);
+  }
+
+  override async listBackgroundTasks(
+    context: EngineNativeContext,
+    sessionId: string,
+  ): Promise<SessionBackgroundTask[] | undefined> {
+    return listOpenClawBackgroundTasks(context, sessionId);
+  }
+
+  override async stopBackgroundTask(
+    context: EngineNativeContext,
+    sessionId: string,
+    taskId: string,
+  ): Promise<StopBackgroundTaskResponse | undefined> {
+    return stopOpenClawBackgroundTask(context, sessionId, taskId);
   }
 
   async fetchModels(
@@ -203,17 +229,22 @@ export {
   buildOpenClawSessionHistoryFromEvents,
   decodeOpenClawTranscriptEvent,
   extractOpenClawSessionIdentity,
+  listOpenClawBackgroundTasks,
   normalizeOpenClawSessionKey,
   openClawGatewaySessionToSummary,
   parseOpenClawGatewaySessionsOutput,
   parseOpenClawModelsOutput,
+  parseOpenClawSessionProcessesResult,
   readOpenClawSessionHistory,
   readOpenClawSessionHistoryFromDb,
   resolveOpenClawStateDir,
   sanitizeOpenClawReplayEvents,
   sanitizeOpenClawSessionTitle,
+  stopOpenClawBackgroundTask,
   stripOpenClawWorkingDirPrefix,
   type OpenClawGatewaySession,
   type OpenClawModelsCatalog,
   type OpenClawSessionHistoryOptions,
+  type OpenClawSessionProcessesResult,
+  type OpenClawSessionProcessSummary,
 };

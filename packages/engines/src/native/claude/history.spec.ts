@@ -193,5 +193,64 @@ describe('Claude history reader', () => {
       id: 'tu-live',
       status: 'running',
     });
+    expect(history?.backgroundActive).toBeUndefined();
+    expect(history?.backgroundTasks).toBeUndefined();
+  });
+
+  it('does not synthesize backgroundTasks from run_in_background tool calls', async () => {
+    const claudeDir = await mkdtemp(join(tmpdir(), 'morse-claude-no-bg-'));
+    tempDirs.push(claudeDir);
+    const projectDir = join(claudeDir, 'projects', '-tmp-repo');
+    await mkdir(projectDir, { recursive: true });
+
+    const sessionFile = join(projectDir, 'sess-claude-no-bg.jsonl');
+    await writeFile(
+      sessionFile,
+      [
+        JSON.stringify({
+          type: 'assistant',
+          uuid: 'a1',
+          sessionId: 'sess-claude-no-bg',
+          cwd: '/tmp/repo',
+          timestamp: '2026-12-25T10:00:01.000Z',
+          message: {
+            role: 'assistant',
+            content: [
+              {
+                type: 'tool_use',
+                id: 'tu-bg',
+                name: 'Bash',
+                input: { command: 'npm run build', run_in_background: true },
+              },
+            ],
+          },
+        }),
+        JSON.stringify({
+          type: 'user',
+          uuid: 'u1',
+          sessionId: 'sess-claude-no-bg',
+          cwd: '/tmp/repo',
+          timestamp: '2026-12-25T10:00:02.000Z',
+          message: {
+            role: 'user',
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'tu-bg',
+                is_error: false,
+                content: 'task_id: bg-123\noutput_file: /tmp/bg-123.log',
+              },
+            ],
+          },
+        }),
+      ].join('\n'),
+    );
+
+    const history = readClaudeSessionHistory('sess-claude-no-bg', {
+      env: { CLAUDE_CONFIG_DIR: claudeDir },
+    });
+    expect(history?.backgroundActive).toBeUndefined();
+    expect(history?.activeSubagents).toBeUndefined();
+    expect(history?.backgroundTasks).toBeUndefined();
   });
 });

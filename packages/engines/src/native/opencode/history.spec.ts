@@ -213,16 +213,31 @@ describe('OpenCode history reader', () => {
        VALUES ('u1', 'ses_parent', 1, 'user', 1000, ?)`,
     ).run(JSON.stringify({ text: 'Spawn researchers' }));
 
+    const insertDone = db.prepare(
+      `INSERT INTO session_v2 (id, parent_id, time_busy, time_idle, time_compacting)
+       VALUES (?, 'ses_parent', ?, ?, NULL)`,
+    );
+    for (let i = 0; i < 35; i += 1) {
+      insertDone.run(`ses_done_${i}`, 5000 + i, 6000 + i);
+    }
+
     const history = readOpenCodeSessionHistoryFromDb(db, 'ses_parent');
     expect(history?.streaming).toBeUndefined();
     expect(history?.backgroundActive).toBe(true);
     expect(history?.activeSubagents).toBe(2);
-    expect(history?.backgroundTasks).toHaveLength(3);
-    expect(
-      history?.backgroundTasks?.filter((t) => t.status === 'running'),
-    ).toHaveLength(2);
+    // Running subagents come first even when 35 newer completed rows exist.
+    const running = history?.backgroundTasks?.filter((t) => t.status === 'running') ?? [];
+    const completed = history?.backgroundTasks?.filter((t) => t.status === 'completed') ?? [];
+    expect(running).toHaveLength(2);
+    expect(completed.length).toBeGreaterThan(0);
     expect(history?.backgroundTasks?.[0]?.kind).toBe('subagent');
     expect(history?.backgroundTasks?.[0]?.childSessionId).toBeTruthy();
+
+    // A brand-new child session with 0 messages still resolves from session_v2.
+    const emptyRunning = readOpenCodeSessionHistoryFromDb(db, 'ses_sub_2');
+    expect(emptyRunning).toEqual({ messages: [], streaming: true });
+    const emptyDone = readOpenCodeSessionHistoryFromDb(db, 'ses_sub_done');
+    expect(emptyDone).toEqual({ messages: [] });
     db.close();
   });
 });

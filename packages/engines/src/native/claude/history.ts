@@ -105,7 +105,6 @@ function parseClaudeSessionHistory(
     mtimeMs,
     streamingWindowMs: CLAUDE_ACTIVE_TOOL_WINDOW_MS,
   });
-  const bgToolCallIds = new Map<string, string>();
 
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
@@ -135,55 +134,12 @@ function parseClaudeSessionHistory(
           step.status = tr.isError ? 'failed' : 'completed';
           if (tr.output) step.output = tr.output;
         }
-        const bgKey = bgToolCallIds.get(tr.toolUseId);
-        const task = bgKey ? transcript.backgroundTask(bgKey) : undefined;
-        if (task) {
-          if (tr.isError) {
-            task.status = 'failed';
-            task.completedAt = createdAt;
-            task.currentActivity = undefined;
-          } else if (tr.output) {
-            const taskIdMatch =
-              /(?:task_id|agentId|id)["':\s=]+([a-zA-Z0-9_-]+)/i.exec(
-                tr.output,
-              );
-            if (taskIdMatch?.[1]) {
-              task.engineTaskId = taskIdMatch[1];
-              transcript.addBackgroundTask(taskIdMatch[1], task);
-            }
-            const logMatch =
-              /(?:output_file|output file|log)[:\s]+([^\s\n]+)/i.exec(
-                tr.output,
-              );
-            if (logMatch?.[1]) {
-              task.logPath = logMatch[1];
-            }
-          }
-        }
       }
 
       const text = extractTextContent(content);
       if (text) {
         const taskNotice = parseClaudeTaskNotification(text);
         if (taskNotice) {
-          const target =
-            (taskNotice.taskId
-              ? transcript.backgroundTask(taskNotice.taskId)
-              : undefined) ??
-            transcript
-              .backgroundTaskValues()
-              .find((task) => task.status === 'running');
-          if (target) {
-            const lowerStatus = taskNotice.status?.toLowerCase() ?? '';
-            target.status =
-              lowerStatus === 'failed' || lowerStatus === 'error'
-                ? 'failed'
-                : lowerStatus === 'killed' || lowerStatus === 'stopped'
-                  ? 'killed'
-                  : 'completed';
-            target.completedAt = createdAt;
-            target.currentActivity = undefined;
-          }
           transcript.pushSystem({
             id,
             createdAt,
@@ -254,29 +210,6 @@ function parseClaudeSessionHistory(
           ...(formattedInput ? { input: formattedInput } : {}),
           status: 'running',
         });
-
-        const inputRec = asRecord(input);
-        if (inputRec?.['run_in_background'] === true) {
-          const isAgent =
-            name.toLowerCase() === 'agent' || name.toLowerCase() === 'task';
-          const desc = asString(inputRec['description'])?.trim();
-          const cmd =
-            asString(inputRec['command'])?.trim() ??
-            asString(inputRec['prompt'])?.trim();
-          transcript.addBackgroundTask(toolId, {
-            id: `claude-bg-${toolId}`,
-            kind: isAgent ? 'subagent' : 'process',
-            title: desc || (cmd ? summarize(cmd) : name),
-            ...(cmd && cmd !== desc ? { detail: summarize(cmd) } : {}),
-            status: 'running',
-            startedAt: createdAt,
-            engineTaskId: toolId,
-            currentActivity: isAgent
-              ? 'Running subagent\u2026'
-              : 'Running in background\u2026',
-          });
-          bgToolCallIds.set(toolId, toolId);
-        }
       }
     }
   }

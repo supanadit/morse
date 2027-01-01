@@ -14,6 +14,7 @@ import {
   openClawGatewaySessionToSummary,
   parseOpenClawGatewaySessionsOutput,
   parseOpenClawModelsOutput,
+  parseOpenClawSessionProcessesResult,
   readOpenClawSessionHistory,
   readOpenClawSessionHistoryFromDb,
   resolveOpenClawStateDir,
@@ -914,8 +915,8 @@ describe('OpenClawNative', () => {
     expect(history?.messages[4]?.steps?.[0]?.status).toBe('running');
   });
 
-  it('tracks sleeping yielded exec background processes as running until shell outcome or wake arrives', () => {
-    const sleepingEvents = [
+  it('does not discover background tasks from exec output or sessions_yield transcripts', () => {
+    const events = [
       {
         type: 'message',
         id: 'u1',
@@ -956,41 +957,97 @@ describe('OpenClawNative', () => {
       },
     ];
 
-    const sleeping = buildOpenClawSessionHistoryFromEvents(sleepingEvents, { streaming: false });
-    expect(sleeping?.streaming).toBe(false);
-    expect(sleeping?.backgroundActive).toBe(true);
-    expect(sleeping?.activeSubagents).toBe(1);
-    expect(sleeping?.backgroundTasks).toHaveLength(1);
-    expect(sleeping?.backgroundTasks?.[0]).toMatchObject({
-      kind: 'process',
-      title: 'Scan repos',
-      detail: 'git fetch --all',
-      status: 'running',
-      currentActivity: 'Waiting on git fetch',
-    });
+    const history = buildOpenClawSessionHistoryFromEvents(events, { streaming: false });
+    expect(history?.streaming).toBe(false);
+    expect(history?.backgroundActive).toBeUndefined();
+    expect(history?.activeSubagents).toBeUndefined();
+    expect(history?.backgroundTasks).toBeUndefined();
+  });
 
-    const woken = buildOpenClawSessionHistoryFromEvents(
-      [
-        ...sleepingEvents,
-        {
-          type: 'message',
-          id: 'outcome',
-          message: {
-            role: 'custom',
-            customType: 'openclaw:shell-approval-outcome',
-            details: { toolCallId: 'call-exec', kind: 'exited', exitCode: 0 },
-            timestamp: 5000,
-          },
-        },
-      ],
-      { streaming: false },
+  it('does not mix session_windows subagents into readHistory and parses live sessions.processes.list RPC responses', () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec(`
+      CREATE TABLE session_windows (
+        session_id TEXT,
+        session_key TEXT,
+        parent_session_key TEXT,
+        label TEXT,
+        status TEXT,
+        model_provider TEXT,
+        model TEXT,
+        updated_at INTEGER
+      );
+      CREATE TABLE session_transcript_active_events (
+        session_id TEXT,
+        event_seq INTEGER,
+        active_position INTEGER
+      );
+      CREATE TABLE transcript_events (
+        session_id TEXT,
+        seq INTEGER,
+        event_json TEXT,
+        event_zstd BLOB
+      );
+    `);
+    const parentKey = 'agent:main:parent-1';
+    db.prepare(
+      'INSERT INTO session_windows VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run('parent-int', parentKey, null, 'Parent', 'idle', 'p', 'm', 1000);
+    db.prepare(
+      'INSERT INTO session_windows VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run('child-live', 'agent:main:child-live', parentKey, 'Live child', 'running', 'p', 'm', 1100);
+    db.prepare(
+      'INSERT INTO transcript_events VALUES (?, ?, ?, ?)',
+    ).run(
+      'parent-int',
+      1,
+      JSON.stringify({
+        type: 'message',
+        id: 'm1',
+        message: { role: 'user', content: 'Spawn', timestamp: 1000 },
+      }),
+      null,
     );
-    expect(woken?.backgroundActive).toBeUndefined();
-    expect(woken?.backgroundTasks?.[0]).toMatchObject({
-      kind: 'process',
-      status: 'completed',
-      exitCode: 0,
-    });
+
+    const history = readOpenClawSessionHistoryFromDb(db, parentKey);
+    expect(history?.backgroundActive).toBeUndefined();
+    expect(history?.backgroundTasks).toBeUndefined();
+    db.close();
+
+    const parsed = parseOpenClawSessionProcessesResult(
+      JSON.stringify({
+        sessionId: 'aa0a5224-57bf-4094-86fb-faeedd3b6bb8',
+        truncated: false,
+        processes: [
+          {
+            processId: 'p-live',
+            instanceId: 'inst-1',
+            name: 'npm run build',
+            status: 'running',
+            startedAt: 1700000000000,
+            tail: 'line 1\ncompiling...',
+            truncated: false,
+            canStop: true,
+          },
+          {
+            processId: 'p-done',
+            instanceId: 'inst-2',
+            name: 'old command',
+            status: 'completed',
+            startedAt: 1699999000000,
+            endedAt: 1699999010000,
+            tail: 'done',
+            truncated: false,
+            canStop: false,
+          },
+        ],
+      }),
+    );
+    expect(parsed?.sessionId).toBe('aa0a5224-57bf-4094-86fb-faeedd3b6bb8');
+    expect(parsed?.processes.map((p) => [p.processId, p.status])).toEqual([
+      ['p-live', 'running'],
+      ['p-done', 'completed'],
+    ]);
   });
 
   it('detects active runs from session_nodes.lifecycleRunId when session_windows.status is null', () => {

@@ -358,7 +358,7 @@ describe('readAntigravitySessionHistory', () => {
     });
   });
 
-  it('extracts background run_command tasks with logPath, subagents, and timers', () => {
+  it('does not discover background tasks from run_command, invoke_subagent, or schedule tool outputs', () => {
     const home = createTempHome();
     const sessionId = 'conv-bg-trace';
     const logsDir = join(
@@ -414,20 +414,83 @@ describe('readAntigravitySessionHistory', () => {
     );
 
     const history = readAntigravitySessionHistory(sessionId, { env: { HOME: home } });
-    expect(history?.backgroundActive).toBe(true);
-    expect(history?.backgroundTasks).toHaveLength(2);
-    expect(history?.backgroundTasks?.[0]).toMatchObject({
-      kind: 'process',
-      title: 'Run test suite',
-      detail: 'npm run test',
-      status: 'running',
-      logPath: '/tmp/task-9.log',
-    });
-    expect(history?.backgroundTasks?.[1]).toMatchObject({
-      kind: 'timer',
-      title: 'Timer (300s)',
-      status: 'running',
-    });
+    expect(history?.backgroundActive).toBeUndefined();
+    expect(history?.activeSubagents).toBeUndefined();
+    expect(history?.backgroundTasks).toBeUndefined();
+  });
+
+  it('ignores regex snippets and unanchored background-task text in run_command output', () => {
+    const home = createTempHome();
+    const sessionId = 'conv-bg-false-positive';
+    const logsDir = join(
+      home,
+      '.gemini',
+      'antigravity-cli',
+      'brain',
+      sessionId,
+      '.system_generated',
+      'logs',
+    );
+    mkdirSync(logsDir, { recursive: true });
+    const lines = [
+      {
+        step_index: 0,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-25T06:00:00Z',
+        tool_calls: [
+          {
+            name: 'run_command',
+            args: { CommandLine: '"rg background task"', toolSummary: '"Search source"' },
+          },
+          {
+            name: 'run_command',
+            args: { CommandLine: '"echo fake"', toolSummary: '"Echo fake task"' },
+          },
+          {
+            name: 'run_command',
+            args: { CommandLine: '"bad id"', toolSummary: '"Invalid id syntax"' },
+          },
+        ],
+      },
+      {
+        step_index: 1,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'DONE',
+        created_at: '2026-12-25T06:00:01Z',
+        content:
+          'Command exited with code 0.\n\nCommand output:\npackages/engines/src/native/antigravity/history.ts\n590: /running as a background task with task id:\\s*([^\\s.,]+)/i.exec(output);',
+      },
+      {
+        step_index: 2,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'DONE',
+        created_at: '2026-12-25T06:00:02Z',
+        content:
+          'Command exited with code 0.\n\nCommand output:\nTool is running as a background task with task id: fake-task-1',
+      },
+      {
+        step_index: 3,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'DONE',
+        created_at: '2026-12-25T06:00:03Z',
+        content:
+          'Tool is running as a background task with task id: \\s*([^\\s.,]+)',
+      },
+    ];
+    writeFileSync(
+      join(logsDir, 'transcript_full.jsonl'),
+      lines.map((l) => JSON.stringify(l)).join('\n') + '\n',
+      'utf8',
+    );
+
+    const history = readAntigravitySessionHistory(sessionId, { env: { HOME: home } });
+    expect(history?.backgroundActive).toBeUndefined();
+    expect(history?.backgroundTasks).toBeUndefined();
   });
 
   it('treats canceled planner tool calls as failed instead of still streaming', () => {

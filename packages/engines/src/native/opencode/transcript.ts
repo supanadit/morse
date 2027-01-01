@@ -21,6 +21,93 @@ import {
 import { getOpenCodeDb, getOpenCodeTableColumns } from './db.js';
 import { resolveOpenCodeModelLimits } from './models.js';
 
+export function readOpenCodeBackgroundTasks(
+  sessionId: string,
+  env: NodeJS.ProcessEnv = process.env,
+): SessionBackgroundTask[] | undefined {
+  const db = getOpenCodeDb(env);
+  if (!db) {
+    return undefined;
+  }
+  try {
+    return readOpenCodeSubagentsFromDb(db, sessionId);
+  } catch {
+    return undefined;
+  }
+}
+
+export function readOpenCodeSubagentsFromDb(
+  db: DatabaseSync,
+  sessionId: string,
+): SessionBackgroundTask[] {
+  const v2Cols = getOpenCodeTableColumns(db, 'session_v2');
+  const col = (name: string): string =>
+    v2Cols.has(name) ? name : `NULL AS ${name}`;
+  const orderBy = v2Cols.has('time_updated')
+    ? 'COALESCE(time_updated, time_busy, 0) DESC'
+    : 'COALESCE(time_busy, 0) DESC';
+  const runningExpr = `((COALESCE(time_busy, 0) > 0 AND COALESCE(time_busy, 0) > COALESCE(time_idle, 0)) OR (COALESCE(time_compacting, 0) > 0 AND COALESCE(time_compacting, 0) > COALESCE(time_idle, 0)))`;
+  const subRows = db
+    .prepare(
+      `SELECT id,
+              ${col('title')},
+              ${col('time_busy')},
+              ${col('time_idle')},
+              ${col('time_compacting')},
+              ${col('time_created')},
+              ${col('time_updated')}
+       FROM session_v2
+       WHERE parent_id = ?
+       ORDER BY CASE WHEN ${runningExpr} THEN 0 ELSE 1 END ASC, ${orderBy}
+       LIMIT 30`,
+    )
+    .all(sessionId) as Array<{
+    id: string;
+    title: string | null;
+    time_busy: number | null;
+    time_idle: number | null;
+    time_compacting: number | null;
+    time_created: number | null;
+    time_updated: number | null;
+  }>;
+
+  const toIso = (ms: number | null): string | undefined =>
+    ms && ms > 0
+      ? new Date(ms < 1e12 ? ms * 1000 : ms).toISOString()
+      : undefined;
+
+  return subRows.map((child) => {
+    const cBusy = child.time_busy ?? 0;
+    const cIdle = child.time_idle ?? 0;
+    const cCompacting = child.time_compacting ?? 0;
+    const isRunning =
+      (cBusy > 0 && cBusy > cIdle) || (cCompacting > 0 && cCompacting > cIdle);
+    const startedAt = toIso(child.time_created ?? child.time_busy);
+    const completedAt = !isRunning
+      ? toIso(child.time_idle ?? child.time_updated)
+      : undefined;
+    return {
+      id: `opencode-sub-${child.id}`,
+      kind: 'subagent',
+      title: child.title?.trim() || 'OpenCode Subagent',
+      status: isRunning ? 'running' : 'completed',
+      ...(startedAt ? { startedAt } : {}),
+      ...(completedAt ? { completedAt } : {}),
+      childSessionId: deriveSessionId({
+        engine: 'opencode',
+        sessionId: child.id,
+      }),
+      engineTaskId: child.id,
+      ...(isRunning
+        ? {
+            currentActivity:
+              cCompacting > cIdle ? 'Compacting context…' : 'Working…',
+          }
+        : {}),
+    };
+  });
+}
+
 export function readOpenCodeSessionHistory(
   sessionId: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -51,6 +138,34 @@ export function readOpenCodeSessionHistoryFromDb(
   }>;
 
   if (rows.length === 0) {
+    try {
+      const exists = db
+        .prepare(
+          `SELECT time_busy, time_idle, time_compacting
+           FROM session_v2
+           WHERE id = ?`,
+        )
+        .get(sessionId) as
+        | {
+            time_busy: number | null;
+            time_idle: number | null;
+            time_compacting: number | null;
+          }
+        | undefined;
+      if (exists) {
+        const busy = exists.time_busy ?? 0;
+        const idle = exists.time_idle ?? 0;
+        const compacting = exists.time_compacting ?? 0;
+        const isRunning =
+          (busy > 0 && busy > idle) || (compacting > 0 && compacting > idle);
+        return {
+          messages: [],
+          ...(isRunning ? { streaming: true } : {}),
+        };
+      }
+    } catch {
+      // Older/in-memory DBs may not have session_v2
+    }
     return undefined;
   }
 
@@ -410,82 +525,10 @@ export function readOpenCodeSessionHistoryFromDb(
         streaming = true;
       }
     }
-    const v2Cols = getOpenCodeTableColumns(db, 'session_v2');
-    const col = (name: string): string =>
-      v2Cols.has(name) ? name : `NULL AS ${name}`;
-    const orderBy = v2Cols.has('time_updated')
-      ? 'COALESCE(time_updated, time_busy, 0) DESC'
-      : 'COALESCE(time_busy, 0) DESC';
-    const subRows = db
-      .prepare(
-        `SELECT id,
-                ${col('title')},
-                ${col('time_busy')},
-                ${col('time_idle')},
-                ${col('time_compacting')},
-                ${col('time_created')},
-                ${col('time_updated')}
-         FROM session_v2
-         WHERE parent_id = ?
-         ORDER BY ${orderBy}
-         LIMIT 30`,
-      )
-      .all(sessionId) as Array<{
-      id: string;
-      title: string | null;
-      time_busy: number | null;
-      time_idle: number | null;
-      time_compacting: number | null;
-      time_created: number | null;
-      time_updated: number | null;
-    }>;
-
-    for (const child of subRows) {
-      const cBusy = child.time_busy ?? 0;
-      const cIdle = child.time_idle ?? 0;
-      const cCompacting = child.time_compacting ?? 0;
-      const isRunning =
-        (cBusy > 0 && cBusy > cIdle) ||
-        (cCompacting > 0 && cCompacting > cIdle);
-      if (isRunning) {
-        activeSubagents += 1;
-      }
-      const startedMs = child.time_created ?? child.time_busy;
-      const completedMs = !isRunning
-        ? (child.time_idle ?? child.time_updated)
-        : null;
-      backgroundTasks.push({
-        id: `opencode-sub-${child.id}`,
-        kind: 'subagent',
-        title: child.title?.trim() || 'OpenCode Subagent',
-        status: isRunning ? 'running' : 'completed',
-        ...(startedMs && startedMs > 0
-          ? {
-              startedAt: new Date(
-                startedMs < 1e12 ? startedMs * 1000 : startedMs,
-              ).toISOString(),
-            }
-          : {}),
-        ...(completedMs && completedMs > 0
-          ? {
-              completedAt: new Date(
-                completedMs < 1e12 ? completedMs * 1000 : completedMs,
-              ).toISOString(),
-            }
-          : {}),
-        childSessionId: deriveSessionId({
-          engine: 'opencode',
-          sessionId: child.id,
-        }),
-        engineTaskId: child.id,
-        ...(isRunning
-          ? {
-              currentActivity:
-                cCompacting > cIdle ? 'Compacting context…' : 'Working…',
-            }
-          : {}),
-      });
-    }
+    backgroundTasks.push(...readOpenCodeSubagentsFromDb(db, sessionId));
+    activeSubagents = backgroundTasks.filter(
+      (task) => task.status === 'running',
+    ).length;
   } catch {
     // Older/in-memory DBs may not have session_v2
   }

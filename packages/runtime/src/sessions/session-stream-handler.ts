@@ -9,6 +9,7 @@ import type {
   SessionActivity,
   SessionMessage,
   SessionMessageDelta,
+  SessionTraceStep,
 } from '@morse/protocol';
 import type { EnginesRuntime } from '../engines/engines-runtime.js';
 import type { EventChannel, RuntimeEvent } from '../errors.js';
@@ -31,6 +32,13 @@ export const ACP_EXTERNAL_QUIESCENCE_MS = 2_500;
 export const ACP_EXTERNAL_TOOL_MAX_QUIET_MS = 120_000;
 export const SILENT_ACP_STREAM_QUIET_MS = 10_000;
 
+export interface ToolTraceEvent {
+  readonly session: HotSession;
+  readonly phase: 'call' | 'update';
+  readonly step: SessionTraceStep;
+  readonly rawPayload: unknown;
+}
+
 export interface StreamHandlerDeps {
   enginesService: Pick<EnginesRuntime, 'cacheEngineCommands'>;
   sessions: ReadonlyMap<string, HotSession>;
@@ -39,6 +47,7 @@ export interface StreamHandlerDeps {
   emitUsage: (managed: HotSession) => void;
   emitSessionUpsert?: (managed: HotSession) => void;
   scheduleExternalSettle?: (managed: HotSession) => void;
+  onToolEvent?: (event: ToolTraceEvent) => void;
 }
 
 export function hasActiveRunningToolStep(
@@ -306,6 +315,7 @@ export function handleEngineEvent(
     | 'emitUsage'
     | 'emitSessionUpsert'
     | 'scheduleExternalSettle'
+    | 'onToolEvent'
   >,
   managed: HotSession,
   event: EngineEvent,
@@ -530,5 +540,11 @@ export function handleEngineEvent(
     if (updateKind === 'tool_call') {
       deps.emitUsage(managed);
     }
+    deps.onToolEvent?.({
+      session: managed,
+      phase: updateKind === 'tool_call' ? 'call' : 'update',
+      step: { ...step },
+      rawPayload: event.payload,
+    });
   }
 }

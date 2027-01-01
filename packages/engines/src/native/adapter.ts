@@ -9,7 +9,12 @@ import type {
   EngineSessionListOptions,
   EngineSessionSummary,
 } from '@morse/core';
-import type { EngineQuota, EngineTuiAction } from '@morse/protocol';
+import type {
+  EngineQuota,
+  EngineTuiAction,
+  SessionBackgroundTask,
+  StopBackgroundTaskResponse,
+} from '@morse/protocol';
 
 /**
  * Normalized model metadata resolved from an engine's native config/catalog
@@ -115,6 +120,39 @@ export abstract class EngineNative {
   readSessionLineage?(
     env?: NodeJS.ProcessEnv,
   ): Promise<ReadonlyMap<string, EngineSessionLineage>>;
+
+  /**
+   * Queries the engine's own real-time runtime registry or RPC API for
+   * currently active background processes, timers, or subagents (never parsed
+   * from session transcripts). Returning `undefined` signals that no native
+   * real-time API is available.
+   */
+  listBackgroundTasks?(
+    context: EngineNativeContext,
+    sessionId: string,
+    options?: EngineReadHistoryOptions,
+  ): Promise<SessionBackgroundTask[] | undefined>;
+
+  /**
+   * Optional event-driven watcher invoked immediately when the engine's live
+   * background-process registry changes (avoids periodic polling).
+   */
+  watchBackgroundTasks?(
+    context: EngineNativeContext,
+    sessionId: string,
+    onChange: () => void,
+  ): () => void;
+
+  /**
+   * Stops a running background task via the engine's own live runtime API.
+   * Returning `undefined` signals that no native stop handle is available.
+   */
+  stopBackgroundTask?(
+    context: EngineNativeContext,
+    sessionId: string,
+    taskId: string,
+    options?: { force?: boolean; cwd?: string },
+  ): Promise<StopBackgroundTaskResponse | undefined>;
 
   /**
    * Reads account quota/usage outside the transport protocol.

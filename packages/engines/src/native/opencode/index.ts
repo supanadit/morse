@@ -8,7 +8,11 @@ import type {
   EngineSessionListOptions,
   EngineSessionSummary,
 } from '@morse/core';
-import type { EngineQuota, EngineTuiAction } from '@morse/protocol';
+import type {
+  EngineQuota,
+  EngineTuiAction,
+  SessionBackgroundTask,
+} from '@morse/protocol';
 import {
   EngineNative,
   resolveHomeDir,
@@ -28,7 +32,10 @@ import {
   listOpenCodeSessions,
   readOpenCodeSessionLineage,
 } from './sessions.js';
-import { readOpenCodeSessionHistory } from './transcript.js';
+import {
+  readOpenCodeBackgroundTasks,
+  readOpenCodeSessionHistory,
+} from './transcript.js';
 import { fetchOpenCodeQuota } from './quota.js';
 
 export class OpenCodeNative extends EngineNative {
@@ -71,6 +78,13 @@ export class OpenCodeNative extends EngineNative {
     env?: NodeJS.ProcessEnv,
   ): Promise<EngineSessionHistory | undefined> {
     return readOpenCodeSessionHistory(sessionId, env);
+  }
+
+  override async listBackgroundTasks(
+    context: EngineNativeContext,
+    sessionId: string,
+  ): Promise<SessionBackgroundTask[] | undefined> {
+    return readOpenCodeBackgroundTasks(sessionId, context.env);
   }
 
   override async readSessionLineage(
@@ -210,8 +224,10 @@ export {
   readOpenCodeSessionLineageFromDb,
 } from './sessions.js';
 export {
+  readOpenCodeBackgroundTasks,
   readOpenCodeSessionHistory,
   readOpenCodeSessionHistoryFromDb,
+  readOpenCodeSubagentsFromDb,
 } from './transcript.js';
 export {
   fetchOpenCodeQuota,

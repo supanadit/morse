@@ -1,18 +1,20 @@
 import type { MorseSessionRecord } from '@morse/core';
 import { describe, expect, it, vi } from 'vitest';
-import { HotSession, type StoppedBackgroundTaskOverride } from './hot-session.js';
+import { HotSession } from './hot-session.js';
 import { EventChannel, type RuntimeEvent } from '../errors.js';
 import {
   applyDiskHistorySnapshot,
   diffActiveSegmentUpdate,
+  filterActiveBackgroundTasks,
   hasBackgroundTasksChanged,
-  mergeStoppedBackgroundTaskOverrides,
 } from './session-disk-sync.js';
 import {
   refreshHotSessionFromDisk,
   resumeColdSession,
+  syncHotSessionBackgroundTasks,
   syncHotSessionFromDisk,
 } from './session-reconciler.js';
+import { handleEngineEvent } from './session-stream-handler.js';
 
 function makeRecord(overrides: Partial<MorseSessionRecord> = {}): MorseSessionRecord {
   return {
@@ -410,77 +412,52 @@ describe('session-reconciler', () => {
     ).toBe(false);
   });
 
-  it('preserves stopped background task overrides across stale disk snapshots and prunes once disk catches up', () => {
-    const overrides = new Map<string, StoppedBackgroundTaskOverride>([
-      [
-        't1',
-        { status: 'killed', completedAt: '2026-12-29T00:00:00.000Z' },
-      ],
-      [
-        't2',
-        { status: 'completed', completedAt: '2026-12-29T00:00:01.000Z' },
-      ],
+  it('keeps running processes and all subagents while counting only running items as active', () => {
+    const filtered = filterActiveBackgroundTasks([
+      { id: 't1', kind: 'process', title: 'done', status: 'completed', exitCode: 0 },
+      { id: 't2', kind: 'subagent', title: 'done sub', status: 'completed' },
+      { id: 't3', kind: 'subagent', title: 'live sub', status: 'running' },
+      { id: 't4', kind: 'timer', title: 'old timer', status: 'killed' },
     ]);
-
-    // While disk still says t1 and t2 are running, overrides hold them ended.
-    const stale = mergeStoppedBackgroundTaskOverrides(
-      [
-        { id: 't1', kind: 'process', title: 'watch', status: 'running' },
-        { id: 't2', kind: 'process', title: 'old', status: 'running' },
-        { id: 't3', kind: 'process', title: 'live', status: 'running' },
-      ],
-      overrides,
-    );
-    expect(stale.backgroundActive).toBe(true);
-    expect(stale.activeSubagents).toBe(1);
-    expect(stale.backgroundTasks?.map((t) => [t.id, t.status])).toEqual([
-      ['t1', 'killed'],
+    expect(filtered.backgroundActive).toBe(true);
+    expect(filtered.activeSubagents).toBe(1);
+    expect(filtered.backgroundTasks?.map((t) => [t.id, t.status])).toEqual([
       ['t2', 'completed'],
       ['t3', 'running'],
     ]);
-    expect(overrides.size).toBe(2);
 
-    // Once disk reports t1 exited and drops t2, both overrides are pruned.
-    const caughtUp = mergeStoppedBackgroundTaskOverrides(
-      [
-        {
-          id: 't1',
-          kind: 'process',
-          title: 'watch',
-          status: 'failed',
-          exitCode: 3,
-        },
-      ],
-      overrides,
-    );
-    expect(caughtUp.backgroundActive).toBeUndefined();
-    expect(caughtUp.activeSubagents).toBeUndefined();
-    expect(caughtUp.backgroundTasks?.[0]).toMatchObject({
-      id: 't1',
-      status: 'failed',
-      exitCode: 3,
-    });
-    expect(overrides.size).toBe(0);
+    const onlyCompletedSubagent = filterActiveBackgroundTasks([
+      { id: 't2', kind: 'subagent', title: 'done sub', status: 'completed' },
+    ]);
+    expect(onlyCompletedSubagent.backgroundActive).toBeUndefined();
+    expect(onlyCompletedSubagent.activeSubagents).toBeUndefined();
+    expect(onlyCompletedSubagent.backgroundTasks?.map((t) => [t.id, t.status])).toEqual([
+      ['t2', 'completed'],
+    ]);
+
+    const none = filterActiveBackgroundTasks([
+      { id: 't1', kind: 'process', title: 'done', status: 'completed', exitCode: 0 },
+    ]);
+    expect(none.backgroundActive).toBeUndefined();
+    expect(none.activeSubagents).toBeUndefined();
+    expect(none.backgroundTasks).toBeUndefined();
   });
 
-  it('does not flip a stopped task back to running during refreshHotSessionFromDisk', async () => {
+  it('clears background state immediately when refreshHotSessionFromDisk returns no running tasks', async () => {
     const managed = makeManaged(makeRecord());
+    managed.backgroundActive = true;
+    managed.activeSubagents = 1;
     managed.backgroundTasks = [
-      { id: 't1', kind: 'process', title: 'watch', status: 'killed' },
+      { id: 't1', kind: 'process', title: 'watch', status: 'running' },
     ];
-    managed.stoppedBackgroundTasks = new Map([
-      ['t1', { status: 'killed', completedAt: '2026-12-29T00:00:00.000Z' }],
-    ]);
 
     await refreshHotSessionFromDisk(
       {
         enginesService: {
           readSessionHistory: vi.fn().mockResolvedValue({
             messages: [],
-            backgroundActive: true,
-            activeSubagents: 1,
             backgroundTasks: [
-              { id: 't1', kind: 'process', title: 'watch', status: 'running' },
+              { id: 't1', kind: 'process', title: 'watch', status: 'completed' },
             ],
           }),
         },
@@ -493,10 +470,197 @@ describe('session-reconciler', () => {
 
     expect(managed.backgroundActive).toBeUndefined();
     expect(managed.activeSubagents).toBeUndefined();
-    expect(managed.backgroundTasks?.[0]).toMatchObject({
-      id: 't1',
-      status: 'killed',
-      completedAt: '2026-12-29T00:00:00.000Z',
+    expect(managed.backgroundTasks).toBeUndefined();
+  });
+
+  it('refreshes live background tasks independently of transcript snapshots', async () => {
+    const managed = makeManaged(makeRecord());
+    const emitSessionUpsert = vi.fn();
+    const listBackgroundTasks = vi
+      .fn()
+      .mockResolvedValueOnce([
+        { id: 'p1', kind: 'process', title: 'kubectl', status: 'running' },
+        { id: 'p2', kind: 'process', title: 'old', status: 'completed' },
+      ])
+      .mockResolvedValueOnce([]);
+
+    const deps = {
+      enginesService: { listBackgroundTasks },
+      emitSessionUpsert,
+      isShuttingDown: () => false,
+    };
+
+    expect(await syncHotSessionBackgroundTasks(deps, managed)).toBe(true);
+    expect(managed.backgroundActive).toBe(true);
+    expect(managed.activeSubagents).toBe(1);
+    expect(managed.backgroundTasks?.map((t) => t.id)).toEqual(['p1']);
+    expect(emitSessionUpsert).toHaveBeenCalledTimes(1);
+
+    expect(await syncHotSessionBackgroundTasks(deps, managed)).toBe(true);
+    expect(managed.backgroundActive).toBeUndefined();
+    expect(managed.activeSubagents).toBeUndefined();
+    expect(managed.backgroundTasks).toBeUndefined();
+    expect(emitSessionUpsert).toHaveBeenCalledTimes(2);
+  });
+
+  it('coalesces overlapping background task syncs with one trailing re-read', async () => {
+    const managed = makeManaged(makeRecord());
+    const emitSessionUpsert = vi.fn();
+    let resolveFirst!: (value: Array<{ id: string; kind: 'process'; title: string; status: 'running' }>) => void;
+    const listBackgroundTasks = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce([]);
+
+    const deps = {
+      enginesService: { listBackgroundTasks },
+      emitSessionUpsert,
+      isShuttingDown: () => false,
+    };
+
+    const p1 = syncHotSessionBackgroundTasks(deps, managed);
+    const p2 = syncHotSessionBackgroundTasks(deps, managed);
+    const p3 = syncHotSessionBackgroundTasks(deps, managed);
+
+    // Only one in-flight call while busy.
+    expect(listBackgroundTasks).toHaveBeenCalledTimes(1);
+
+    resolveFirst([{ id: 'p1', kind: 'process', title: 'build', status: 'running' }]);
+    await Promise.all([p1, p2, p3]);
+
+    // Exactly one trailing re-read picks up the cleared state.
+    expect(listBackgroundTasks).toHaveBeenCalledTimes(2);
+    expect(managed.backgroundActive).toBeUndefined();
+    expect(managed.backgroundTasks).toBeUndefined();
+    expect(emitSessionUpsert).toHaveBeenCalledTimes(2);
+  });
+
+  it('fires onToolEvent middleware immediately on live tool_call and tool_call_update events', () => {
+    const managed = makeManaged(makeRecord());
+    managed.streaming = true;
+    const onToolEvent = vi.fn();
+
+    const deps = {
+      enginesService: { cacheEngineCommands: vi.fn() },
+      emitActivity: vi.fn(),
+      emitUsage: vi.fn(),
+      onToolEvent,
+    };
+
+    handleEngineEvent(deps, managed, {
+      type: 'session/update',
+      sessionId: 'c1',
+      payload: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-1',
+        title: 'terminal',
+      },
+    });
+    expect(onToolEvent).toHaveBeenCalledTimes(1);
+    expect(onToolEvent.mock.calls[0]?.[0]).toMatchObject({
+      session: managed,
+      phase: 'call',
+      step: { id: 'tc-1', title: 'Terminal' },
+    });
+
+    handleEngineEvent(deps, managed, {
+      type: 'session/update',
+      sessionId: 'c1',
+      payload: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'tc-1',
+        status: 'completed',
+      },
+    });
+    expect(onToolEvent).toHaveBeenCalledTimes(2);
+    expect(onToolEvent.mock.calls[1]?.[0]).toMatchObject({
+      session: managed,
+      phase: 'update',
+      step: { id: 'tc-1', status: 'completed' },
+    });
+  });
+
+  it('materializes newly discovered subagent records and emits session/upsert immediately', async () => {
+    const managed = makeManaged(
+      makeRecord({
+        id: 'parent-1',
+        engineRef: { engine: 'opencode', sessionId: 'ses_parent' },
+      }),
+    );
+    const records = new Map<string, MorseSessionRecord>();
+    const globalEvents$ = new EventChannel<RuntimeEvent>();
+    const globalEmitted: RuntimeEvent[] = [];
+    globalEvents$.subscribe((ev) => globalEmitted.push(ev));
+
+    const listBackgroundTasks = vi
+      .fn()
+      .mockResolvedValueOnce([
+        {
+          id: 'opencode-sub-ses_child_1',
+          kind: 'subagent',
+          title: 'Pretend counting to ten',
+          status: 'running',
+          startedAt: '2027-01-01T13:08:00.000Z',
+          childSessionId: 'opencode:ses_child_1',
+          engineTaskId: 'ses_child_1',
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: 'opencode-sub-ses_child_1',
+          kind: 'subagent',
+          title: 'Pretend counting to ten',
+          status: 'completed',
+          startedAt: '2027-01-01T13:08:00.000Z',
+          completedAt: '2027-01-01T13:08:10.000Z',
+          childSessionId: 'opencode:ses_child_1',
+          engineTaskId: 'ses_child_1',
+        },
+      ]);
+
+    const deps = {
+      enginesService: { listBackgroundTasks },
+      store: {
+        read: vi.fn(async (id: string) => records.get(id)),
+        write: vi.fn(async (rec: MorseSessionRecord) => {
+          records.set(rec.id, rec);
+        }),
+      },
+      globalEvents$,
+      emitSessionUpsert: vi.fn(),
+      isShuttingDown: () => false,
+    };
+
+    await syncHotSessionBackgroundTasks(deps, managed);
+    expect(records.get('opencode:ses_child_1')).toMatchObject({
+      parentId: 'parent-1',
+      subagent: true,
+      origin: 'subagent',
+      title: 'Pretend counting to ten',
+      engineRef: { engine: 'opencode', sessionId: 'ses_child_1' },
+    });
+    expect(globalEmitted[0]).toMatchObject({
+      type: 'session/upsert',
+      data: {
+        id: 'opencode:ses_child_1',
+        parentId: 'parent-1',
+        subagent: true,
+        streaming: true,
+      },
+    });
+
+    await syncHotSessionBackgroundTasks(deps, managed);
+    expect(globalEmitted[1]).toMatchObject({
+      type: 'session/upsert',
+      data: {
+        id: 'opencode:ses_child_1',
+        streaming: false,
+      },
     });
   });
 

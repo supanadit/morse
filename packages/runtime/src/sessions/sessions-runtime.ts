@@ -48,7 +48,6 @@ import {
   type TraceStepStatus,
 } from '@morse/protocol';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EnginesRuntime } from '../engines/engines-runtime.js';
 import {
@@ -92,6 +91,7 @@ import {
   refreshHotSessionFromDisk as refreshHotFromDisk,
   resumeColdSession as resumeColdFromStore,
   runReconcileAllSessions,
+  syncHotSessionBackgroundTasks as syncHotBgTasks,
   syncHotSessionFromDisk as syncHotFromDisk,
   type ReconcilerDeps,
   type SyncHotSessionOptions,
@@ -107,6 +107,7 @@ import {
   hasActiveRunningToolStep,
   isSilentStreamingTurn,
   type StreamHandlerDeps,
+  type ToolTraceEvent,
 } from './session-stream-handler.js';
 import {
   prepareSwitchEngineForSession,
@@ -169,6 +170,7 @@ export class SessionsRuntime {
   private readonly resuming = new Map<string, Promise<HotSession>>();
   private readonly attachingLive = new Map<string, Promise<EngineSession>>();
   private readonly globalEvents$ = new EventChannel<RuntimeEvent>();
+  private readonly toolEvents$ = new EventChannel<ToolTraceEvent>();
   private readonly attachments: SessionAttachmentStore;
   private readonly queueManager: SessionQueueManager;
   private shuttingDown = false;
@@ -190,6 +192,11 @@ export class SessionsRuntime {
   ) {
     this.logger = options?.logger ?? defaultRuntimeLogger;
     this.defaultCwd = options?.defaultCwd ?? (() => process.cwd());
+    // Built-in tool-trace interceptor: refresh live background tasks/subagents
+    // immediately whenever an engine starts or updates a tool call.
+    this.toolEvents$.subscribe(({ session }) => {
+      void this.syncHotSessionBackgroundTasks(session);
+    });
     const store = options?.store;
     const queuesFile =
       options?.queuesFile ??
@@ -969,91 +976,38 @@ export class SessionsRuntime {
       throw new NotFoundError(`Background task not found: ${taskId}`);
     }
     if (task.status !== 'running') {
-      return { ok: true, mode: task.stoppable ?? 'prompt', status: task.status };
+      return { ok: true, mode: task.stoppable ?? 'kill', status: task.status };
     }
 
-    const markTaskEnded = (status: 'killed' | 'completed', note?: string) => {
-      const completedAt = new Date().toISOString();
-      if (!managed.stoppedBackgroundTasks) {
-        managed.stoppedBackgroundTasks = new Map();
-      }
-      managed.stoppedBackgroundTasks.set(task.id, {
-        status,
-        completedAt,
-        ...(note ? { note } : {}),
-      });
-      task.status = status;
-      task.completedAt = completedAt;
-      task.currentActivity = note;
+    const dropTask = () => {
       const remaining = (managed.backgroundTasks ?? []).filter(
-        (t) => t.status === 'running',
-      ).length;
-      managed.activeSubagents = remaining > 0 ? remaining : undefined;
-      managed.backgroundActive = remaining > 0 ? true : undefined;
+        (t) => t.id !== task.id && t.status === 'running',
+      );
+      managed.backgroundTasks = remaining.length > 0 ? remaining : undefined;
+      managed.activeSubagents =
+        remaining.length > 0 ? remaining.length : undefined;
+      managed.backgroundActive = remaining.length > 0 ? true : undefined;
       this.emitSessionUpsert(managed);
     };
 
-    const mode =
-      task.stoppable ??
-      (task.pid ? 'kill' : task.childSessionId ? 'abort' : 'prompt');
-
-    if (mode === 'kill' && task.pid) {
-      const pid = task.pid;
-      const matches = doesPidMatchTask(pid, task.detail ?? task.title);
-      if (matches === 'gone') {
-        markTaskEnded('completed');
-        return {
-          ok: true,
-          mode: 'kill',
-          status: 'completed',
-          message: `Process ${pid} had already exited.`,
-        };
+    const nativeResult = await this.enginesService.stopBackgroundTask?.(
+      managed.record.engineRef.engine,
+      managed.record.engineRef.sessionId,
+      taskId,
+      { force: dto.force, cwd: managed.record.cwd },
+    );
+    if (nativeResult) {
+      if (nativeResult.ok && nativeResult.status !== 'running') {
+        dropTask();
       }
-      if (matches === 'mismatch') {
-        return {
-          ok: false,
-          mode: 'kill',
-          status: 'running',
-          message: `Refusing to kill PID ${pid}: command line no longer matches this task.`,
-        };
-      }
-      try {
-        process.kill(pid, dto.force ? 'SIGKILL' : 'SIGTERM');
-      } catch (error: unknown) {
-        const code = (error as NodeJS.ErrnoException)?.code;
-        if (code === 'ESRCH') {
-          markTaskEnded('completed');
-          return {
-            ok: true,
-            mode: 'kill',
-            status: 'completed',
-            message: `Process ${pid} had already exited.`,
-          };
-        }
-        return {
-          ok: false,
-          mode: 'kill',
-          status: 'running',
-          message:
-            error instanceof Error
-              ? error.message
-              : `Failed to signal PID ${pid}`,
-        };
-      }
-      markTaskEnded('killed');
-      return {
-        ok: true,
-        mode: 'kill',
-        status: 'killed',
-        message: `Sent ${dto.force ? 'SIGKILL' : 'SIGTERM'} to PID ${pid}.`,
-      };
+      return nativeResult;
     }
 
-    if (mode === 'abort' && task.childSessionId) {
+    if (task.childSessionId) {
       const child = this.sessions.get(task.childSessionId);
       if (child?.engineSession) {
         await this.abortSession(task.childSessionId);
-        markTaskEnded('killed');
+        dropTask();
         return {
           ok: true,
           mode: 'abort',
@@ -1061,36 +1015,14 @@ export class SessionsRuntime {
           message: 'Subagent aborted.',
         };
       }
-      // Child session is not attached in this process; ask the parent agent to stop it.
-      const ref = task.engineTaskId ?? task.title;
-      await this.requestAgentStopTask(managed, `Stop subagent ${ref}.`);
-      return {
-        ok: true,
-        mode: 'prompt',
-        status: 'running',
-        message: 'Requested parent agent to stop subagent.',
-      };
     }
 
-    const ref = task.engineTaskId ?? task.title;
-    await this.requestAgentStopTask(managed, `Stop background task ${ref}.`);
     return {
-      ok: true,
-      mode: 'prompt',
+      ok: false,
+      mode: task.stoppable ?? 'kill',
       status: 'running',
-      message: 'Asked agent to stop background task.',
+      message: 'This engine does not expose a native stop handle for this task.',
     };
-  }
-
-  private async requestAgentStopTask(
-    managed: HotSession,
-    text: string,
-  ): Promise<void> {
-    if (managed.streaming || managed.externalStreaming) {
-      this.queueManager.enqueue(managed.record.id, { text });
-      return;
-    }
-    await this.sendPrompt(managed.record.id, { text });
   }
 
   resolveInteraction(
@@ -1309,6 +1241,16 @@ export class SessionsRuntime {
     return this.globalEvents$.subscribe(listener);
   }
 
+  /**
+   * Subscribes an interceptor to live engine tool-call and tool-update events
+   * (e.g. background task sync, or future git/file-explorer refresh hooks).
+   */
+  subscribeToolEvents(
+    listener: (event: ToolTraceEvent) => void,
+  ): () => void {
+    return this.toolEvents$.subscribe(listener);
+  }
+
   hasHotSession(id: string): boolean {
     return this.sessions.has(id);
   }
@@ -1323,16 +1265,26 @@ export class SessionsRuntime {
   ): () => void {
     const managed = this.requireHotSession(id);
     managed.diskWatchRefCount = (managed.diskWatchRefCount ?? 0) + 1;
+    if (!managed.bgWatchUnsubscribe) {
+      managed.bgWatchUnsubscribe = this.enginesService.watchBackgroundTasks?.(
+        managed.record.engineRef.engine,
+        managed.record.engineRef.sessionId,
+        () => {
+          void this.syncHotSessionBackgroundTasks(managed);
+        },
+      );
+    }
     if (!managed.diskWatchTimer) {
       managed.diskWatchTimer = setInterval(() => {
-        if (
-          (!managed.streaming || isSilentStreamingTurn(managed)) &&
-          !this.shuttingDown
-        ) {
+        if (this.shuttingDown) {
+          return;
+        }
+        if (!managed.streaming || isSilentStreamingTurn(managed)) {
           void this.syncHotSessionFromDisk(managed);
         }
       }, 1500);
     }
+    void this.syncHotSessionBackgroundTasks(managed);
     // Emit an authoritative snapshot synchronously before subscribing so any
     // subsequent live deltas are strictly serialized after it on this stream.
     listener({
@@ -1366,9 +1318,13 @@ export class SessionsRuntime {
         0,
         (managed.diskWatchRefCount ?? 1) - 1,
       );
-      if (managed.diskWatchRefCount === 0 && managed.diskWatchTimer) {
-        clearInterval(managed.diskWatchTimer);
-        managed.diskWatchTimer = undefined;
+      if (managed.diskWatchRefCount === 0) {
+        if (managed.diskWatchTimer) {
+          clearInterval(managed.diskWatchTimer);
+          managed.diskWatchTimer = undefined;
+        }
+        managed.bgWatchUnsubscribe?.();
+        managed.bgWatchUnsubscribe = undefined;
       }
     };
   }
@@ -1393,6 +1349,7 @@ export class SessionsRuntime {
         managed.diskWatchTimer = undefined;
       }
     }
+    this.toolEvents$.complete();
     this.globalEvents$.complete();
     await Promise.all(
       [...this.sessions.keys()].map((id) => this.closeHotSession(id)),
@@ -1472,6 +1429,12 @@ export class SessionsRuntime {
     options?: SyncHotSessionOptions,
   ): Promise<boolean> {
     return syncHotFromDisk(this.reconcilerDeps(), managed, options);
+  }
+
+  private async syncHotSessionBackgroundTasks(
+    managed: HotSession,
+  ): Promise<boolean> {
+    return syncHotBgTasks(this.reconcilerDeps(), managed);
   }
 
   private async resumeColdSession(
@@ -1717,6 +1680,8 @@ export class SessionsRuntime {
       clearInterval(managed.diskWatchTimer);
       managed.diskWatchTimer = undefined;
     }
+    managed.bgWatchUnsubscribe?.();
+    managed.bgWatchUnsubscribe = undefined;
     managed.unsubscribe();
     managed.events$.complete();
     try {
@@ -1845,6 +1810,9 @@ export class SessionsRuntime {
           this.emitSessionUpsert(m),
         scheduleExternalSettle: (m) =>
           this.scheduleExternalSettle(m),
+        onToolEvent: (toolEvent) => {
+          this.toolEvents$.next(toolEvent);
+        },
       },
       managed,
       event,
@@ -1889,48 +1857,4 @@ export class SessionsRuntime {
   resumeQueue(id: string): SessionQueueState {
     return this.queueManager.resume(id);
   }
-}
-
-function doesPidMatchTask(
-  pid: number,
-  expectedHint: string | undefined,
-): 'match' | 'mismatch' | 'gone' {
-  if (!Number.isInteger(pid) || pid <= 0) {
-    return 'mismatch';
-  }
-  let cmdline: string;
-  try {
-    cmdline = readFileSync(`/proc/${pid}/cmdline`, 'utf8')
-      .replaceAll('\0', ' ')
-      .trim();
-  } catch (error: unknown) {
-    const code = (error as NodeJS.ErrnoException)?.code;
-    if (code === 'ENOENT') {
-      return 'gone';
-    }
-    // Non-Linux platforms without /proc: allow signalling if kill(pid, 0) succeeds.
-    try {
-      process.kill(pid, 0);
-      return 'match';
-    } catch {
-      return 'gone';
-    }
-  }
-  if (!cmdline) {
-    return 'gone';
-  }
-  const normalizedHint = (expectedHint ?? '').trim();
-  if (!normalizedHint) {
-    return 'match';
-  }
-  if (cmdline.includes(normalizedHint)) {
-    return 'match';
-  }
-  const tokens = normalizedHint
-    .split(/[\s"'`;|&()]+/)
-    .filter((tok) => tok.length >= 4);
-  if (tokens.length === 0) {
-    return 'match';
-  }
-  return tokens.some((tok) => cmdline.includes(tok)) ? 'match' : 'mismatch';
 }

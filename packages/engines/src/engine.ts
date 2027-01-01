@@ -138,6 +138,27 @@ export abstract class BaseEngine extends Engine {
       this.readHistory = (sessionId, options) =>
         native.readHistory!(sessionId, options, env());
     }
+    if (native.listBackgroundTasks && !this.listBackgroundTasks) {
+      this.listBackgroundTasks = (sessionId, options) =>
+        native.listBackgroundTasks!(this.nativeContext(), sessionId, options);
+    }
+    if (native.watchBackgroundTasks && !this.watchBackgroundTasks) {
+      this.watchBackgroundTasks = (sessionId, onChange) =>
+        native.watchBackgroundTasks!(
+          this.nativeContext(),
+          sessionId,
+          onChange,
+        );
+    }
+    if (native.stopBackgroundTask && !this.stopBackgroundTask) {
+      this.stopBackgroundTask = (sessionId, taskId, options) =>
+        native.stopBackgroundTask!(
+          this.nativeContext(),
+          sessionId,
+          taskId,
+          options,
+        );
+    }
     if (native.getQuota && !this.getQuota) {
       this.getQuota = () => native.getQuota!(this.nativeContext());
     }
