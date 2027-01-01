@@ -30,7 +30,6 @@ import {
 const claudeSummaryCache = new JsonlSummaryCache<EngineSessionSummary | undefined>();
 const claudeHistoryCache = new HistorySnapshotCache<EngineSessionHistory>();
 const claudePathCache = new SessionPathCache();
-const CLAUDE_ACTIVE_TOOL_WINDOW_MS = 10 * 60_000;
 
 export function resolveClaudeConfigDir(
   env: NodeJS.ProcessEnv = process.env,
@@ -92,22 +91,14 @@ export function readClaudeSessionHistory(
 
   return claudeHistoryCache.read(
     filePath,
-    ({ mtimeMs }, raw) => parseClaudeSessionHistory(raw, mtimeMs),
-    () => true,
-    (history, { mtimeMs }) =>
-      history.streaming !== true ||
-      Date.now() - mtimeMs <= CLAUDE_ACTIVE_TOOL_WINDOW_MS,
+    (_identity, raw) => parseClaudeSessionHistory(raw),
   );
 }
 
 function parseClaudeSessionHistory(
   raw: string,
-  mtimeMs: number,
 ): EngineSessionHistory | undefined {
-  const transcript = new TranscriptBuilder({
-    mtimeMs,
-    streamingWindowMs: CLAUDE_ACTIVE_TOOL_WINDOW_MS,
-  });
+  const transcript = new TranscriptBuilder();
 
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;

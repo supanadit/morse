@@ -44,6 +44,20 @@ export {
   morseUiStatePath,
 } from './session/data-dir.js';
 export {
+  daemonUrl,
+  morseControlPath,
+  morseDaemonPaths,
+  probeHostFor,
+  type DaemonPaths,
+} from './daemon/paths.js';
+export {
+  isPidAlive,
+  readDaemonState,
+  removeDaemonState,
+  writeDaemonState,
+  type DaemonState,
+} from './daemon/state.js';
+export {
   FileUiStateStore,
   type FileUiStateStoreOptions,
 } from './ui-state/store.js';

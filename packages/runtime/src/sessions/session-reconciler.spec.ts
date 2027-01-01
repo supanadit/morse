@@ -1,4 +1,4 @@
-import type { MorseSessionRecord } from '@morse/core';
+import type { EngineSession, MorseSessionRecord } from '@morse/core';
 import { describe, expect, it, vi } from 'vitest';
 import { HotSession } from './hot-session.js';
 import { EventChannel, type RuntimeEvent } from '../errors.js';
@@ -15,6 +15,7 @@ import {
   syncHotSessionBackgroundTasks,
   syncHotSessionFromDisk,
 } from './session-reconciler.js';
+import { toSessionSummary } from './session-projection.js';
 import { handleEngineEvent } from './session-stream-handler.js';
 
 function makeRecord(overrides: Partial<MorseSessionRecord> = {}): MorseSessionRecord {
@@ -106,6 +107,137 @@ describe('session-reconciler', () => {
     );
 
     expect(readSessionHistory).not.toHaveBeenCalled();
+  });
+
+  it('never resurrects a settled owned turn from a stale disk snapshot', async () => {
+    const managed = new HotSession({
+      record: makeRecord(),
+      engineSession: { id: 'c1' } as unknown as EngineSession,
+    });
+    managed.segmentEstimatedCounts = [0];
+    const emitActivity = vi.fn();
+
+    await syncHotSessionFromDisk(
+      {
+        enginesService: {
+          // A transcript whose tail tool call was never answered still looks
+          // "in progress" to its reader; the live binding already settled.
+          readSessionHistory: vi.fn().mockResolvedValue({
+            messages: [
+              {
+                id: 'a1',
+                role: 'assistant',
+                text: '',
+                createdAt: '2026-01-01T00:00:00.000Z',
+                steps: [
+                  { id: 'call-1', kind: 'tool', title: 'Bash', status: 'running' },
+                ],
+              },
+            ],
+            streaming: true,
+          }),
+          getOrStartEngine: vi.fn(),
+          listEngines: vi.fn(),
+        },
+        attachments: { hydrate: vi.fn().mockResolvedValue(undefined) },
+        store: {
+          list: vi.fn(),
+          read: vi.fn(),
+          write: vi.fn().mockResolvedValue(undefined),
+          remove: vi.fn(),
+          tombstones: vi.fn(),
+        },
+        queueManager: {
+          peekRaw: vi.fn(() => undefined),
+          drain: vi.fn().mockResolvedValue(undefined),
+        },
+        globalEvents$: new EventChannel<RuntimeEvent>(),
+        isShuttingDown: () => false,
+        syncRecordMessageCounts: vi.fn(),
+        emitActivity,
+        emitUsage: vi.fn(),
+        emitSessionUpsert: vi.fn(),
+      },
+      managed,
+    );
+
+    expect(managed.externalStreaming).toBeFalsy();
+    expect(managed.streaming).toBe(false);
+    expect(toSessionSummary(managed.record, managed).streaming).toBe(false);
+    expect(emitActivity).not.toHaveBeenCalled();
+  });
+
+  it('still opens an external turn for a session no live binding owns', async () => {
+    const managed = makeManaged(makeRecord());
+    const emitActivity = vi.fn();
+
+    await syncHotSessionFromDisk(
+      {
+        enginesService: {
+          readSessionHistory: vi.fn().mockResolvedValue({
+            messages: [],
+            streaming: true,
+          }),
+          getOrStartEngine: vi.fn(),
+          listEngines: vi.fn(),
+        },
+        attachments: { hydrate: vi.fn().mockResolvedValue(undefined) },
+        store: {
+          list: vi.fn(),
+          read: vi.fn(),
+          write: vi.fn().mockResolvedValue(undefined),
+          remove: vi.fn(),
+          tombstones: vi.fn(),
+        },
+        queueManager: {
+          peekRaw: vi.fn(() => undefined),
+          drain: vi.fn().mockResolvedValue(undefined),
+        },
+        globalEvents$: new EventChannel<RuntimeEvent>(),
+        isShuttingDown: () => false,
+        syncRecordMessageCounts: vi.fn(),
+        emitActivity,
+        emitUsage: vi.fn(),
+        emitSessionUpsert: vi.fn(),
+      },
+      managed,
+    );
+
+    expect(managed.externalStreaming).toBe(true);
+    expect(managed.externalSource).toBe('disk');
+  });
+
+  it('does not raise external streaming for an owned session on disk refresh', async () => {
+    const managed = new HotSession({
+      record: makeRecord(),
+      engineSession: { id: 'c1' } as unknown as EngineSession,
+    });
+    managed.segmentEstimatedCounts = [0];
+
+    await refreshHotSessionFromDisk(
+      {
+        enginesService: {
+          readSessionHistory: vi.fn().mockResolvedValue({
+            messages: [],
+            streaming: true,
+          }),
+          getOrStartEngine: vi.fn(),
+          listEngines: vi.fn(),
+        },
+        attachments: { hydrate: vi.fn().mockResolvedValue(undefined) },
+        store: {
+          list: vi.fn(),
+          read: vi.fn(),
+          write: vi.fn().mockResolvedValue(undefined),
+          remove: vi.fn(),
+          tombstones: vi.fn(),
+        },
+        syncRecordMessageCounts: vi.fn(),
+      },
+      managed,
+    );
+
+    expect(managed.externalStreaming).toBeFalsy();
   });
 
   it('emits turn/done and drains queue when external streaming ends', async () => {

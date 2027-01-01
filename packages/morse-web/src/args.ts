@@ -9,6 +9,7 @@ export interface Options {
   foreground: boolean;
   open: boolean;
   follow: boolean;
+  all: boolean;
   force: boolean;
   json: boolean;
   help: boolean;
@@ -38,6 +39,7 @@ export function parseArgs(argv: string[]): Options {
     foreground: false,
     open: false,
     follow: false,
+    all: false,
     force: false,
     json: false,
     help: false,
@@ -91,6 +93,9 @@ export function parseArgs(argv: string[]): Options {
       case '--follow':
         options.follow = true;
         break;
+      case '--all':
+        options.all = true;
+        break;
       case '--force':
         options.force = true;
         break;
@@ -127,11 +132,12 @@ ${bold('USAGE')}
   morse [command] [options]
 
 ${bold('COMMANDS')}
-  start            Start the Morse server daemon (default)
+  start            Start the Morse daemon, or re-attach to a parked one (default)
   serve            Alias for start
-  stop             Stop the running daemon
-  restart          Restart the daemon
-  status           Show whether the server is running
+  stop             Stop serving; running sessions keep working in the background
+  stop --all       Terminate the daemon and every session it owns
+  restart          Stop serving, then re-attach on the same sessions (--all: cold restart)
+  status           Show the daemon mode, URL and live session census
   logs             Print the server log (--follow to tail)
   help             Show this help
   version          Print the version
@@ -140,9 +146,10 @@ ${bold('OPTIONS')}
   -p, --port <n>   Web server port (default: ${DEFAULT_PORT}, next free if taken)
   --host <addr>    Bind address (default: ${DEFAULT_HOST})
   --lan            Bind 0.0.0.0 so the LAN can reach it
-  -f, --foreground Run in the foreground
+  -f, --foreground Start, then follow the log (Ctrl-C detaches, it does not stop)
   --open           Open the browser once the server is healthy
-  --force          Replace an already-running Morse daemon
+  --all            Terminate instead of parking (stop, restart)
+  --force          Interrupt running sessions / replace a running daemon
   --json           Machine-readable output (status)
   --follow         Follow the log file (logs)
   -h, --help       Show this help
@@ -154,6 +161,7 @@ ${bold('EXAMPLES')}
   morse start --foreground --port 3020
   morse status
   morse logs --follow
-  morse stop
+  morse stop                # sessions keep running, start to re-attach
+  morse stop --all --force  # interrupt and terminate everything
 `;
 }

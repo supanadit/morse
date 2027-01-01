@@ -35,6 +35,7 @@ export {
 export {
   SessionsRuntime,
   type ListSessionsFilter,
+  type SessionTurn,
   type SessionsRuntimeOptions,
 } from './sessions/sessions-runtime.js';
 export {

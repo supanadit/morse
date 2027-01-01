@@ -21,7 +21,6 @@ import { TranscriptBuilder } from '../shared/transcript-builder.js';
 import { resolvePiModelLimits } from './models.js';
 import { resolvePiJsonlPath } from './paths.js';
 
-const PI_ACTIVE_TOOL_WINDOW_MS = 10 * 60_000;
 const piHistoryCache = new HistorySnapshotCache<EngineSessionHistory>();
 
 export function readPiSessionHistory(
@@ -43,23 +42,15 @@ export function readPiSessionHistory(
 
   return piHistoryCache.read(
     filePath,
-    ({ mtimeMs }, raw) => parsePiSessionHistory(raw, mtimeMs, options?.env),
-    () => true,
-    (history, { mtimeMs }) =>
-      history.streaming !== true ||
-      Date.now() - mtimeMs <= PI_ACTIVE_TOOL_WINDOW_MS,
+    (_identity, raw) => parsePiSessionHistory(raw, options?.env),
   );
 }
 
 function parsePiSessionHistory(
   raw: string,
-  mtimeMs: number,
   env: NodeJS.ProcessEnv | undefined,
 ): EngineSessionHistory | undefined {
-  const transcript = new TranscriptBuilder({
-    mtimeMs,
-    streamingWindowMs: PI_ACTIVE_TOOL_WINDOW_MS,
-  });
+  const transcript = new TranscriptBuilder();
   let lastTimelineMs: number | undefined;
 
   for (const line of raw.split('\n')) {

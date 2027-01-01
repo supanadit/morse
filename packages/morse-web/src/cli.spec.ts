@@ -4,15 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_PORT, parseArgs, parsePort, splitFlag } from './args.js';
-import { formatUrl, isPortFree, probeHostFor, resolvePort } from './network.js';
-import {
-  readAppendedBytes,
-  readState,
-  removeState,
-  tailLog,
-  writeState,
-  type ServerState,
-} from './state.js';
+import { readAppendedBytes, tailLog } from './logs.js';
+import { isPortFree, resolvePort } from './network.js';
 
 const tempDirs: string[] = [];
 
@@ -52,6 +45,13 @@ describe('args', () => {
     expect(opts.json).toBe(true);
   });
 
+  it('parses --all as terminate-instead-of-park, off by default', () => {
+    expect(parseArgs(['stop']).all).toBe(false);
+    const opts = parseArgs(['stop', '--all']);
+    expect(opts.command).toBe('stop');
+    expect(opts.all).toBe(true);
+  });
+
   it('defaults command to start and rejects missing flag values or unknown args', () => {
     expect(parseArgs([]).command).toBe('start');
     expect(() => parseArgs(['--port'])).toThrow(/needs a value/);
@@ -59,31 +59,7 @@ describe('args', () => {
   });
 });
 
-describe('state and byte-safe log reading', () => {
-  it('writes, reads, validates, and removes ServerState', () => {
-    const dir = makeTempDir();
-    const stateFile = join(dir, 'nested', 'server.json');
-    const state: ServerState = {
-      pid: 1234,
-      port: DEFAULT_PORT,
-      host: '127.0.0.1',
-      url: 'http://127.0.0.1:4399',
-      startedAt: '2026-12-27T00:00:00.000Z',
-      logFile: join(dir, 'server.log'),
-      instance: 'abc',
-    };
-
-    expect(readState(stateFile)).toBeNull();
-    writeState(stateFile, state);
-    expect(readState(stateFile)).toEqual(state);
-
-    writeFileSync(stateFile, JSON.stringify({ pid: 'bad' }), 'utf8');
-    expect(readState(stateFile)).toBeNull();
-
-    removeState(stateFile);
-    expect(readState(stateFile)).toBeNull();
-  });
-
+describe('byte-safe log reading', () => {
   it('reads appended bytes accurately even after multi-byte UTF-8 characters', () => {
     const dir = makeTempDir();
     const logFile = join(dir, 'server.log');
@@ -121,16 +97,6 @@ describe('state and byte-safe log reading', () => {
 });
 
 describe('network helpers', () => {
-  it('maps wildcard hosts to loopback and formats IPv4/IPv6 URLs', () => {
-    expect(probeHostFor('0.0.0.0')).toBe('127.0.0.1');
-    expect(probeHostFor('::')).toBe('127.0.0.1');
-    expect(probeHostFor('10.0.0.5')).toBe('10.0.0.5');
-
-    expect(formatUrl('0.0.0.0', 4399)).toBe('http://127.0.0.1:4399');
-    expect(formatUrl('127.0.0.1', 3020)).toBe('http://127.0.0.1:3020');
-    expect(formatUrl('::1', 3020)).toBe('http://[::1]:3020');
-  });
-
   it('detects occupied ports and rejects explicit occupied port requests', async () => {
     const blocker = createServer();
     await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', resolve));
@@ -141,6 +107,8 @@ describe('network helpers', () => {
       await expect(resolvePort('127.0.0.1', undefined, port)).rejects.toThrow(/MORSE_PORT/);
       const free = await resolvePort('127.0.0.1', undefined, undefined, port);
       expect(free).toBeGreaterThan(port);
+      expect(free).toBeLessThanOrEqual(port + 50);
+      expect(DEFAULT_PORT).toBe(4399);
     } finally {
       await new Promise<void>((resolve) => blocker.close(() => resolve()));
     }

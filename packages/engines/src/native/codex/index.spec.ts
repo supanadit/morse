@@ -304,7 +304,7 @@ describe('Codex local session scanner & history reader', () => {
     expect(listCodexSessions(undefined, { CODEX_HOME: emptyHome })).toBeUndefined();
   });
 
-  it('maps <subagent_notification> wakes to system notices and detects active unmatched tool calls', () => {
+  it('maps <subagent_notification> wakes to system notices and keeps a tail tool call running without claiming a live turn', () => {
     const codexHome = createTempCodexHome();
     const dayDir = join(codexHome, 'sessions', '2026', '12', '25');
     mkdirSync(dayDir, { recursive: true });
@@ -355,7 +355,7 @@ describe('Codex local session scanner & history reader', () => {
     const history = readCodexSessionHistory(sessionId, {
       env: { CODEX_HOME: codexHome },
     });
-    expect(history?.streaming).toBe(true);
+    expect(history?.streaming).toBeUndefined();
     expect(history?.messages.map((m) => [m.role, m.systemKind])).toEqual([
       ['user', undefined],
       ['system', 'wake'],

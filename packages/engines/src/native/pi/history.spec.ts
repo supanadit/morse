@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -62,6 +62,70 @@ describe('Pi history reader', () => {
         durationMs: 1250,
       });
       expect(step.input).toContain('"/tmp/foo.ts"');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not report streaming for a finished turn whose earlier tool call was never answered', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'morse-pi-steered-'));
+    try {
+      const file = join(dir, '2027-01-01_pi-steered.jsonl');
+      const lines = [
+        JSON.stringify({
+          type: 'message',
+          id: 'u1',
+          timestamp: '2027-01-01T14:55:27.764Z',
+          message: { role: 'user', content: [{ type: 'text', text: 'check jellyfin' }] },
+        }),
+        JSON.stringify({
+          type: 'message',
+          id: 'a1',
+          timestamp: '2027-01-01T14:55:33.682Z',
+          message: {
+            role: 'assistant',
+            timestamp: 1798815333682,
+            content: [
+              { type: 'thinking', thinking: 'Checking the quadlet.' },
+              { type: 'toolCall', id: 'call-abandoned', name: 'bash', arguments: { command: 'systemctl status jellyfin' } },
+            ],
+          },
+        }),
+        // The user steers mid-tool: pi drops the call without writing a result.
+        JSON.stringify({
+          type: 'message',
+          id: 'u2',
+          timestamp: '2027-01-01T14:56:11.083Z',
+          message: { role: 'user', content: [{ type: 'text', text: 'never mind' }] },
+        }),
+        JSON.stringify({
+          type: 'message',
+          id: 'a2',
+          timestamp: '2027-01-01T14:56:57.552Z',
+          message: {
+            role: 'assistant',
+            timestamp: 1798815417552,
+            content: [{ type: 'text', text: 'Stopped.' }],
+          },
+        }),
+      ];
+      writeFileSync(file, lines.join('\n'), 'utf8');
+
+      const history = readPiSessionHistory('pi-steered', { file });
+
+      expect(history?.streaming).toBeUndefined();
+      expect(
+        history?.messages[1]?.steps?.find((step) => step.id === 'call-abandoned'),
+      ).toMatchObject({
+        id: 'call-abandoned',
+        status: 'failed',
+      });
+      expect(history?.messages.at(-1)?.text).toBe('Stopped.');
+
+      // Reading later must not change the answer: the transcript is the truth.
+      const elevenMinutesLater = new Date(Date.now() + 11 * 60_000);
+      utimesSync(file, elevenMinutesLater, elevenMinutesLater);
+      expect(readPiSessionHistory('pi-steered', { file })).toEqual(history);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

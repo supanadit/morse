@@ -29,7 +29,6 @@ const codexHistoryCache = new HistorySnapshotCache<EngineSessionHistory>();
 const codexPathCache = new SessionPathCache();
 
 const MAX_TOOL_OUTPUT_CHARS = 16_000;
-const CODEX_ACTIVE_TOOL_WINDOW_MS = 10 * 60_000;
 const ROLLOUT_UUID_RE =
   /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 const SYSTEM_USER_PREFIXES = [
@@ -123,22 +122,14 @@ export function readCodexSessionHistory(
 
   return codexHistoryCache.read(
     filePath,
-    ({ mtimeMs }, raw) => parseCodexSessionHistory(raw, mtimeMs),
-    () => true,
-    (history, { mtimeMs }) =>
-      history.streaming !== true ||
-      Date.now() - mtimeMs <= CODEX_ACTIVE_TOOL_WINDOW_MS,
+    (_identity, raw) => parseCodexSessionHistory(raw),
   );
 }
 
 function parseCodexSessionHistory(
   raw: string,
-  mtimeMs: number,
 ): EngineSessionHistory | undefined {
-  const transcript = new TranscriptBuilder({
-    mtimeMs,
-    streamingWindowMs: CODEX_ACTIVE_TOOL_WINDOW_MS,
-  });
+  const transcript = new TranscriptBuilder();
   let latestContextTokens: number | undefined;
   let contextWindow: number | undefined;
   let hasUsage = false;

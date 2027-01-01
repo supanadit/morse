@@ -1,3 +1,4 @@
+export * from './control.js';
 export * from './engine.js';
 export * from './git.js';
 export * from './host.js';

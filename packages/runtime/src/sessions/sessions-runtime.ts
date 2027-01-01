@@ -20,6 +20,7 @@ import {
 import {
   resolveAcpCompactCommand,
   type CreateSessionRequest,
+  type DaemonSessionPhase,
   type EditMessageRequest,
   type EditMessageResponse,
   type EnqueuePromptRequest,
@@ -148,6 +149,16 @@ export interface ListSessionsFilter {
   cwd?: string;
   engine?: string;
   includeSubagents?: boolean;
+}
+
+/** A hot session doing work right now, as seen by the daemon shutdown guard. */
+export interface SessionTurn {
+  id: string;
+  title: string;
+  engine: string;
+  cwd: string;
+  phase: Exclude<DaemonSessionPhase, 'idle'>;
+  queued: number;
 }
 
 /** One in-flight prompt turn: the optimistic user message plus its dispatch state. */
@@ -1315,6 +1326,46 @@ export class SessionsRuntime {
 
   hasHotSession(id: string): boolean {
     return this.sessions.has(id);
+  }
+
+  get hotSessionCount(): number {
+    return this.sessions.size;
+  }
+
+  /**
+   * Sessions that must not be dropped by parking or by a guarded shutdown, in
+   * one pass over the hot map. Memory-only: no disk reads, no engine calls, and
+   * the queued count comes from `peekRaw` so the census never allocates queue
+   * copies.
+   */
+  listActiveTurns(): SessionTurn[] {
+    const turns: SessionTurn[] = [];
+    for (const managed of this.sessions.values()) {
+      const queued = this.queueManager.peekRaw(managed.record.id)?.queue.length ?? 0;
+      const { phase } = managed.turn;
+      const reported: SessionTurn['phase'] =
+        phase !== 'idle'
+          ? phase
+          : managed.externalStreaming
+            ? 'external'
+            : managed.streaming
+              ? 'running'
+              : managed.backgroundActive
+                ? 'background'
+                : 'queued';
+      if (reported === 'queued' && queued === 0) {
+        continue;
+      }
+      turns.push({
+        id: managed.record.id,
+        title: managed.record.title,
+        engine: managed.record.engineRef.engine,
+        cwd: managed.record.cwd,
+        phase: reported,
+        queued,
+      });
+    }
+    return turns;
   }
 
   async warmSession(id: string): Promise<void> {

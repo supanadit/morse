@@ -116,7 +116,7 @@ describe('Claude history reader', () => {
     });
   });
 
-  it('maps <task-notification> wake rows to system notices and detects in-flight tool_use streaming', async () => {
+  it('maps <task-notification> wake rows to system notices and keeps a tail tool_use running without claiming a live turn', async () => {
     const claudeDir = await mkdtemp(join(tmpdir(), 'morse-claude-wake-'));
     tempDirs.push(claudeDir);
     const projectDir = join(claudeDir, 'projects', '-tmp-repo');
@@ -181,7 +181,7 @@ describe('Claude history reader', () => {
     const history = readClaudeSessionHistory('sess-claude-wake', {
       env: { CLAUDE_CONFIG_DIR: claudeDir },
     });
-    expect(history?.streaming).toBe(true);
+    expect(history?.streaming).toBeUndefined();
     expect(history?.messages.map((m) => [m.role, m.systemKind])).toEqual([
       ['user', undefined],
       ['assistant', undefined],

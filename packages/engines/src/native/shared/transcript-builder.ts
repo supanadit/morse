@@ -11,13 +11,6 @@ import type {
 } from '@morse/protocol';
 import { summarizeText } from './transcript.js';
 
-export interface TranscriptBuilderOptions {
-  /** Mtime of the source transcript; drives the stale-streaming window. */
-  mtimeMs: number;
-  /** How long an unmatched tool call keeps a transcript "streaming". */
-  streamingWindowMs: number;
-}
-
 export interface TranscriptMessageInit {
   id: string;
   createdAt: string;
@@ -68,8 +61,10 @@ export interface TranscriptUsageInput {
  * pairing, usage totals) and projects it into {@link EngineSessionHistory}.
  *
  * Engine readers only map their own wire format onto these calls: assistant
- * segmentation, tool-step pairing, usage maths, and the streaming window live
- * here once instead of per reader.
+ * segmentation, tool-step pairing, and usage maths live here once instead of
+ * per reader. A transcript is content, never liveness: readers that can only
+ * see a file never claim `streaming`, because turn ownership belongs to the
+ * engine process, not to the bytes it wrote.
  */
 export class TranscriptBuilder {
   readonly messages: SessionMessage[] = [];
@@ -79,7 +74,7 @@ export class TranscriptBuilder {
   currentThinkingLevel?: string;
 
   private readonly toolSteps = new Map<string, SessionTraceStep>();
-  private readonly unmatchedToolIds = new Set<string>();
+  private readonly openToolCallIds = new Set<string>();
   private readonly totals: Required<
     Pick<
       TranscriptUsageInput,
@@ -98,8 +93,6 @@ export class TranscriptBuilder {
   private contextWindow?: number;
   private outputLimit?: number;
   private speed?: SessionUsage['speed'];
-
-  constructor(private readonly options: TranscriptBuilderOptions) {}
 
   /** Starts a new assistant message unless one is already open. */
   ensureAssistant(
@@ -124,13 +117,24 @@ export class TranscriptBuilder {
     return message;
   }
 
-  /** Closes the open assistant message (new user/system turn). */
-  closeAssistant(): void {
+  /**
+   * Ends the open turn, closing the assistant message and failing any tool call
+   * the turn never answered: the records that would have carried its result are
+   * already on disk, so it can never complete and must not stay pending.
+   */
+  private closeTurn(): void {
+    for (const callId of this.openToolCallIds) {
+      const step = this.toolSteps.get(callId);
+      if (step?.status === 'running') {
+        step.status = 'failed';
+      }
+    }
+    this.openToolCallIds.clear();
     this.currentAssistant = undefined;
   }
 
   pushUser(init: TranscriptUserInit): SessionMessage {
-    this.closeAssistant();
+    this.closeTurn();
     const message: SessionMessage = {
       id: init.id,
       role: 'user',
@@ -145,7 +149,7 @@ export class TranscriptBuilder {
   }
 
   pushSystem(init: TranscriptSystemInit): SessionMessage {
-    this.closeAssistant();
+    this.closeTurn();
     const message: SessionMessage = {
       id: init.id,
       role: 'system',
@@ -158,7 +162,7 @@ export class TranscriptBuilder {
   }
 
   pushCompaction(init: TranscriptCompactionInit): SessionMessage {
-    this.closeAssistant();
+    this.closeTurn();
     const message: SessionMessage = {
       id: init.id,
       role: 'compaction',
@@ -222,7 +226,7 @@ export class TranscriptBuilder {
   /** Registers a tool step awaiting its result and appends it to the transcript. */
   addToolStep(callId: string, step: SessionTraceStep): void {
     this.toolSteps.set(callId, step);
-    this.unmatchedToolIds.add(callId);
+    this.openToolCallIds.add(callId);
     this.appendStep(step);
   }
 
@@ -230,9 +234,9 @@ export class TranscriptBuilder {
     return this.toolSteps.get(callId);
   }
 
-  /** Marks a tool call as answered so it no longer keeps the transcript streaming. */
+  /** Marks a tool call as answered so the turn can close without failing it. */
   resolveToolStep(callId: string): SessionTraceStep | undefined {
-    this.unmatchedToolIds.delete(callId);
+    this.openToolCallIds.delete(callId);
     return this.toolSteps.get(callId);
   }
 
@@ -278,25 +282,10 @@ export class TranscriptBuilder {
   }
 
   /**
-   * Finalizes the transcript: unmatched tool calls stop being "running" once the
-   * source file went quiet, usage fields are projected, and an empty transcript
-   * yields `undefined`.
+   * Finalizes the transcript: usage fields are projected and an empty
+   * transcript yields `undefined`. Deterministic in the records it was fed.
    */
   build(): EngineSessionHistory | undefined {
-    const streaming =
-      this.unmatchedToolIds.size > 0 &&
-      this.options.mtimeMs > 0 &&
-      Date.now() - this.options.mtimeMs <= this.options.streamingWindowMs;
-
-    if (!streaming) {
-      for (const callId of this.unmatchedToolIds) {
-        const step = this.toolSteps.get(callId);
-        if (step?.status === 'running') {
-          step.status = 'completed';
-        }
-      }
-    }
-
     if (this.messages.length === 0) {
       return undefined;
     }
@@ -308,7 +297,6 @@ export class TranscriptBuilder {
       ...(this.currentThinkingLevel
         ? { currentThinkingLevel: this.currentThinkingLevel }
         : {}),
-      ...(streaming ? { streaming: true } : {}),
       ...(this.hasUsage
         ? {
             usage: {

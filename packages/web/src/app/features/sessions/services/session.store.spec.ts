@@ -143,6 +143,30 @@ describe('SessionStore', () => {
     expect(store.streaming()).toBe(false);
   });
 
+  it('does not infer a live turn from a transcript message carrying a running step', () => {
+    store.activeSession.set(makeDetail({ streaming: false }));
+    store.streaming.set(false);
+
+    store.handleSessionStreamEvent('s1', {
+      type: 'session/message',
+      message: {
+        id: 'a1',
+        role: 'assistant',
+        text: '',
+        createdAt: '2026-12-20T00:00:02.000Z',
+        steps: [
+          { id: 'call-1', kind: 'tool', title: 'Bash', status: 'running' },
+        ],
+      },
+    });
+
+    expect(store.activeSession()?.messages.some((m) => m.id === 'a1')).toBe(
+      true,
+    );
+    expect(store.streaming()).toBe(false);
+    expect(store.activeWorkingStartedAt()).toBeUndefined();
+  });
+
   it('handles session/activity and turn/error stream events', () => {
     store.activeSession.set(makeDetail());
     store.handleSessionStreamEvent('s1', {

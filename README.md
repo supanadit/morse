@@ -131,7 +131,7 @@ If a binary lives outside your `PATH` (Morse also probes common locations such a
 - **Shared local state** — sessions and logs live in `~/.morse` (configurable via `MORSE_HOME`), shared between the web host and the IDE extension.
 - **Web workspace** — session tabs, turn traces and minimap, context usage indicator, command palette, file explorer, code viewer/editor, Markdown editor, Git panel/log with multi-repo support, and integrated terminal.
 - **IDE extension** — activity bar chat sidebar (`morse.chat`), editor tab sessions, attach-selection shortcut (`Ctrl+Alt+M` / `Cmd+Alt+M`), and preferred default engine setting (`morse.engine`).
-- **Standalone CLI** — daemonized local server with optional LAN binding, health checks, status reporting, and log tailing.
+- **Standalone CLI** — daemonized local server with optional LAN binding, health checks, status reporting, and log tailing. `morse stop` parks the listener so live agent turns keep running in the background until `morse start` re-attaches.
 
 ## Requirements
 
@@ -177,23 +177,35 @@ npm run cli:install
 Once installed with `npm run cli:install`, run `morse` from your terminal:
 
 ```bash
-morse start [options]       # Start the server daemon (default command; alias: serve)
-morse stop                  # Stop the running daemon
-morse restart [options]     # Restart the daemon
-morse status [--json]       # Check whether the server is running and healthy
+morse start [options]       # Start the daemon, or re-attach to a parked one (alias: serve)
+morse stop                  # Stop serving; running sessions keep working in the background
+morse stop --all [--force]  # Terminate the daemon and everything it owns
+morse restart [options]     # Stop serving, then re-attach on the same sessions
+morse status [--json]       # Show the daemon mode, URL and live session census
 morse logs [--follow]       # Print or follow ~/.morse/logs/server.log
 morse help                  # Show full usage
 morse version               # Print CLI version
 ```
+
+The daemon owns the agent engines, the in-memory sessions, the terminals and the
+HTTP listener. `morse stop` only closes the listener: an in-flight agent turn keeps
+streaming in the background, and `morse start` re-attaches to it on the same port
+without replaying or restarting anything. Terminating the engines is an explicit
+`morse stop --all`, which refuses while sessions are running unless `--force` is
+passed.
 
 Common options:
 
 - `-p, --port <n>` — server port (defaults to `4399`, or the next free port)
 - `--host <addr>` — bind address (defaults to `127.0.0.1`)
 - `--lan` — bind `0.0.0.0` for LAN access
-- `-f, --foreground` — run in the foreground instead of as a daemon
+- `-f, --foreground` — start, then follow the log (Ctrl-C detaches, it does not stop)
 - `--open` — open the browser once the health check passes
-- `--force` — replace an already-running daemon
+- `--all` — terminate instead of parking
+- `--force` — interrupt running sessions / replace a running daemon
+
+Re-attaching keeps the daemon's current bind address and port; `MORSE_HOST` and
+`MORSE_PORT` are cold-start defaults and only explicit flags move a running surface.
 
 Environment variables:
 

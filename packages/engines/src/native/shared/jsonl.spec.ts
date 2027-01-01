@@ -60,26 +60,6 @@ describe('HistorySnapshotCache', () => {
     expect(cache.read(file, build)).toBeUndefined();
   });
 
-  it('does not cache values the caller marks as time-sensitive', () => {
-    const file = createTempFile('{"streaming":true}\n');
-    const cache = new HistorySnapshotCache<{ streaming: boolean }>();
-    let builds = 0;
-
-    const read = () =>
-      cache.read(
-        file,
-        () => {
-          builds += 1;
-          return { streaming: true };
-        },
-        (value) => !value.streaming,
-      );
-
-    read();
-    read();
-    expect(builds).toBe(2);
-  });
-
   it('reuses a cached snapshot while stillFresh holds and rebuilds once stale', () => {
     const file = createTempFile('{"streaming":true}\n');
     const cache = new HistorySnapshotCache<{ streaming: boolean }>();
@@ -93,7 +73,6 @@ describe('HistorySnapshotCache', () => {
           builds += 1;
           return { streaming: fresh };
         },
-        () => true,
         () => fresh,
       );
 

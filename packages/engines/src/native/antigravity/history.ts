@@ -101,9 +101,10 @@ export function readAntigravitySessionHistory(
   return antigravityHistoryCache.read(
     filePath,
     ({ mtimeMs }, raw) => parseAntigravitySessionHistory(raw, mtimeMs),
-    () => true,
     // Keep the parsed snapshot cached while unchanged so 1.5s disk polls cost
     // one statSync and preserve object identity until the staleness ceiling expires.
+    // shortcut: a killed agy process leaves a RUNNING entry on disk, so this
+    // ceiling masks it for 10 minutes; replace with agy's presence/daemon check.
     (history, { mtimeMs }) =>
       history.streaming !== true ||
       Date.now() - mtimeMs <= EXTERNAL_STREAMING_WINDOW_MS,

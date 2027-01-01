@@ -344,3 +344,36 @@ describe('SessionsRuntime.abortSession cancel fence', () => {
     await runtime.dispose();
   });
 });
+
+describe('SessionsRuntime.listActiveTurns', () => {
+  it('reports only sessions holding live work, with their queue depth', async () => {
+    const engine = new PromptEngine();
+    const origCreate = engine.createSession.bind(engine);
+    engine.createSession = async (options) => {
+      const session = (await origCreate(options)) as PromptSession;
+      session.prompt = async () => new Promise<void>(() => {});
+      return session;
+    };
+
+    const runtime = makeRuntime(engine);
+    const idle = await runtime.createSession({ engineId: 'fake' });
+    const busy = await runtime.createSession({ engineId: 'fake' });
+
+    expect(runtime.hotSessionCount).toBe(2);
+    expect(runtime.listActiveTurns()).toEqual([]);
+
+    void runtime.sendPrompt(busy.id, { text: 'work' }).catch(() => {});
+    await vi.waitFor(() => expect(runtime.listActiveTurns()).toHaveLength(1));
+    expect(runtime.listActiveTurns()[0]).toMatchObject({
+      id: busy.id,
+      phase: 'running',
+      queued: 0,
+    });
+    expect(runtime.listActiveTurns().some((turn) => turn.id === idle.id)).toBe(false);
+
+    await runtime.enqueuePrompt(busy.id, { text: 'queued-next' });
+    expect(runtime.listActiveTurns()[0]?.queued).toBe(1);
+
+    await runtime.dispose();
+  });
+});

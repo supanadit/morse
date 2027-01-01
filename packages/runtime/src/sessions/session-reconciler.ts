@@ -372,13 +372,14 @@ export async function refreshHotSessionFromDisk(
       managed.externalSource = undefined;
       return;
     }
+    const diskStreaming = diskMayOwnTurn(managed) && Boolean(local.streaming);
     if (nextActiveMessages.length === 0) {
-      managed.externalStreaming = Boolean(local.streaming);
-      managed.externalSource = local.streaming ? 'disk' : undefined;
+      managed.externalStreaming = diskStreaming;
+      managed.externalSource = diskStreaming ? 'disk' : undefined;
       return;
     }
-    managed.externalStreaming = Boolean(local.streaming);
-    managed.externalSource = local.streaming ? 'disk' : undefined;
+    managed.externalStreaming = diskStreaming;
+    managed.externalSource = diskStreaming ? 'disk' : undefined;
     const diff = diffActiveSegmentUpdate(
       managed.messages,
       managed.activeSegmentStartIndex,
@@ -417,6 +418,16 @@ export async function refreshHotSessionFromDisk(
     managed.lastDiskSnapshot = undefined;
     throw error;
   }
+}
+
+/**
+ * True when a disk snapshot is allowed to raise an external turn for this
+ * session. A live {@link EngineSession} binding owns the turn lifecycle through
+ * `HotSession.turn`, so its word is final: a transcript can be arbitrarily
+ * stale and must never resurrect a settled turn.
+ */
+function diskMayOwnTurn(managed: Pick<HotSession, 'engineSession'>): boolean {
+  return managed.engineSession === undefined;
 }
 
 export interface SyncHotSessionOptions {
@@ -481,7 +492,7 @@ export async function syncHotSessionFromDisk(
     const liveAuthoritative = await syncHotSessionBackgroundTasks(deps, managed);
     const id = managed.record.id;
     const prevExternal = Boolean(managed.externalStreaming);
-    const nextExternal = Boolean(local.streaming);
+    const nextExternal = diskMayOwnTurn(managed) && Boolean(local.streaming);
     const hasDiskTasks = Boolean(
       local.backgroundTasks && local.backgroundTasks.length > 0,
     );
@@ -731,8 +742,9 @@ export async function resumeColdSession(
     managed.currentModeId = local.currentModeId;
     managed.currentThinkingLevel = local.currentThinkingLevel;
     managed.usage = local.usage;
-    managed.externalStreaming = Boolean(local.streaming);
-    managed.externalSource = local.streaming ? 'disk' : undefined;
+    const diskStreaming = diskMayOwnTurn(managed) && Boolean(local.streaming);
+    managed.externalStreaming = diskStreaming;
+    managed.externalSource = diskStreaming ? 'disk' : undefined;
     managed.backgroundActive = local.backgroundActive ? true : undefined;
     managed.activeSubagents =
       local.activeSubagents !== undefined && local.activeSubagents > 0

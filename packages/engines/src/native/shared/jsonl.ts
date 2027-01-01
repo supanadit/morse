@@ -171,7 +171,6 @@ export class HistorySnapshotCache<T> {
   read(
     filePath: string,
     build: (identity: FileIdentity, raw: string) => T | undefined,
-    cacheable: (value: T) => boolean = () => true,
     stillFresh?: (value: T, identity: FileIdentity) => boolean,
   ): T | undefined {
     const identity = fileIdentity(filePath);
@@ -203,16 +202,12 @@ export class HistorySnapshotCache<T> {
       this.entries.delete(filePath);
       return undefined;
     }
-    if (cacheable(value)) {
-      setBounded(
-        this.entries,
-        filePath,
-        { mtimeMs: identity.mtimeMs, size: identity.size, value },
-        MAX_SNAPSHOT_CACHE_ENTRIES,
-      );
-    } else {
-      this.entries.delete(filePath);
-    }
+    setBounded(
+      this.entries,
+      filePath,
+      { mtimeMs: identity.mtimeMs, size: identity.size, value },
+      MAX_SNAPSHOT_CACHE_ENTRIES,
+    );
     return value;
   }
 

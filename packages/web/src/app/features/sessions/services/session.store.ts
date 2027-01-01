@@ -42,7 +42,6 @@ import {
   applySessionQueueState,
   collectSessionTreeIds,
   countAssistantOutputChars,
-  hasRunningTraceStep,
   mergeSessionControlsUpdate,
   removeOptimisticUserMessage,
   setSessionStreamingFlag,
@@ -1232,16 +1231,9 @@ export class SessionStore {
       return;
     }
     if (event.type === 'session/message') {
+      // Content never implies a live turn: a tool step without a recorded result
+      // is a transcript fact, and only session state/activity may start the clock.
       this.upsertMessage(event.message);
-      if (
-        event.message.role === 'assistant' &&
-        hasRunningTraceStep(event.message) &&
-        !this.streaming()
-      ) {
-        this.streaming.set(true);
-        this.setSessionStreaming(id, true);
-        this.runClock.start(id, this.activeSession()?.messages ?? []);
-      }
       this.requestAutoScroll();
     } else if (event.type === 'session/message-delta') {
       const current = this.activeSession();
@@ -1259,9 +1251,7 @@ export class SessionStore {
       if (
         !this.streaming() &&
         (event.delta.kind === 'text_delta' ||
-          event.delta.kind === 'thought_delta' ||
-          (event.delta.kind === 'step_upsert' &&
-            event.delta.step.status === 'running'))
+          event.delta.kind === 'thought_delta')
       ) {
         this.streaming.set(true);
         this.setSessionStreaming(id, true);
